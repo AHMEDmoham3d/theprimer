@@ -1,3 +1,4 @@
+import { studentAccountRequest } from '@/lib/studentAuth';
 
 import { supabase } from '@/lib/supabase';
 
@@ -58,6 +59,7 @@ export interface StudentRow {
 }
 
 export interface CurriculumRow {
+  school_type?: string;
   id: string;
   name: string;
   name_ar: string | null;
@@ -262,42 +264,10 @@ export async function createStudent(input: {
   parent_email: string;
   student_phone: string;
   student_email: string;
+  guardianConsent?: boolean;
 }): Promise<StudentRow | null> {
   try {
-    const avatar = input.name
-      .split(' ')
-      .slice(0, 2)
-      .map(w => w[0])
-      .join('')
-      .toUpperCase();
-
-    const { data, error } = await supabase.from('students').insert({
-      name: input.name,
-      grade: input.grade,
-      stage: input.stage ?? null,
-      grade_code: input.grade_code ?? null,
-      school_id: input.school_id,
-      school_name: input.school_name,
-      avatar,
-      // No default subject: the student's available subjects come only from curriculum_grade_subjects.
-      active_subject: '',
-      last_active: 'الآن',
-      subscription_status: 'trial',
-      parent_name: input.parent_name,
-      parent_phone: input.parent_phone,
-      parent_email: input.parent_email,
-      student_phone: input.student_phone,
-      student_email: input.student_email,
-      curriculum_id: input.curriculum_id,
-      curriculum_name: input.curriculum_name,
-    }).select().single();
-
-    if (error) {
-      console.warn('createStudent warning:', error.message);
-      return null;
-    }
-
-    return data as StudentRow;
+    return await studentAccountRequest('register', input) as StudentRow;
   } catch {
     return null;
   }
