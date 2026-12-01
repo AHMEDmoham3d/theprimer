@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { serverDb } from './_guard.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -29,9 +29,59 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (result.error) throw result.error;
       return res.json({ data: result.data });
     }
+    // Parent portal: a parent links to a child with a one-time code the student
+    // generates, plus the parent phone saved at signup. Data is read only here,
+    // with the service role, and only for students linked to this session.
+    const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '').slice(-10);
+    if (action === 'parent_link') {
+      const code = typeof data.code === 'string' ? data.code.trim().toUpperCase() : '';
+      if (!/^[A-Z2-9]{8}$/.test(code) || digits(data.phone).length < 10) return res.status(400).json({ error: 'اكتب كود الربط ورقم هاتفك صح.' });
+      const hash = createHash('sha256').update(code).digest('hex');
+      const found = await db.from('parent_link_codes').select('id,student_id,expires_at,used_at').eq('code_hash', hash).maybeSingle();
+      if (found.error) throw found.error;
+      const row = found.data;
+      const bad = { error: 'الكود أو رقم الهاتف غير صحيح، أو الكود انتهت صلاحيته. اطلب من ابنك كود جديد.' };
+      if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) return res.status(400).json(bad);
+      const st = await db.from('students').select('id,name,parent_phone').eq('id', row.student_id).maybeSingle();
+      if (st.error) throw st.error;
+      if (!st.data || digits(st.data.parent_phone) !== digits(data.phone)) return res.status(400).json(bad);
+      const link = await db.from('parent_links').upsert({ parent_auth_user_id: auth.user.id, student_id: st.data.id }, { onConflict: 'parent_auth_user_id,student_id' });
+      if (link.error) throw link.error;
+      await db.from('parent_link_codes').update({ used_at: new Date().toISOString() }).eq('id', row.id);
+      return res.json({ data: { student_name: st.data.name } });
+    }
+    if (action === 'parent_overview') {
+      const links = await db.from('parent_links').select('student_id').eq('parent_auth_user_id', auth.user.id);
+      if (links.error) throw links.error;
+      const ids = (links.data || []).map(l => l.student_id);
+      if (ids.length === 0) return res.json({ data: { children: [] } });
+      const students = await db.from('students').select('id,name,grade,curriculum_name,avatar,last_active,streak_days,weekly_goal,weekly_progress,subscription_status,subscription_end_date').in('id', ids);
+      if (students.error) throw students.error;
+      const mastery = await db.from('lesson_mastery').select('student_id,subject,lesson_title,mastery,exam_score,exam_passed').in('student_id', ids);
+      if (mastery.error) throw mastery.error;
+      const sched = await db.from('study_schedule').select('student_id,day_of_week,day_name,scheduled_time,subject,topic,duration_minutes,slot_type,status').in('student_id', ids).order('day_of_week').order('scheduled_time');
+      if (sched.error) throw sched.error;
+      const children = (students.data || []).map(s => ({
+        ...s,
+        mastery: (mastery.data || []).filter(m => m.student_id === s.id),
+        schedule: (sched.data || []).filter(m => m.student_id === s.id),
+      }));
+      return res.json({ data: { children } });
+    }
     const own = await db.from('students').select('*').eq('auth_user_id', auth.user.id).maybeSingle();
     if (own.error) throw own.error;
     if (action === 'current') return res.json({ data: own.data });
+    if (action === 'parent_code') {
+      if (!own.data) return res.status(403).json({ error: 'ادخل بحساب الطالب الأول.' });
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
+      const hash = createHash('sha256').update(code).digest('hex');
+      await db.from('parent_link_codes').delete().eq('student_id', own.data.id).is('used_at', null);
+      const ins = await db.from('parent_link_codes').insert({ student_id: own.data.id, code_hash: hash, expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString() });
+      if (ins.error) throw ins.error;
+      return res.json({ data: { code, expires_in_hours: 24 } });
+    }
+
     if (own.data) return res.status(409).json({ error: 'جلسة الدخول مرتبطة بطالب بالفعل.' });
     if (action === 'claim') {
       if (typeof data.code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(data.code.trim())) return res.status(400).json({ error: 'كود الدخول غير صحيح.' });
