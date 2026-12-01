@@ -33,13 +33,9 @@ export function AdminDashboard({ onNavigate }: AdminPageProps) {
   const expired = students.filter((s) => s.subscription_status === 'expired');
   const monthlyRecurring = active.reduce((a, s) => a + (Number(s.monthly_fee) || 0), 0);
   const referral = schools.reduce((a, s) => a + (Number(s.monthly_referral_fee) || 0), 0);
-  const today = new Date().toISOString().slice(0, 10);
-  const activeToday = students.filter((s) => (s.last_active || '').slice(0, 10) === today).length;
+  const withStreak = students.filter((s) => (s.streak_days || 0) > 0).length;
   const monthLabel = new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric' }).format(new Date());
-  const recent = [...students]
-    .filter((s) => s.last_active)
-    .sort((a, b) => String(b.last_active).localeCompare(String(a.last_active)))
-    .slice(0, 8);
+  const recent = students.filter((s) => s.last_active).slice(0, 8);
 
   return (
     <div className="space-y-6">
@@ -62,13 +58,13 @@ export function AdminDashboard({ onNavigate }: AdminPageProps) {
 
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <StatCard label="مدرّسين" value={teachers.length} icon={<GraduationCap size={20} />} />
-        <StatCard label="نشطون اليوم" value={activeToday} icon={<Activity size={20} />} />
+        <StatCard label="طلاب لديهم استمرارية" value={withStreak} icon={<Activity size={20} />} />
         <StatCard label="اشتراكات منتهية" value={expired.length} icon={<UserCheck size={20} />} />
         <StatCard label="في فترة تجربة" value={trial.length} icon={<TrendingUp size={20} />} />
       </div>
 
       <Card>
-        <h3 className="mb-4 font-bold text-white">آخر نشاط للطلاب</h3>
+        <h3 className="mb-4 font-bold text-white">الطلاب</h3>
         {recent.length === 0 ? (
           <p className="py-6 text-center text-sm text-neutral-500">لا يوجد نشاط مسجّل بعد.</p>
         ) : (
@@ -77,7 +73,7 @@ export function AdminDashboard({ onNavigate }: AdminPageProps) {
               <div key={s.id} className="flex items-center justify-between rounded-lg bg-[#141414] p-3 text-xs">
                 <span className="font-semibold text-white truncate">{s.name}</span>
                 <span className="text-neutral-500">{s.grade}</span>
-                <span className="text-neutral-500">{String(s.last_active).slice(0, 10)}</span>
+                <span className="text-neutral-500">{s.last_active}</span>
               </div>
             ))}
           </div>
