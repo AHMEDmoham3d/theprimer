@@ -141,7 +141,7 @@ export function ParentDashboard({ onNavigate }: ParentPageProps) {
         </div>
         <div>
           <h3 className="font-semibold text-white">إدارة الاشتراك</h3>
-          <p className="text-xs text-neutral-400">500 جنيه شهرياً — التجديد القادم بعد 12 يوم</p>
+          <p className="text-xs text-neutral-400">299 جنيه شهرياً — التجديد القادم بعد 12 يوم</p>
         </div>
         <ChevronLeft size={20} className="mr-auto text-neutral-500" />
       </Card>
