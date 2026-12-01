@@ -22,6 +22,7 @@ import {
   type CurriculumGradeRow,
 } from '@/lib/db';
 import { Logo } from '@/components/Logo';
+import { supabase } from '@/lib/supabase';
 
 interface SmartPortalProps {
   onChoose: (role: Role, entityId?: string) => void;
@@ -79,8 +80,25 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       try {
         const rows = await fetchCurricula();
 
+        // Hide curricula that have no active grades: a student cannot finish
+        // registration with them. Rows stay in the database, nothing is deleted.
+        let visibleRows = rows;
+        try {
+          const { data: gradeRows, error: gradeError } = await supabase
+            .from('curriculum_grades')
+            .select('curriculum_id')
+            .eq('is_active', true);
+          if (!gradeError && gradeRows) {
+            const withGrades = new Set(gradeRows.map((g) => g.curriculum_id));
+            const filtered = rows.filter((c) => withGrades.has(c.id));
+            if (filtered.length > 0) visibleRows = filtered;
+          }
+        } catch (gradeErr) {
+          console.error('Could not check curriculum grades:', gradeErr);
+        }
+
         if (!cancelled) {
-          setCurricula(rows);
+          setCurricula(visibleRows);
         }
       } catch (err) {
         console.error('Failed to load curricula:', err);
