@@ -32,6 +32,7 @@ import {
 
 import { SUBJECT_META } from '@/data/subjects';
 import { CurriculumSelector } from '@/components/CurriculumSelector';
+import { ParentCodeCard } from '@/components/ParentCodeCard';
 import type { StudentPageProps } from './types';
 import { fetchStudentExamData } from '@/lib/studentCurriculum';
 import { cn } from '@/lib/utils';
@@ -465,6 +466,8 @@ export function StudentDashboard({
           console.log('تم تحديث المنهج إلى:', updatedName);
         }}
       />
+
+      <ParentCodeCard />
 
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
