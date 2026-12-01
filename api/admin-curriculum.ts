@@ -1,3 +1,4 @@
+import { randomBytes, createHash } from 'node:crypto';
 
 import type {
   VercelRequest,
@@ -17,6 +18,7 @@ type Action =
   | 'create'
   | 'update'
   | 'delete'
+  | 'issue_claim_code'
   | 'verify'
   | 'update_publication_settings'
   | 'list_students'
@@ -313,6 +315,19 @@ export default async function handler(
     // ==========================================
     // STUDENT MANAGEMENT
     // ==========================================
+
+    if (body.action === 'issue_claim_code') {
+      if (typeof body.student_id !== 'string') return sendError(res, 400, 'Student id required');
+      const { data: target, error: lookupError } = await adminClient.from('students').select('id').eq('id', body.student_id).single();
+      if (lookupError || !target) return sendError(res, 404, 'Student not found');
+      const code = randomBytes(24).toString('base64url');
+      const expiresAt = new Date(Date.now() + 24*60*60*1000).toISOString();
+      const { error } = await adminClient.from('stage0_student_claims').upsert({
+        student_id: target.id, code_hash: createHash('sha256').update(code).digest('hex'), expires_at: expiresAt, used_at: null,
+      });
+      if (error) return sendError(res, 503, 'Cannot issue access code');
+      return res.json({ data: { code, expiresAt } });
+    }
 
     // Fetch real students from Supabase.
     if (body.action === 'list_students') {
