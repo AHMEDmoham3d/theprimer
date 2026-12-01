@@ -497,7 +497,7 @@ export async function sendWhatsAppMessage(input: {
   try {
     const { error } = await supabase.from('whatsapp_messages').insert({
       ...input,
-      status: 'sent',
+      status: 'pending',
     });
 
     if (error) {
