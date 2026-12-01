@@ -1,4 +1,4 @@
-import { authorizeStudent } from './_guard';
+import { authorizeStudent } from './_guard.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
