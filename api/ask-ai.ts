@@ -1,5 +1,6 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { authorizeStudent, recordUsage } from './_guard.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
@@ -750,6 +751,15 @@ export default async function handler(
     });
   }
 
+  let authorized;
+  try {
+    authorized = await authorizeStudent(req, 'chat');
+  } catch {
+    return res.status(503).json({ error: 'الخدمة غير متاحة مؤقتًا. حاول بعد شوية.' });
+  }
+  if (authorized.status !== 200) return res.status(authorized.status).json({ error: authorized.error });
+  const studentId = authorized.studentId;
+
   const apiKey = process.env.GROQ_API_KEY;
 
   if (!apiKey) {
@@ -1246,6 +1256,16 @@ ${
         error: 'The AI provider returned an empty answer',
       });
     }
+
+    await recordUsage({
+      studentId,
+      studentName,
+      type: 'tutor_chat',
+      subject: subject || null,
+      promptTokens: Number(result.data?.usage?.prompt_tokens) || 0,
+      completionTokens: Number(result.data?.usage?.completion_tokens) || 0,
+      model: 'openai/gpt-oss-120b',
+    });
 
     const rawSteps = Array.isArray(parsedResponse.steps)
       ? parsedResponse.steps

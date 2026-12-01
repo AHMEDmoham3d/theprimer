@@ -40,7 +40,7 @@ export function AdminWhatsApp(_: AdminPageProps) {
 
   const sentCount = messages.filter((m) => m.status === 'sent').length;
   const pendingCount = messages.filter((m) => m.status === 'pending').length;
-  const companyNumber = templates[0]?.company_sending_number ?? '+20 100 123 4567';
+  const companyNumber = templates[0]?.company_sending_number ?? '';
 
   const handleToggle = async (tpl: WhatsAppTemplateRow) => {
     const ok = await updateWhatsAppTemplate(tpl.id, { enabled: !tpl.enabled });
@@ -77,17 +77,19 @@ export function AdminWhatsApp(_: AdminPageProps) {
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-bold text-white">أتمتة واتساب</h2>
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-3 py-2">
-            <Building2 size={14} className="text-green-400" />
-            <span className="text-xs text-green-300">رقم الشركة: {companyNumber}</span>
-          </div>
-          <Badge variant="success"><Power size={12} /> يعمل تلقائياً</Badge>
+          {companyNumber && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#2a2a2a] bg-[#141414] px-3 py-2">
+              <Building2 size={14} className="text-neutral-400" />
+              <span className="text-xs text-neutral-300">رقم الشركة: {companyNumber}</span>
+            </div>
+          )}
+          <Badge variant="warning"><Power size={12} /> غير متصل بمزوّد واتساب بعد — الرسائل تُسجَّل فقط</Badge>
         </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-        <StatCard label="رسائل مرسلة" value={sentCount} icon={<Send size={20} />} change="تلقائياً" trend="up" />
-        <StatCard label="منتظرة" value={pendingCount} icon={<Clock size={20} />} />
+        <StatCard label="رسائل مسجّلة" value={sentCount + pendingCount} icon={<Send size={20} />} />
+        <StatCard label="في الانتظار" value={pendingCount} icon={<Clock size={20} />} change="لم تُرسل فعليًا" />
         <StatCard label="قوالب نشطة" value={templates.filter((t) => t.enabled).length} icon={<MessageCircle size={20} />} />
         <StatCard label="طلاب بأرقام مسجلة" value={students.filter((s) => s.parent_phone || s.student_phone).length} icon={<Users size={20} />} />
       </div>

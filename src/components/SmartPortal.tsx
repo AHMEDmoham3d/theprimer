@@ -1,3 +1,4 @@
+import { studentAccountRequest } from '@/lib/studentAuth';
 
 import { useState, useEffect } from 'react';
 import {
@@ -10,7 +11,6 @@ import {
   Users,
   ArrowRight,
   Zap,
-  MessageCircle,
 } from 'lucide-react';
 import type { Role } from '@/types';
 import { useLang } from '@/lib/i18n';
@@ -18,11 +18,11 @@ import {
   fetchCurricula,
   fetchCurriculumGrades,
   createStudent,
-  sendWhatsAppMessagePaced,
   type CurriculumRow,
   type CurriculumGradeRow,
 } from '@/lib/db';
 import { Logo } from '@/components/Logo';
+import { supabase } from '@/lib/supabase';
 
 interface SmartPortalProps {
   onChoose: (role: Role, entityId?: string) => void;
@@ -52,6 +52,24 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
   const [selectedCurriculumName, setSelectedCurriculumName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [claimCode, setClaimCode] = useState('');
+  const [guardianConsent, setGuardianConsent] = useState(false);
+
+  useEffect(() => {
+    void studentAccountRequest('current').then(student => {
+      if (student?.id) onChoose('student', student.id);
+    }).catch(() => { /* Claim and registration show actionable errors on submit. */ });
+  }, []);
+
+  async function handleClaim() {
+    setSubmitting(true); setError('');
+    try {
+      const student = await studentAccountRequest('claim', { code: claimCode.trim() });
+      localStorage.setItem('current_student_id', student.id);
+      onChoose('student', student.id);
+    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الدخول.'); }
+    finally { setSubmitting(false); }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -62,8 +80,25 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       try {
         const rows = await fetchCurricula();
 
+        // Hide curricula that have no active grades: a student cannot finish
+        // registration with them. Rows stay in the database, nothing is deleted.
+        let visibleRows = rows;
+        try {
+          const { data: gradeRows, error: gradeError } = await supabase
+            .from('curriculum_grades')
+            .select('curriculum_id')
+            .eq('is_active', true);
+          if (!gradeError && gradeRows) {
+            const withGrades = new Set(gradeRows.map((g) => g.curriculum_id));
+            const filtered = rows.filter((c) => withGrades.has(c.id));
+            if (filtered.length > 0) visibleRows = filtered;
+          }
+        } catch (gradeErr) {
+          console.error('Could not check curriculum grades:', gradeErr);
+        }
+
         if (!cancelled) {
-          setCurricula(rows);
+          setCurricula(visibleRows);
         }
       } catch (err) {
         console.error('Failed to load curricula:', err);
@@ -234,6 +269,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
 
     try {
       const createdStudent = await createStudent({
+        guardianConsent,
         name: studentName.trim(),
         grade: gradeLabel,
         stage: selectedGrade.stage,
@@ -257,49 +293,6 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       const realStudentId = createdStudent.id;
 
       localStorage.setItem('current_student_id', realStudentId);
-
-      try {
-        const companyNumber = '+20 100 123 4567';
-
-        if (parentPhone.trim()) {
-          await sendWhatsAppMessagePaced({
-            student_id: realStudentId,
-            student_name: studentName.trim(),
-            recipient: 'parent',
-            recipient_phone: parentPhone.trim(),
-            recipient_name: parentName.trim() || t.parent,
-            recipient_email: parentEmail.trim(),
-            content:
-              lang === 'ar'
-                ? `أهلاً بك في The Primer! ابنك ${studentName.trim()} تم تسجيله بنجاح. مدرّسه الشخصي جاهز 24/7. المنهج: ${selectedCurriculumName || 'سيتم تحديده'}، الصف: ${gradeLabel}.`
-                : `Welcome to The Primer! Your child ${studentName.trim()} has been registered. Their personal tutor is ready 24/7. Curriculum: ${selectedCurriculumName || 'TBD'}, grade: ${gradeLabel}.`,
-            trigger_type: 'welcome',
-            company_sending_number: companyNumber,
-          });
-        }
-
-        if (studentPhone.trim()) {
-          await sendWhatsAppMessagePaced({
-            student_id: realStudentId,
-            student_name: studentName.trim(),
-            recipient: 'student',
-            recipient_phone: studentPhone.trim(),
-            recipient_name: studentName.trim(),
-            recipient_email: studentEmail.trim(),
-            content:
-              lang === 'ar'
-                ? `أهلاً ${studentName.trim()}! مدرّسك الشخصي في The Primer جاهز. اسأل أي سؤال في أي وقت — أنا هنا 24/7.`
-                : `Hi ${studentName.trim()}! Your personal tutor at The Primer is ready. Ask any question anytime — I'm here 24/7.`,
-            trigger_type: 'welcome',
-            company_sending_number: companyNumber,
-          });
-        }
-      } catch (whatsappErr) {
-        console.error(
-          'WhatsApp notification skipped/failed safely:',
-          whatsappErr
-        );
-      }
 
       onChoose('student', realStudentId);
     } catch (registrationErr) {
@@ -344,6 +337,13 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
               </div>
             </div>
 
+            <div className="rounded-2xl border border-[#2a2a2a] bg-[#141414] p-5 space-y-3">
+              <h3 className="text-base font-bold text-white">عندك حساب؟ ادخل بكود الإدارة</h3>
+              <p className="text-xs text-neutral-400">على نفس الجهاز هتدخل تلقائيًا. لو غيرت الجهاز أو مسحت بيانات المتصفح، اطلب كود جديد من الإدارة. تقدّمك محفوظ.</p>
+              <input aria-label="كود دخول الطالب" value={claimCode} onChange={e => setClaimCode(e.target.value)} className="w-full rounded-xl border border-[#2a2a2a] bg-[#0f0f0f] px-4 py-3 text-sm text-white" />
+              <button disabled={submitting || !claimCode.trim()} onClick={() => void handleClaim()} className="btn-primary w-full text-xs">{submitting ? 'جارٍ الدخول...' : 'دخول حسابي'}</button>
+              {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+            </div>
             <div className="space-y-3 pt-2">
               <button
                 onClick={() => setStep('student-onboard')}
@@ -579,30 +579,10 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                 </div>
               </div>
 
-              {(parentPhone || studentPhone) && (
-                <div className="mt-4 rounded-xl border border-green-500/20 bg-green-500/5 p-3">
-                  <div className="flex items-center gap-2 mb-1">
-                    <MessageCircle size={14} className="text-green-400" />
-                    <span className="text-xs font-medium text-green-300">
-                      {lang === 'ar'
-                        ? 'هنرسل رسالة واتساب ترحيب أوتوماتيك:'
-                        : 'Auto WhatsApp welcome will be sent to:'}
-                    </span>
-                  </div>
-
-                  {parentPhone && (
-                    <p className="text-[10px] text-neutral-400">
-                      {t.parent}: {parentPhone} {parentEmail && `· ${parentEmail}`}
-                    </p>
-                  )}
-
-                  {studentPhone && (
-                    <p className="text-[10px] text-neutral-400">
-                      {t.newStudent}: {studentPhone} {studentEmail && `· ${studentEmail}`}
-                    </p>
-                  )}
-                </div>
-              )}
+              <label className="flex gap-2 text-xs text-neutral-300 leading-6 mt-4">
+                <input type="checkbox" checked={guardianConsent} onChange={event => setGuardianConsent(event.target.checked)} />
+                <span>أنا ولي الأمر أو عندي موافقته على تسجيل بيانات الطالب واستخدام الذكاء الاصطناعي، وقرأت <a href="/privacy" className="underline">الخصوصية</a> و<a href="/terms" className="underline">الشروط</a>.</span>
+              </label>
 
               {error && (
                 <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-sm text-red-400">

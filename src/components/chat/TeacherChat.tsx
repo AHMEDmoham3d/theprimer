@@ -1517,6 +1517,12 @@ export function TeacherChat({
 
     const listener = new StudentVoiceListener({
 
+      // While the tutor is speaking, require ~0.8s of sustained speech
+      // before interrupting: speaker echo and room noise cross the volume
+      // threshold in short bursts and were cutting the tutor's audio off
+      // mid-sentence. Real student speech is sustained and still interrupts.
+      interruptConfirmMs: () => (tutorSpeakingRef.current ? 800 : 0),
+
       onSpeechStart: () => {
 
         voiceInterruptingTutorRef.current = tutorSpeakingRef.current;

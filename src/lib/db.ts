@@ -1,3 +1,4 @@
+import { studentAccountRequest } from '@/lib/studentAuth';
 
 import { supabase } from '@/lib/supabase';
 
@@ -58,6 +59,7 @@ export interface StudentRow {
 }
 
 export interface CurriculumRow {
+  school_type?: string;
   id: string;
   name: string;
   name_ar: string | null;
@@ -262,42 +264,10 @@ export async function createStudent(input: {
   parent_email: string;
   student_phone: string;
   student_email: string;
+  guardianConsent?: boolean;
 }): Promise<StudentRow | null> {
   try {
-    const avatar = input.name
-      .split(' ')
-      .slice(0, 2)
-      .map(w => w[0])
-      .join('')
-      .toUpperCase();
-
-    const { data, error } = await supabase.from('students').insert({
-      name: input.name,
-      grade: input.grade,
-      stage: input.stage ?? null,
-      grade_code: input.grade_code ?? null,
-      school_id: input.school_id,
-      school_name: input.school_name,
-      avatar,
-      // No default subject: the student's available subjects come only from curriculum_grade_subjects.
-      active_subject: '',
-      last_active: 'الآن',
-      subscription_status: 'trial',
-      parent_name: input.parent_name,
-      parent_phone: input.parent_phone,
-      parent_email: input.parent_email,
-      student_phone: input.student_phone,
-      student_email: input.student_email,
-      curriculum_id: input.curriculum_id,
-      curriculum_name: input.curriculum_name,
-    }).select().single();
-
-    if (error) {
-      console.warn('createStudent warning:', error.message);
-      return null;
-    }
-
-    return data as StudentRow;
+    return await studentAccountRequest('register', input) as StudentRow;
   } catch {
     return null;
   }
@@ -527,7 +497,7 @@ export async function sendWhatsAppMessage(input: {
   try {
     const { error } = await supabase.from('whatsapp_messages').insert({
       ...input,
-      status: 'sent',
+      status: 'pending',
     });
 
     if (error) {
@@ -697,6 +667,69 @@ export async function fetchStudentSchedule(
   }
 }
 
+const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const EN_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Builds a real weekly plan from the student's own lesson_mastery rows
+ * (which come from the curriculum). Only runs when the student has no
+ * schedule yet, so it never overwrites or duplicates anything.
+ */
+export async function generateStudentSchedule(
+  studentId: string,
+  allowedSubjects: Record<string, string>
+): Promise<ScheduleSlotRow[]> {
+  try {
+    const existing = await fetchStudentSchedule(studentId);
+    if (existing.length > 0) return existing;
+
+    const mastery = await fetchLessonMastery(studentId);
+    const rows: Omit<ScheduleSlotRow, 'id' | 'created_at'>[] = [];
+    const subjects = Object.keys(allowedSubjects);
+    const now = new Date();
+    let dayOffset = 1;
+
+    for (let i = 0; i < subjects.length && rows.length < 5; i++) {
+      const subject = subjects[i];
+      const next = mastery
+        .filter((m) => m.subject === subject && m.unlocked && (m.mastery ?? 0) < 100)
+        .sort((a, b) => a.lesson_order - b.lesson_order)[0];
+      if (!next) continue;
+      const date = new Date(now);
+      date.setDate(now.getDate() + dayOffset);
+      dayOffset += 1;
+      const dow = date.getDay();
+      rows.push({
+        student_id: studentId,
+        day_of_week: dow,
+        day_name: AR_DAYS[dow],
+        day_name_en: EN_DAYS[dow],
+        scheduled_time: '17:00',
+        subject,
+        topic: next.lesson_title,
+        duration_minutes: 25,
+        slot_type: 'lesson',
+        status: 'pending',
+      });
+    }
+
+    if (rows.length === 0) return [];
+
+    const { data, error } = await supabase
+      .from('study_schedule')
+      .insert(rows)
+      .select('*');
+
+    if (error || !data) {
+      console.warn('generateStudentSchedule warning:', error?.message);
+      return [];
+    }
+    return data as ScheduleSlotRow[];
+  } catch {
+    return [];
+  }
+}
+
 export async function updateScheduleSlotStatus(
   id: string,
   status: string
@@ -820,6 +853,59 @@ export async function updateLessonMastery(
   } catch {
     return false;
   }
+}
+
+export interface SubjectRealStats {
+  masteryPercent: number;
+  lessonsTotal: number;
+  lessonsCompleted: number;
+  examsTaken: number;
+  strengths: string[];
+  weaknesses: string[];
+}
+
+// Real per-subject stats derived from lesson_mastery, which is written by
+// actual exam activity. Never from seeded or static rows.
+export function computeSubjectRealStats(
+  rows: LessonMasteryRow[],
+  subject: string
+): SubjectRealStats {
+  const subjectRows = rows.filter((row) => row.subject === subject);
+
+  const lessonsTotal = subjectRows.length;
+  const lessonsCompleted = subjectRows.filter(
+    (row) => row.mastery >= 100 && row.exam_passed
+  ).length;
+  const examsTaken = subjectRows.filter(
+    (row) => row.exam_score !== null
+  ).length;
+
+  const masteryPercent =
+    lessonsTotal > 0
+      ? Math.round(
+          subjectRows.reduce((sum, row) => sum + row.mastery, 0) /
+            lessonsTotal
+        )
+      : 0;
+
+  const strengths = subjectRows
+    .filter((row) => row.exam_passed)
+    .slice(0, 4)
+    .map((row) => row.lesson_title);
+
+  const weaknesses = subjectRows
+    .filter((row) => row.exam_score !== null && !row.exam_passed)
+    .slice(0, 4)
+    .map((row) => row.lesson_title);
+
+  return {
+    masteryPercent,
+    lessonsTotal,
+    lessonsCompleted,
+    examsTaken,
+    strengths,
+    weaknesses,
+  };
 }
 
 export async function unlockNextLesson(

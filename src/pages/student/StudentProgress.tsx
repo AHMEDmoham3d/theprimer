@@ -17,18 +17,24 @@ import { cn } from '@/lib/utils';
 
 import {
   fetchStudentById,
-  fetchStudentProgress,
-  fetchLessonMastery,
   fetchCurriculumSubjects,
-  updateLessonMastery,
-  unlockNextLesson,
+  fetchLessonMastery,
+  computeSubjectRealStats,
   type LessonMasteryRow,
   type StudentRow,
-  type StudentProgressRow,
   type CurriculumSubjectRow,
 } from '@/lib/db';
+import { fetchStudentExamData } from '@/lib/studentCurriculum';
 
-export function StudentProgress({ studentId }: { studentId?: string }) {
+interface StudentProgressProps {
+  studentId?: string;
+  onNavigate?: (page: string) => void;
+}
+
+export function StudentProgress({
+  studentId,
+  onNavigate,
+}: StudentProgressProps) {
   const storedId =
     typeof window !== 'undefined'
       ? localStorage.getItem('current_student_id')
@@ -38,7 +44,6 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
   const activeStudentId = studentId || storedId || '';
 
   const [student, setStudent] = useState<StudentRow | null>(null);
-  const [progressRows, setProgressRows] = useState<StudentProgressRow[]>([]);
   const [mastery, setMastery] = useState<LessonMasteryRow[]>([]);
   const [curriculumSubjects, setCurriculumSubjects] = useState<CurriculumSubjectRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +55,6 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
 
     const clearStudentData = () => {
       setStudent(null);
-      setProgressRows([]);
       setMastery([]);
       setCurriculumSubjects([]);
       setSelectedSubject('');
@@ -82,10 +86,17 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
         }
 
         // Load progress only after confirming the student.
-        const [p, m] = await Promise.all([
-          fetchStudentProgress(activeStudentId),
-          fetchLessonMastery(activeStudentId),
-        ]);
+        // Real progress comes from lesson_mastery, written by actual exam
+        // activity. fetchStudentExamData also creates the student's lesson
+        // rows from their curriculum the first time (idempotent upsert).
+        let m: LessonMasteryRow[] = [];
+        try {
+          const examData = await fetchStudentExamData(activeStudentId);
+          m = examData?.masteryRows ?? [];
+        } catch (error) {
+          console.warn('Lesson mastery setup failed, reading existing rows:', error);
+          m = await fetchLessonMastery(activeStudentId);
+        }
 
         let subjects: CurriculumSubjectRow[] = [];
 
@@ -109,7 +120,6 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
         if (!isMounted) return;
 
         setStudent(s);
-        setProgressRows(p);
         setMastery(m);
         setCurriculumSubjects(subjects);
 
@@ -138,49 +148,6 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
     };
   }, [activeStudentId]);
 
-  const completeLesson = async (lesson: LessonMasteryRow) => {
-    if (!activeStudentId || !student) return;
-
-    if (lesson.mastery >= 100 && lesson.exam_passed) return;
-
-    setUpdatingId(lesson.id);
-
-    const newMastery = 100;
-    const newScore = 85;
-    const passed = newScore >= 70;
-
-    const ok = await updateLessonMastery(lesson.id, {
-      mastery: newMastery,
-      exam_score: newScore,
-      exam_passed: passed,
-    });
-
-    if (ok && passed) {
-      await unlockNextLesson(
-        activeStudentId,
-        lesson.subject,
-        lesson.lesson_order
-      );
-
-      const refreshed = await fetchLessonMastery(activeStudentId);
-      setMastery(refreshed);
-    } else {
-      setMastery((prev) =>
-        prev.map((m) =>
-          m.id === lesson.id
-            ? {
-                ...m,
-                mastery: newMastery,
-                exam_score: newScore,
-                exam_passed: passed,
-              }
-            : m
-        )
-      );
-    }
-
-    setUpdatingId(null);
-  };
 
   if (loading) {
     return (
@@ -218,21 +185,20 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
     subjectsList.map((subject) => subject.subject_key)
   );
 
-  const visibleProgressRows = progressRows.filter((row) =>
-    visibleSubjectKeys.has(row.subject)
-  );
-
-  const subjectProgressMap = new Map(
-    visibleProgressRows.map((row) => [row.subject, row])
+  const subjectsWithLessons = subjectsList.filter((subject) =>
+    mastery.some((row) => row.subject === subject.subject_key)
   );
 
   const overallMastery =
-    visibleProgressRows.length > 0
+    subjectsWithLessons.length > 0
       ? Math.round(
-          visibleProgressRows.reduce(
-            (acc, row) => acc + row.mastery,
+          subjectsWithLessons.reduce(
+            (acc, subject) =>
+              acc +
+              computeSubjectRealStats(mastery, subject.subject_key)
+                .masteryPercent,
             0
-          ) / visibleProgressRows.length
+          ) / subjectsWithLessons.length
         )
       : 0;
 
@@ -344,7 +310,7 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
         <div className="grid gap-4 sm:grid-cols-2">
           {subjectsList.map((subject) => {
             const subjKey = subject.subject_key;
-            const p = subjectProgressMap.get(subjKey);
+            const realStats = computeSubjectRealStats(mastery, subjKey);
 
             const meta = getSubjectMeta(
               subjKey,
@@ -364,11 +330,11 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
 
             const subjTotal = subjLessons.length;
 
-            const masteryVal = p?.mastery ?? 0;
-            const questionsCount = p?.questions_answered ?? 0;
-            const sessionsCount = p?.sessions_completed ?? 0;
-            const strengths = p?.strengths ?? [];
-            const weaknesses = p?.weaknesses ?? [];
+            const masteryVal = realStats.masteryPercent;
+            const examsTaken = realStats.examsTaken;
+            const lessonsCompletedCount = realStats.lessonsCompleted;
+            const strengths = realStats.strengths;
+            const weaknesses = realStats.weaknesses;
 
             return (
               <Card key={subjKey}>
@@ -389,7 +355,7 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
                     </h3>
 
                     <p className="text-xs text-neutral-500">
-                      {questionsCount} سؤال — {sessionsCount} جلسة
+                      {examsTaken} امتحان — {lessonsCompletedCount} درس مكتمل
                     </p>
                   </div>
 
@@ -724,18 +690,10 @@ export function StudentProgress({ studentId }: { studentId?: string }) {
 
                       {isNext && !isComplete && (
                         <button
-                          onClick={() => completeLesson(lesson)}
-                          disabled={updatingId === lesson.id}
-                          className="btn-primary text-xs whitespace-nowrap shrink-0 disabled:opacity-50"
+                          onClick={() => onNavigate?.('exams')}
+                          className="btn-primary text-xs whitespace-nowrap shrink-0"
                         >
-                          {updatingId === lesson.id ? (
-                            <Loader2
-                              size={12}
-                              className="animate-spin"
-                            />
-                          ) : (
-                            <Play size={12} />
-                          )}
+                          <Play size={12} />
                           ادرس وامتحن
                         </button>
                       )}

@@ -1,3 +1,4 @@
+import { authorizeStudent } from './_guard.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
@@ -9,6 +10,13 @@ export default async function handler(
     return res.status(405).json({
       error: 'Method not allowed',
     });
+  }
+
+  try {
+    const access = await authorizeStudent(req, 'tts');
+    if (access.status !== 200) return res.status(access.status).json({ error: access.error });
+  } catch {
+    return res.status(503).json({ error: 'الخدمة غير متاحة مؤقتًا.' });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;

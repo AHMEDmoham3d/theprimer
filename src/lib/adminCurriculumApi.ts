@@ -21,8 +21,12 @@ type Action =
   | 'update'
   | 'delete'
   | 'update_publication_settings'
+  | 'issue_claim_code'
   | 'list_students'
-  | 'update_student_content_access';
+  | 'update_student_content_access'
+  | 'summer_list'
+  | 'summer_generate'
+  | 'summer_set_status';
 
 export interface AdminStudentRow {
   id: string;
@@ -54,6 +58,7 @@ async function adminRequest<T>(payload: {
   data?: object;
   student_id?: string;
   content_access_enabled?: boolean;
+  status?: string;
 }): Promise<T> {
   const {
     data: sessionData,
@@ -384,3 +389,23 @@ export async function verifyAdminSession(
     email: string;
   };
 }
+
+export const adminIssueClaimCode = (studentId: string) =>
+  adminRequest<{code: string; expiresAt: string}>({ action: 'issue_claim_code', student_id: studentId });
+
+
+// --------------------------------------------------
+// Summer courses
+// --------------------------------------------------
+
+export const adminListSummerRecommendations = <T>() =>
+  adminRequest<T[]>({ action: 'summer_list' });
+
+export const adminGenerateSummerRecommendations = (studentId?: string) =>
+  adminRequest<{ generated: number; skipped: number; kept: number; total: number }>({
+    action: 'summer_generate',
+    ...(studentId ? { student_id: studentId } : {}),
+  });
+
+export const adminSetSummerStatus = <T>(id: string, status: 'confirmed' | 'hidden' | 'pending') =>
+  adminRequest<T>({ action: 'summer_set_status', id, status });

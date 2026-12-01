@@ -1,3 +1,4 @@
+import { randomBytes, createHash } from 'node:crypto';
 
 import type {
   VercelRequest,
@@ -17,10 +18,14 @@ type Action =
   | 'create'
   | 'update'
   | 'delete'
+  | 'issue_claim_code'
   | 'verify'
   | 'update_publication_settings'
   | 'list_students'
-  | 'update_student_content_access';
+  | 'update_student_content_access'
+  | 'summer_list'
+  | 'summer_generate'
+  | 'summer_set_status';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -284,6 +289,7 @@ export default async function handler(
     id?: string;
     student_id?: string;
     content_access_enabled?: boolean;
+    status?: string;
     data?: unknown;
   };
 
@@ -313,6 +319,190 @@ export default async function handler(
     // ==========================================
     // STUDENT MANAGEMENT
     // ==========================================
+
+    if (body.action === 'issue_claim_code') {
+      if (typeof body.student_id !== 'string') return sendError(res, 400, 'Student id required');
+      const { data: target, error: lookupError } = await adminClient.from('students').select('id').eq('id', body.student_id).single();
+      if (lookupError || !target) return sendError(res, 404, 'Student not found');
+      const code = randomBytes(24).toString('base64url');
+      const expiresAt = new Date(Date.now() + 24*60*60*1000).toISOString();
+      const { error } = await adminClient.from('stage0_student_claims').upsert({
+        student_id: target.id, code_hash: createHash('sha256').update(code).digest('hex'), expires_at: expiresAt, used_at: null,
+      });
+      if (error) return sendError(res, 503, 'Cannot issue access code');
+      return res.json({ data: { code, expiresAt } });
+    }
+
+    // ==========================================
+    // SUMMER COURSES (built from real student data)
+    // ==========================================
+
+    if (body.action === 'summer_list') {
+      const { data, error } = await adminClient
+        .from('summer_course_recommendations')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (error) return sendError(res, 400, error.message);
+      return res.status(200).json({ data: data || [] });
+    }
+
+    if (body.action === 'summer_set_status') {
+      if (typeof body.id !== 'string') return sendError(res, 400, 'Recommendation id required');
+      if (body.status !== 'confirmed' && body.status !== 'hidden' && body.status !== 'pending') {
+        return sendError(res, 400, 'Invalid status');
+      }
+      const now = new Date().toISOString();
+      const { data, error } = await adminClient
+        .from('summer_course_recommendations')
+        .update({ status: body.status, updated_at: now, confirmed_at: body.status === 'confirmed' ? now : null })
+        .eq('id', body.id)
+        .select('*')
+        .single();
+      if (error) return sendError(res, 400, error.message);
+      return res.status(200).json({ data });
+    }
+
+    if (body.action === 'summer_generate') {
+      const SUBJECT_AR: Record<string, string> = {
+        arabic: 'اللغة العربية', math: 'الرياضيات', english: 'اللغة الإنجليزية', science: 'العلوم',
+        physics: 'الفيزياء', chemistry: 'الكيمياء', biology: 'الأحياء', history: 'التاريخ', geography: 'الجغرافيا',
+      };
+      const label = (code: string) => SUBJECT_AR[code] || code;
+
+      let studentsQuery = adminClient.from('students').select('id,name');
+      if (typeof body.student_id === 'string') studentsQuery = studentsQuery.eq('id', body.student_id);
+      const { data: students, error: stErr } = await studentsQuery;
+      if (stErr) return sendError(res, 400, stErr.message);
+
+      const ids = (students || []).map((s: { id: string }) => s.id);
+      if (ids.length === 0) return res.status(200).json({ data: { generated: 0, skipped: 0, total: 0 } });
+
+      const { data: mastery, error: mErr } = await adminClient
+        .from('lesson_mastery')
+        .select('student_id,subject,mastery,exam_score,exam_passed,unlocked')
+        .in('student_id', ids);
+      if (mErr) return sendError(res, 400, mErr.message);
+      const { data: progress } = await adminClient
+        .from('student_progress')
+        .select('student_id,subject,mastery,questions_answered,sessions_completed,strengths,weaknesses')
+        .in('student_id', ids);
+      const { data: existing } = await adminClient
+        .from('summer_course_recommendations')
+        .select('student_id,status')
+        .in('student_id', ids);
+      const existingStatus = new Map<string, string>((existing || []).map((r: { student_id: string; status: string }) => [r.student_id, r.status]));
+
+      type Agg = { subject: string; lessons: number; passed: number; masterySum: number; examSum: number; exams: number; questions: number; sessions: number; weaknesses: string[]; strengths: string[] };
+      let generated = 0;
+      let skipped = 0;
+      let kept = 0;
+
+      for (const st of students || []) {
+        const stId = (st as { id: string }).id;
+        const stName = (st as { name: string }).name;
+        // Do not overwrite a recommendation the admin already confirmed or hid.
+        const prev = existingStatus.get(stId);
+        if (prev === 'confirmed' || prev === 'hidden') { kept++; continue; }
+
+        const bySubject = new Map<string, Agg>();
+        const get = (subject: string): Agg => {
+          let a = bySubject.get(subject);
+          if (!a) {
+            a = { subject, lessons: 0, passed: 0, masterySum: 0, examSum: 0, exams: 0, questions: 0, sessions: 0, weaknesses: [], strengths: [] };
+            bySubject.set(subject, a);
+          }
+          return a;
+        };
+        (mastery || []).filter((m: { student_id: string }) => m.student_id === stId).forEach((m: { subject: string; mastery: number | null; exam_score: number | null; exam_passed: boolean | null; unlocked: boolean | null }) => {
+          const a = get(m.subject);
+          a.lessons += 1;
+          a.masterySum += Number(m.mastery) || 0;
+          if (m.exam_passed) a.passed += 1;
+          if (m.exam_score !== null && m.exam_score !== undefined) { a.examSum += Number(m.exam_score) || 0; a.exams += 1; }
+        });
+        (progress || []).filter((p: { student_id: string }) => p.student_id === stId).forEach((p: { subject: string; questions_answered: number | null; sessions_completed: number | null; strengths: string[] | null; weaknesses: string[] | null }) => {
+          const a = get(p.subject);
+          a.questions += Number(p.questions_answered) || 0;
+          a.sessions += Number(p.sessions_completed) || 0;
+          a.weaknesses = (p.weaknesses || []).slice(0, 3);
+          a.strengths = (p.strengths || []).slice(0, 3);
+        });
+
+        const rows = [...bySubject.values()].filter((a) => a.lessons > 0 || a.questions > 0 || a.sessions > 0);
+        if (rows.length === 0) { skipped++; continue; }
+
+        const scored = rows.map((a) => {
+          const avg = a.lessons > 0 ? Math.round(Math.min(100, Math.max(0, a.masterySum / a.lessons))) : 0;
+          const exam = a.exams > 0 ? Math.round(a.examSum / a.exams) : null;
+          return { a, avg, exam, level: exam !== null ? Math.round((avg + exam) / 2) : avg };
+        }).sort((x, y) => x.level - y.level);
+
+        const courses: Array<{ title: string; description: string; duration: string; reason: string; match_score: number }> = [];
+        const evidence: Array<{ factor: string; detail: string }> = [];
+        const weakest = scored[0];
+        const strongest = scored[scored.length - 1];
+
+        if (weakest.level < 70) {
+          courses.push({
+            title: `كورس تقوية ${label(weakest.a.subject)}`,
+            description: 'مراجعة الدروس اللي محتاجة تثبيت مع تمارين مركزة.',
+            duration: '4 أسابيع',
+            reason: `متوسط الإتقان في ${label(weakest.a.subject)} ${weakest.level}% وده أقل من حد النجاح 70%.`,
+            match_score: Math.min(99, 100 - weakest.level),
+          });
+          evidence.push({ factor: 'نقاط تحتاج تركيز', detail: `${label(weakest.a.subject)} — إتقان ${weakest.level}% في ${weakest.a.lessons} درس` });
+        }
+        if (strongest.level >= 80 && strongest !== weakest) {
+          courses.push({
+            title: `كورس تفوق ${label(strongest.a.subject)}`,
+            description: 'موضوعات متقدمة وتحديات لتوسيع مستوى الطالب.',
+            duration: '4 أسابيع',
+            reason: `متوسط الإتقان في ${label(strongest.a.subject)} ${strongest.level}% — مستوى قوي يستحق التوسع.`,
+            match_score: Math.min(99, strongest.level),
+          });
+          evidence.push({ factor: 'نقاط القوة', detail: `${label(strongest.a.subject)} — إتقان ${strongest.level}%` });
+        }
+        if (courses.length === 0) {
+          courses.push({
+            title: `كورس مراجعة شاملة ${label(weakest.a.subject)}`,
+            description: 'مراجعة منتظمة لتثبيت المستوى الحالي خلال الصيف.',
+            duration: '3 أسابيع',
+            reason: `مستوى الطالب في ${label(weakest.a.subject)} ${weakest.level}% ومحتاج استمرارية للحفاظ عليه.`,
+            match_score: Math.max(60, weakest.level),
+          });
+        }
+        scored.forEach((x) => {
+          evidence.push({
+            factor: 'تعلم ' + label(x.a.subject),
+            detail: `${x.a.lessons} درس، ${x.a.passed} نجح فيها${x.exam !== null ? `، متوسط الامتحانات ${x.exam}%` : ''}${x.a.questions ? `، ${x.a.questions} سؤال` : ''}`,
+          });
+          x.a.weaknesses.forEach((w) => evidence.push({ factor: 'نقاط تحتاج تركيز', detail: w }));
+          x.a.strengths.forEach((w) => evidence.push({ factor: 'نقاط القوة', detail: w }));
+        });
+
+        const reasoning = `الاقتراحات مبنية على بيانات الطالب الفعلية في ${scored.length} مادة: ` +
+          scored.map((x) => `${label(x.a.subject)} ${x.level}%`).join('، ') + '.';
+
+        const now = new Date().toISOString();
+        const { error: upErr } = await adminClient
+          .from('summer_course_recommendations')
+          .upsert({
+            student_id: stId,
+            student_name: stName,
+            courses,
+            ai_reasoning: reasoning,
+            evidence,
+            status: 'pending',
+            confirmed_at: null,
+            updated_at: now,
+            source: 'generated',
+          }, { onConflict: 'student_id' });
+        if (upErr) return sendError(res, 400, upErr.message);
+        generated++;
+      }
+
+      return res.status(200).json({ data: { generated, skipped, kept, total: ids.length } });
+    }
 
     // Fetch real students from Supabase.
     if (body.action === 'list_students') {

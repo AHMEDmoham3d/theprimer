@@ -1,5 +1,6 @@
 
 import type { StepAnimation, ShapeInstruction } from '@/types';
+import { supabase } from '@/lib/supabase';
 
 export interface StudentContext {
   name: string;
@@ -268,12 +269,20 @@ export async function askAITutor(
     ...tutorOptions
   } = options || {};
 
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+
   const res = await fetch('/api/ask-ai', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
     body: JSON.stringify({
+      studentId:
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem('current_student_id')
+          : null,
       prompt,
       studentContext,
       conversationHistory: tutorOptions.conversationHistory || [],

@@ -20,6 +20,7 @@ import {
   type PublicationTerm,
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
+import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
 
@@ -36,6 +37,28 @@ export function AdminContent(_: AdminPageProps) {
   const [lessons, setLessons] = useState<Record<string, CurriculumLessonRow[]>>({});
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
+  const [lessonModal, setLessonModal] = useState<{ title: string; initial: LessonDraft; onSave: (d: LessonDraft) => Promise<void> } | null>(null);
+  const [dialog, setDialog] = useState<{
+    kind: 'text' | 'confirm';
+    message: string;
+    value: string;
+    resolve: (v: string | boolean | null) => void;
+  } | null>(null);
+
+  const askText = (message: string, defaultValue = '') =>
+    new Promise<string | null>((resolve) =>
+      setDialog({ kind: 'text', message, value: defaultValue, resolve: resolve as (v: string | boolean | null) => void })
+    );
+
+  const askConfirm = (message: string) =>
+    new Promise<boolean>((resolve) =>
+      setDialog({ kind: 'confirm', message, value: '', resolve: resolve as (v: string | boolean | null) => void })
+    );
+
+  const closeDialog = (result: string | boolean | null) => {
+    dialog?.resolve(result);
+    setDialog(null);
+  };
 
   const [currentTerm, setCurrentTerm] = useState<PublicationTerm>('first');
   const [savedCurrentTerm, setSavedCurrentTerm] = useState<PublicationTerm>('first');
@@ -164,22 +187,22 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function addCurriculum() {
-    const name = window.prompt(
+    const name = await askText(
       'اسم المنهج بالإنجليزية أو الاسم الأساسي:'
     );
 
     if (!name?.trim()) return;
 
     const name_ar =
-      window.prompt('اسم المنهج بالعربية:') || '';
+      await askText('اسم المنهج بالعربية:') || '';
 
     const stage =
-      window.prompt(
+      await askText(
         'المرحلة (مثال: primary / preparatory / secondary) — اختياري:'
       ) || '';
 
     const description =
-      window.prompt('وصف المنهج — اختياري:') || '';
+      await askText('وصف المنهج — اختياري:') || '';
 
     await runAction(async () => {
       await adminCreateCurriculum({
@@ -194,19 +217,19 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function editCurriculum(row: CurriculumRow) {
-    const name = window.prompt(
+    const name = await askText(
       'اسم المنهج:',
       row.name
     );
 
     if (!name?.trim()) return;
 
-    const name_ar = window.prompt(
+    const name_ar = await askText(
       'الاسم بالعربية:',
       row.name_ar || ''
     ) ?? row.name_ar;
 
-    const description = window.prompt(
+    const description = await askText(
       'الوصف:',
       row.description || ''
     ) ?? row.description;
@@ -224,7 +247,7 @@ export function AdminContent(_: AdminPageProps) {
 
   async function removeCurriculum(row: CurriculumRow) {
     if (
-      !window.confirm(
+      !await askConfirm(
         `حذف منهج «${row.name_ar || row.name}»؟ سيتم حذف الصفوف والمواد والوحدات والدروس التابعة إذا كانت العلاقات مفعّلة بالحذف المتتابع.`
       )
     ) {
@@ -238,26 +261,26 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function addGrade(curriculumId: string) {
-    const stage = window.prompt(
+    const stage = await askText(
       'المرحلة الدراسية (مثال: secondary):'
     );
 
     if (!stage?.trim()) return;
 
-    const grade_code = window.prompt(
+    const grade_code = await askText(
       'كود الصف (مثال: secondary-1):'
     );
 
     if (!grade_code?.trim()) return;
 
-    const grade_name_ar = window.prompt(
+    const grade_name_ar = await askText(
       'اسم الصف بالعربية:'
     );
 
     if (!grade_name_ar?.trim()) return;
 
     const grade_name =
-      window.prompt(
+      await askText(
         'اسم الصف بالإنجليزية:',
         grade_code
       ) || grade_code;
@@ -278,14 +301,14 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function editGrade(row: CurriculumGradeRow) {
-    const grade_name_ar = window.prompt(
+    const grade_name_ar = await askText(
       'اسم الصف بالعربية:',
       row.grade_name_ar
     );
 
     if (!grade_name_ar?.trim()) return;
 
-    const grade_name = window.prompt(
+    const grade_name = await askText(
       'اسم الصف بالإنجليزية:',
       row.grade_name
     ) ?? row.grade_name;
@@ -302,7 +325,7 @@ export function AdminContent(_: AdminPageProps) {
 
   async function removeGrade(row: CurriculumGradeRow) {
     if (
-      !window.confirm(
+      !await askConfirm(
         `حذف الصف «${row.grade_name_ar}»؟`
       )
     ) {
@@ -350,7 +373,7 @@ export function AdminContent(_: AdminPageProps) {
       )
       .join('\n');
 
-    const selectedGradeNumber = window.prompt(
+    const selectedGradeNumber = await askText(
       `اختار الصف الذي تريد إضافة المادة إليه بكتابة رقمه:\n\n${gradeOptions}`
     );
 
@@ -367,14 +390,14 @@ export function AdminContent(_: AdminPageProps) {
       return;
     }
 
-    const subject_name_ar = window.prompt('اسم المادة بالعربية:');
+    const subject_name_ar = await askText('اسم المادة بالعربية:');
     if (!subject_name_ar?.trim()) return;
 
     const subject_name =
-      window.prompt('اسم المادة بالإنجليزية (اختياري):')?.trim() ||
+      (await askText('اسم المادة بالإنجليزية (اختياري):'))?.trim() ||
       subject_name_ar.trim();
 
-    const subject_key_input = window.prompt(
+    const subject_key_input = await askText(
       'مفتاح المادة باللغة الإنجليزية أو بحروف صغيرة، مثل: arabic أو math أو physics.\nاكتب مفتاحًا مميزًا لهذه المادة:'
     );
 
@@ -441,14 +464,14 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function editSubject(row: CurriculumSubjectRow) {
-    const subject_name_ar = window.prompt(
+    const subject_name_ar = await askText(
       'اسم المادة بالعربية:',
       row.subject_name_ar
     );
 
     if (!subject_name_ar?.trim()) return;
 
-    const subject_name = window.prompt(
+    const subject_name = await askText(
       'اسم المادة بالإنجليزية:',
       row.subject_name
     ) ?? row.subject_name;
@@ -465,7 +488,7 @@ export function AdminContent(_: AdminPageProps) {
 
   async function removeSubject(row: CurriculumSubjectRow) {
     if (
-      !window.confirm(
+      !await askConfirm(
         `حذف المادة «${row.subject_name_ar}»؟ سيتم حذف وحداتها ودروسها التابعة.`
       )
     ) {
@@ -532,14 +555,14 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function addUnit(subject: CurriculumSubjectRow) {
-    const name_ar = window.prompt(
+    const name_ar = await askText(
       'اسم الوحدة بالعربية:'
     );
 
     if (!name_ar?.trim()) return;
 
     const name =
-      window.prompt(
+      await askText(
         'اسم الوحدة الأساسي:',
         name_ar
       ) || name_ar;
@@ -551,7 +574,7 @@ export function AdminContent(_: AdminPageProps) {
     if (isFullYear) {
       term = 'full_year';
     } else {
-      const selectedTerm = window.prompt(
+      const selectedTerm = await askText(
         'ترم الوحدة: اكتب first للترم الأول أو second للترم الثاني:',
         'first'
       );
@@ -584,7 +607,7 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function editUnit(row: CurriculumUnitRow) {
-    const name_ar = window.prompt(
+    const name_ar = await askText(
       'اسم الوحدة:',
       row.name_ar || row.name
     );
@@ -592,7 +615,7 @@ export function AdminContent(_: AdminPageProps) {
     if (!name_ar?.trim()) return;
 
     const name =
-      window.prompt(
+      await askText(
         'الاسم الأساسي:',
         row.name
       ) || row.name;
@@ -610,7 +633,7 @@ export function AdminContent(_: AdminPageProps) {
     if (isFullYear) {
       term = 'full_year';
     } else {
-      const selectedTerm = window.prompt(
+      const selectedTerm = await askText(
         'ترم الوحدة: اكتب first للترم الأول أو second للترم الثاني:',
         row.term === 'second' ? 'second' : 'first'
       );
@@ -641,7 +664,7 @@ export function AdminContent(_: AdminPageProps) {
 
   async function removeUnit(row: CurriculumUnitRow) {
     if (
-      !window.confirm(
+      !await askConfirm(
         `حذف الوحدة «${row.name_ar || row.name}» ودروسها؟`
       )
     ) {
@@ -654,71 +677,51 @@ export function AdminContent(_: AdminPageProps) {
     });
   }
 
-  async function addLesson(unit: CurriculumUnitRow) {
-    const name_ar = window.prompt(
-      'اسم الدرس بالعربية:'
-    );
-
-    if (!name_ar?.trim()) return;
-
-    const name =
-      window.prompt(
-        'اسم الدرس الأساسي:',
-        name_ar
-      ) || name_ar;
-
-    const content =
-      window.prompt(
-        'محتوى الدرس (يمكنك تركه فارغًا وإضافته لاحقًا):'
-      ) || '';
-
-    await runAction(async () => {
-      await adminCreateLesson({
-        unit_id: unit.id,
-        name,
-        name_ar,
-        content,
-        sort_order:
-          (lessons[unit.id]?.length || 0) + 1,
-      });
-
-      await loadLessons(unit.id);
+  function addLesson(unit: CurriculumUnitRow) {
+    setLessonModal({
+      title: 'درس جديد',
+      initial: { name_ar: '', name: '', objectives: '', explanation: '', examples: '', notes: '' },
+      onSave: async (d) => {
+        await runAction(async () => {
+          await adminCreateLesson({
+            unit_id: unit.id,
+            name: d.name,
+            name_ar: d.name_ar.trim(),
+            content: composeLessonContent(d),
+            sort_order: (lessons[unit.id]?.length || 0) + 1,
+          });
+          await loadLessons(unit.id);
+        });
+        setLessonModal(null);
+      },
     });
   }
 
-  async function editLesson(row: CurriculumLessonRow) {
-    const name_ar = window.prompt(
-      'اسم الدرس:',
-      row.name_ar || row.name
-    );
-
-    if (!name_ar?.trim()) return;
-
-    const name =
-      window.prompt(
-        'الاسم الأساسي:',
-        row.name
-      ) || row.name;
-
-    const content = window.prompt(
-      'محتوى الدرس:',
-      row.content
-    ) ?? row.content;
-
-    await runAction(async () => {
-      await adminUpdateLesson(row.id, {
-        name,
-        name_ar,
-        content,
-      });
-
-      await loadLessons(row.unit_id);
+  function editLesson(row: CurriculumLessonRow) {
+    setLessonModal({
+      title: 'تعديل الدرس',
+      initial: {
+        name_ar: row.name_ar || row.name,
+        name: row.name,
+        ...parseLessonContent(row.content),
+      },
+      onSave: async (d) => {
+        await runAction(async () => {
+          await adminUpdateLesson(row.id, {
+            name: d.name,
+            name_ar: d.name_ar.trim(),
+            content: composeLessonContent(d),
+          });
+          await loadLessons(row.unit_id);
+        });
+        setLessonModal(null);
+      },
     });
   }
 
   async function removeLesson(row: CurriculumLessonRow) {
     if (
-      !window.confirm(
+      !await askConfirm(
         `حذف الدرس «${row.name_ar || row.name}»؟`
       )
     ) {
@@ -945,9 +948,11 @@ export function AdminContent(_: AdminPageProps) {
                       </p>
                     </div>
 
-                    <Badge variant="info">
-                      {currSubjects.length} مواد
-                    </Badge>
+                    {subjects[curr.id] && (
+                      <Badge variant="info">
+                        {currSubjects.length} مواد
+                      </Badge>
+                    )}
 
                     {isExpanded ? (
                       <ChevronDown size={18} />
@@ -1080,9 +1085,11 @@ export function AdminContent(_: AdminPageProps) {
                                 </span>
                               </span>
 
-                              <span className="text-xs text-neutral-400">
-                                {subUnits.length} وحدات
-                              </span>
+                              {units[cs.id] && (
+                                <span className="text-xs text-neutral-400">
+                                  {subUnits.length} وحدات
+                                </span>
+                              )}
 
                               {open ? (
                                 <ChevronDown size={15} />
@@ -1154,9 +1161,11 @@ export function AdminContent(_: AdminPageProps) {
                                               : 'الترم الأول'}
                                         </span>
 
-                                        <span className="text-[10px] text-neutral-500">
-                                          {unitLessons.length} دروس
-                                        </span>
+                                        {lessons[unit.id] && (
+                                          <span className="text-[10px] text-neutral-500">
+                                            {unitLessons.length} دروس
+                                          </span>
+                                        )}
 
                                         {unitOpen ? (
                                           <ChevronDown size={14} />
@@ -1200,7 +1209,7 @@ export function AdminContent(_: AdminPageProps) {
 
                                             <button
                                               title="تعديل الدرس والمحتوى"
-                                              onClick={() => void editLesson(lesson)}
+                                              onClick={() => editLesson(lesson)}
                                               className="p-1 text-neutral-400"
                                             >
                                               <Pencil size={12} />
@@ -1217,7 +1226,7 @@ export function AdminContent(_: AdminPageProps) {
                                         ))}
 
                                         <button
-                                          onClick={() => void addLesson(unit)}
+                                          onClick={() => addLesson(unit)}
                                           className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs text-neutral-400 hover:text-white"
                                         >
                                           <Plus size={12} />
@@ -1261,6 +1270,47 @@ export function AdminContent(_: AdminPageProps) {
             </p>
           )}
         </div>
+      )}
+      {dialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" dir="rtl">
+          <div className="w-full max-w-md rounded-xl border border-[#2a2a2a] bg-[#141414] p-5">
+            <p className="mb-4 text-sm leading-relaxed text-white">{dialog.message}</p>
+            {dialog.kind === 'text' && (
+              <input
+                autoFocus
+                value={dialog.value}
+                onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') closeDialog(dialog.value);
+                  if (e.key === 'Escape') closeDialog(null);
+                }}
+                className="mb-4 w-full rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2 text-sm text-white outline-none focus:border-white/40"
+              />
+            )}
+            <div className="flex justify-start gap-2">
+              <button
+                onClick={() => closeDialog(dialog.kind === 'confirm' ? true : dialog.value)}
+                className="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black"
+              >
+                {dialog.kind === 'confirm' ? 'تأكيد' : 'موافق'}
+              </button>
+              <button
+                onClick={() => closeDialog(dialog.kind === 'confirm' ? false : null)}
+                className="rounded-lg px-4 py-2 text-sm text-neutral-400 hover:text-white"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {lessonModal && (
+        <LessonEditorModal
+          title={lessonModal.title}
+          initial={lessonModal.initial}
+          onSave={lessonModal.onSave}
+          onClose={() => setLessonModal(null)}
+        />
       )}
     </div>
   );
