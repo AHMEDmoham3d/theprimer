@@ -33,8 +33,7 @@ export function AdminAnalytics(_props: AdminPageProps) {
     const goalRate = withGoal.length
       ? Math.round((withGoal.reduce((a, s) => a + Math.min(1, s.weekly_progress / s.weekly_goal), 0) / withGoal.length) * 100)
       : 0;
-    const weekAgo = Date.now() - 7 * 86400000;
-    const activeWeek = students.filter((s) => s.last_active && new Date(s.last_active).getTime() >= weekAgo).length;
+    const activeWeek = students.filter((s) => (s.streak_days || 0) > 0).length;
     return {
       n,
       avgStreak,
@@ -73,7 +72,7 @@ export function AdminAnalytics(_props: AdminPageProps) {
 
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <StatCard label="إجمالي الطلاب" value={loading ? '...' : stats.n} icon={<Users size={20} />} />
-        <StatCard label="نشطون آخر 7 أيام" value={loading ? '...' : stats.activeWeek} icon={<Activity size={20} />} />
+        <StatCard label="طلاب لديهم استمرارية" value={loading ? '...' : stats.activeWeek} icon={<Activity size={20} />} />
         <StatCard label="متوسط الاستمرارية (يوم)" value={loading ? '...' : stats.avgStreak} icon={<Flame size={20} />} />
         <StatCard label="تحقيق الهدف الأسبوعي" value={loading ? '...' : `${stats.goalRate}%`} icon={<Target size={20} />} />
       </div>
