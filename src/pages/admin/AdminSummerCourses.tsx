@@ -1,44 +1,67 @@
 import { useState, useEffect } from 'react';
-import { Sun, Eye, EyeOff, CheckCircle2, Sparkles, Brain, TrendingUp, Clock, Target, ChevronDown, ChevronLeft, GraduationCap } from 'lucide-react';
+import { Sun, Eye, EyeOff, CheckCircle2, Sparkles, Brain, TrendingUp, Clock, Target, ChevronDown, GraduationCap, RefreshCw } from 'lucide-react';
 import { Card, Badge, Avatar } from '@/components/ui';
-import { STUDENTS } from '@/data/mockData';
-import { SUBJECT_META } from '@/data/subjects';
-import {
-  fetchAllRecommendations, updateRecommendationStatus,
-  type SummerCourseRecommendation,
-} from '@/lib/db';
+import { fetchStudents, type StudentRow, type SummerCourseRecommendation } from '@/lib/db';
+import { adminGenerateSummerRecommendations, adminListSummerRecommendations, adminSetSummerStatus } from '@/lib/adminCurriculumApi';
 import { cn } from '@/lib/utils';
 import type { AdminPageProps } from './types';
 
 export function AdminSummerCourses({}: AdminPageProps) {
   const [recommendations, setRecommendations] = useState<SummerCourseRecommendation[]>([]);
+  const [students, setStudents] = useState<StudentRow[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const [recs, st] = await Promise.all([
+        adminListSummerRecommendations<SummerCourseRecommendation>(),
+        fetchStudents(),
+      ]);
+      setRecommendations(recs);
+      setStudents(st);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'تعذّر تحميل التوصيات.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetchAllRecommendations().then((data) => {
-      setRecommendations(data);
-      setLoading(false);
-    });
+    void load();
   }, []);
 
-  const handleConfirm = async (id: string) => {
-    const ok = await updateRecommendationStatus(id, 'confirmed');
-    if (ok) {
-      setRecommendations((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, status: 'confirmed', confirmed_at: new Date().toISOString() } : r))
+  const handleGenerate = async () => {
+    setGenerating(true);
+    setMessage(null);
+    try {
+      const r = await adminGenerateSummerRecommendations();
+      setMessage(
+        r.generated > 0
+          ? `تم توليد ${r.generated} توصية من بيانات الطلاب الفعلية.${r.skipped ? ` ${r.skipped} طالب بدون بيانات كافية.` : ''}`
+          : `لا توجد بيانات كافية بعد لتوليد توصيات (${r.skipped} طالب بدون دروس أو تقدم مسجّل).`
       );
+      await load();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'فشل توليد التوصيات.');
+    } finally {
+      setGenerating(false);
     }
   };
 
-  const handleHide = async (id: string) => {
-    const ok = await updateRecommendationStatus(id, 'hidden');
-    if (ok) {
-      setRecommendations((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, status: 'hidden' } : r))
-      );
+  const setStatus = async (id: string, status: 'confirmed' | 'hidden') => {
+    try {
+      const row = await adminSetSummerStatus<SummerCourseRecommendation>(id, status);
+      setRecommendations((prev) => prev.map((r) => (r.id === id ? { ...r, ...row } : r)));
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'تعذّر تحديث الحالة.');
     }
   };
+
+  const handleConfirm = (id: string) => setStatus(id, 'confirmed');
+  const handleHide = (id: string) => setStatus(id, 'hidden');
 
   const pending = recommendations.filter((r) => r.status === 'pending');
   const confirmed = recommendations.filter((r) => r.status === 'confirmed');
@@ -53,8 +76,11 @@ export function AdminSummerCourses({}: AdminPageProps) {
           </div>
           <div>
             <h2 className="text-xl font-bold text-white">كورسات الصيف</h2>
-            <p className="text-sm text-neutral-400 mt-1">النظام بيحلل كل طالب ويقترح كورسات مخصصة — مع شرح السبب والأدلة</p>
+            <p className="text-sm text-neutral-400 mt-1">اقتراحات مبنية على بيانات الطالب الفعلية (إتقان الدروس والامتحانات) — مع شرح السبب والأدلة</p>
           </div>
+          <button onClick={handleGenerate} disabled={generating} className="btn-secondary text-xs mr-auto">
+            <RefreshCw size={16} className={generating ? 'animate-spin' : ''} /> {generating ? 'جاري التوليد...' : 'توليد التوصيات'}
+          </button>
         </div>
       </Card>
 
@@ -73,12 +99,14 @@ export function AdminSummerCourses({}: AdminPageProps) {
         </Card>
       </div>
 
+      {message && <Card className="text-sm text-neutral-300">{message}</Card>}
+
       {loading && <p className="text-center text-neutral-500 py-8">جاري تحليل بيانات الطلاب...</p>}
 
       {!loading && recommendations.length === 0 && (
         <Card className="text-center py-12">
           <Brain size={32} className="text-neutral-600 mx-auto mb-3" />
-          <p className="text-neutral-400">لا توجد توصيات حالياً — النظام بيحلل بيانات الطلاب ويولّد كورسات تلقائياً</p>
+          <p className="text-neutral-400">لا توجد توصيات بعد. اضغط «توليد التوصيات» وسيبنيها النظام من دروس وامتحانات الطلاب الفعلية.</p>
         </Card>
       )}
 
@@ -87,6 +115,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
           <RecommendationCard
             key={rec.id}
             rec={rec}
+            student={students.find((x) => x.id === rec.student_id)}
             isExpanded={expanded === rec.id}
             onToggle={() => setExpanded(expanded === rec.id ? null : rec.id)}
             onConfirm={() => handleConfirm(rec.id)}
@@ -99,15 +128,15 @@ export function AdminSummerCourses({}: AdminPageProps) {
 }
 
 function RecommendationCard({
-  rec, isExpanded, onToggle, onConfirm, onHide,
+  rec, student, isExpanded, onToggle, onConfirm, onHide,
 }: {
   rec: SummerCourseRecommendation;
+  student?: StudentRow;
   isExpanded: boolean;
   onToggle: () => void;
   onConfirm: () => void;
   onHide: () => void;
 }) {
-  const student = STUDENTS.find((s) => s.name === rec.student_name);
   const statusBadge = {
     pending: <Badge variant="warning">في انتظار المراجعة</Badge>,
     confirmed: <Badge variant="success">مؤكد ومرئي للطالب</Badge>,
@@ -118,7 +147,7 @@ function RecommendationCard({
     <Card className="overflow-hidden">
       {/* Student header */}
       <button onClick={onToggle} className="flex w-full items-center gap-3 p-4 text-right transition hover:bg-[#1a1a1a]">
-        <Avatar initials={student?.avatar ?? rec.student_name.slice(0, 2).toUpperCase()} size="md" />
+        <Avatar initials={student?.avatar || rec.student_name.slice(0, 2).toUpperCase()} size="md" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-white">{rec.student_name}</p>
           <p className="text-xs text-neutral-500">{student?.grade ?? 'طالب'}</p>
