@@ -4,6 +4,12 @@ export interface StudentVoiceListenerOptions {
   onSpeechStart: () => void;
   onTranscript: (text: string) => void;
   onError: (message: string) => void;
+  // Sustained-speech time (ms) required before speech starts recording.
+  // Used while the tutor is speaking so short mic spikes (speaker echo,
+  // room noise) do not cut off the tutor's audio. Real student speech is
+  // sustained, so it still interrupts after this delay. Return 0 to
+  // interrupt immediately.
+  interruptConfirmMs?: () => number;
 }
 
 export class StudentVoiceListener {
@@ -31,12 +37,13 @@ export class StudentVoiceListener {
   private speechStartedAt = 0;
   private lastVoiceAt = 0;
   private consecutiveVoiceFrames = 0;
+  private voiceCandidateSince = 0;
 
   private readonly silenceDuration = 1400;
   private readonly minimumSpeechDuration = 500;
   private readonly maximumRecordingDuration = 20000;
   private readonly voiceThreshold = 0.018;
-  private readonly preRollDuration = 600;
+  private readonly preRollDuration = 1200;
   private readonly targetSampleRate = 16000;
 
   constructor(options: StudentVoiceListenerOptions) {
@@ -214,15 +221,23 @@ export class StudentVoiceListener {
         this.consecutiveVoiceFrames++;
         this.lastVoiceAt = now;
 
+        if (this.voiceCandidateSince === 0) {
+          this.voiceCandidateSince = now;
+        }
+
+        const confirmMs = this.options.interruptConfirmMs?.() ?? 0;
+
         if (
           !this.isRecording &&
           !this.isFinalizing &&
-          this.consecutiveVoiceFrames >= 2
+          this.consecutiveVoiceFrames >= 2 &&
+          now - this.voiceCandidateSince >= confirmMs
         ) {
           this.beginRecording();
         }
       } else {
         this.consecutiveVoiceFrames = 0;
+        this.voiceCandidateSince = 0;
 
         if (
           this.isRecording &&
