@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import {
   fetchStudentById,
   fetchCurriculumSubjects,
+  fetchLessonMastery,
   computeSubjectRealStats,
   type LessonMasteryRow,
   type StudentRow,
@@ -88,8 +89,14 @@ export function StudentProgress({
         // Real progress comes from lesson_mastery, written by actual exam
         // activity. fetchStudentExamData also creates the student's lesson
         // rows from their curriculum the first time (idempotent upsert).
-        const examData = await fetchStudentExamData(activeStudentId);
-        const m = examData?.masteryRows ?? [];
+        let m: LessonMasteryRow[] = [];
+        try {
+          const examData = await fetchStudentExamData(activeStudentId);
+          m = examData?.masteryRows ?? [];
+        } catch (error) {
+          console.warn('Lesson mastery setup failed, reading existing rows:', error);
+          m = await fetchLessonMastery(activeStudentId);
+        }
 
         let subjects: CurriculumSubjectRow[] = [];
 
