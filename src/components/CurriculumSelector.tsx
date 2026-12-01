@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { CheckCircle2, BookOpen, Loader2, ShieldCheck } from 'lucide-react';
 import { fetchCurricula, updateStudentCurriculum, type CurriculumRow } from '@/lib/db';
+import { supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 
 interface CurriculumSelectorProps {
@@ -20,9 +21,26 @@ export function CurriculumSelector({ studentId, currentCurriculumId, onCurriculu
     (async () => {
       setLoading(true);
       const data = await fetchCurricula();
-      setCurricula(data);
-      if (!selectedId && data.length > 0) {
-        setSelectedId(data[0].id);
+      // Hide curricula that have no active grades, same as registration:
+      // switching into an empty curriculum leaves the student without lessons.
+      // Rows stay in the database, nothing is deleted.
+      let visible = data;
+      try {
+        const { data: gradeRows, error: gradeError } = await supabase
+          .from('curriculum_grades')
+          .select('curriculum_id')
+          .eq('is_active', true);
+        if (!gradeError && gradeRows) {
+          const withGrades = new Set(gradeRows.map((g) => g.curriculum_id));
+          const filtered = data.filter((c) => withGrades.has(c.id));
+          if (filtered.length > 0) visible = filtered;
+        }
+      } catch (gradeErr) {
+        console.error('Could not check curriculum grades:', gradeErr);
+      }
+      setCurricula(visible);
+      if (!selectedId && visible.length > 0) {
+        setSelectedId(visible[0].id);
       }
       setLoading(false);
     })();
