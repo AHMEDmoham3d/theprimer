@@ -367,28 +367,28 @@ export const FAQS_EN: FAQ[] = [
   { id: 'f1', question: 'What\'s the difference between The Primer and ChatGPT?', answer: 'ChatGPT waits for the student to come to it. The Primer proactively reaches out — it messages the student, remembers their name and history across sessions, and generates reports for parents. It\'s also built specifically for the Egyptian curriculum.' },
   { id: 'f2', question: 'Will the system replace the teacher?', answer: 'No — quite the opposite. The teacher gets a weekly dashboard showing who understands and who is struggling, so they enter class better prepared. The AI is a tool for the teacher, not a replacement.' },
   { id: 'f3', question: 'How will my child use the system?', answer: 'The student writes or sends a voice message anytime — the system responds instantly with text or an interactive drawing. The system also suggests full sessions when it senses the student needs one.' },
-  { id: 'f4', question: 'How much does the subscription cost?', answer: '500 EGP per month, paid directly via Paymob or Fawry. The first two weeks are completely free — if you don\'t like it, you stop with no commitment.' },
-  { id: 'f5', question: 'Is my child\'s data safe?', answer: 'All data is stored on encrypted Supabase servers, and no one can view it except the parent and the responsible teacher. The system complies with privacy standards.' },
+  { id: 'f4', question: 'How much does the subscription cost?', answer: '299 EGP per month per student, and the Summer Course is 399 EGP. For comparison, a single private lesson in Egypt costs about 120 to 500 EGP, so the whole month costs less than one lesson. The first two weeks are completely free, with no commitment. Online payment methods are coming soon.' },
+  { id: 'f5', question: 'Is my child\'s data safe?', answer: 'Each student\'s data is protected by account-level access rules, so no student can see another\'s data. We store as little as possible and never sell it.' },
 ];
 
 export const PLAN_TIERS_EN: PlanTier[] = [
   { id: 'trial', name: 'Free Trial', price: 0, currency: 'EGP', period: 'two weeks', features: ['Full access to all features', '24/7 text messaging', 'Interactive sessions', 'Initial parent report'], highlight: false },
-  { id: 'monthly', name: 'Monthly Subscription', price: 500, currency: 'EGP', period: 'per month', features: ['24/7 text and voice messaging', 'Unlimited interactive sessions', 'Interactive whiteboard for all subjects', 'Weekly parent reports', 'End-of-term report + skill discovery', 'Customized summer course'], highlight: true },
-  { id: 'summer', name: 'Summer Course', price: 300, currency: 'EGP', period: 'full program', features: ['8 weeks personalized per student', 'Built on term data', 'Practical skill building', 'Final report with suggested career path'], highlight: false },
+  { id: 'monthly', name: 'Monthly Subscription', price: 299, currency: 'EGP', period: 'per month', features: ['24/7 text and voice messaging', 'Unlimited interactive sessions', 'Interactive whiteboard for all subjects', 'Weekly parent reports', 'End-of-term report + skill discovery', 'Customized summer course'], highlight: true },
+  { id: 'summer', name: 'Summer Course', price: 399, currency: 'EGP', period: 'full program', features: ['8 weeks personalized per student', 'Built on term data', 'Practical skill building', 'Final report with suggested career path'], highlight: false },
 ];
 
 export const FAQS: FAQ[] = [
   { id: 'f1', question: 'إيه الفرق بين The Primer و ChatGPT؟', answer: 'ChatGPT بيقعد ينتظر الطالب يجيله. The Primer بيبادر هو — بيرسل للطالب، بيتذكر اسمه وتاريخه من جلسة لجلسة، وبيولّد تقارير لولي الأمر. كمان بنخصص للمنهج المصري تحديداً.' },
   { id: 'f2', question: 'هل النظام ه يستبدل المدرّس؟', answer: 'لأ — بالعكس. المدرّس بياخد داشبورد أسبوعي بيقوله مين فاهم ومين متعثر، فيدخل الحصة مستعد أكتر. الـ AI أداة للمدرّس، مش بديل.' },
   { id: 'f3', question: 'ابني هيستخدم النظام إزاي؟', answer: 'الطالب بيكتب أو يبعت صوت في أي وقت — النظام بيرد فوراً بنص أو رسم تفاعلي. كمان النظام نفسه بيقترح جلسات كاملة لما يحس إن الطالب محتاجها.' },
-  { id: 'f4', question: 'الاشتراك بكم؟', answer: '500 جنيه شهرياً، بتدفعهم مباشرة لينا عبر Paymob أو Fawry. أول أسبوعين مجانية تماماً — لو ما عجبكمش، توقفوا من غير أي التزام.' },
-  { id: 'f5', question: 'هل بيانات ابني آمنة؟', answer: 'كل البيانات متخزنة على Supabase المشفّرة، ومفيش حد يقدر يشوفها غير ولي الأمر والمدرّس المسؤول. النظام متوافق مع معايير الخصوصية.' },
+  { id: 'f4', question: 'الاشتراك بكم؟', answer: '299 جنيه شهرياً لكل طالب، وكورس الصيف 399 جنيه. للمقارنة: الحصة الخصوصية الواحدة في مصر بتبدأ من 120 جنيه وبتوصل 500، يعني الاشتراك الشهري كله أرخص من حصة واحدة. أول أسبوعين مجانية تماماً، ومن غير أي التزام. طرق الدفع الإلكتروني هتتفعّل قريب.' },
+  { id: 'f5', question: 'هل بيانات ابني آمنة؟', answer: 'بيانات كل طالب محمية بصلاحيات على مستوى الحساب، فمفيش طالب يقدر يشوف بيانات غيره. بنخزن أقل قدر ممكن من البيانات، ومش بنبيعها لأي جهة.' },
 ];
 
 export const PLAN_TIERS: PlanTier[] = [
   { id: 'trial', name: 'تجربة مجانية', price: 0, currency: 'جنيه', period: 'أسبوعين', features: ['وصول كامل لكل الميزات', 'رسائل نصية 24/7', 'جلسات تفاعلية', 'تقرير أولي لولي الأمر'], highlight: false },
-  { id: 'monthly', name: 'الاشتراك الشهري', price: 500, currency: 'جنيه', period: 'شهرياً', features: ['رسائل نصية وصوتية 24/7', 'جلسات تفاعلية غير محدودة', 'سبورة تفاعلية لكل المواد', 'تقارير أسبوعية لولي الأمر', 'تقرير نهاية الترم + اكتشاف المهارة', 'كورس صيفي مخصص'], highlight: true },
-  { id: 'summer', name: 'كورس الصيف', price: 300, currency: 'جنيه', period: 'برنامج كامل', features: ['8 أسابيع مخصصة لكل طالب', 'مبنية على بيانات الترم', 'بناء مهارة عملية', 'تقرير نهائي بمسار مهني مقترح'], highlight: false },
+  { id: 'monthly', name: 'الاشتراك الشهري', price: 299, currency: 'جنيه', period: 'شهرياً', features: ['رسائل نصية وصوتية 24/7', 'جلسات تفاعلية غير محدودة', 'سبورة تفاعلية لكل المواد', 'تقارير أسبوعية لولي الأمر', 'تقرير نهاية الترم + اكتشاف المهارة', 'كورس صيفي مخصص'], highlight: true },
+  { id: 'summer', name: 'كورس الصيف', price: 399, currency: 'جنيه', period: 'برنامج كامل', features: ['8 أسابيع مخصصة لكل طالب', 'مبنية على بيانات الترم', 'بناء مهارة عملية', 'تقرير نهائي بمسار مهني مقترح'], highlight: false },
 ];
 
 export const ACTIVITY_FEED: ActivityItem[] = [
