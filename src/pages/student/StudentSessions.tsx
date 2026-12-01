@@ -14,6 +14,7 @@ import {
   fetchStudentById,
   fetchCurriculumSubjects,
   fetchStudentSchedule,
+  generateStudentSchedule,
   type ScheduleSlotRow,
 } from '@/lib/db';
 
@@ -81,7 +82,10 @@ export function StudentSessions({ studentId }: { studentId?: string }) {
         });
 
         // Get the student's schedule.
-        const slots = await fetchStudentSchedule(activeStudentId);
+        let slots = await fetchStudentSchedule(activeStudentId);
+        if (slots.length === 0) {
+          slots = await generateStudentSchedule(activeStudentId, subjectMap);
+        }
 
         if (!cancelled) {
           setAllowedSubjects(subjectMap);
