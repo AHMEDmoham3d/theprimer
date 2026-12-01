@@ -792,6 +792,59 @@ export async function updateLessonMastery(
   }
 }
 
+export interface SubjectRealStats {
+  masteryPercent: number;
+  lessonsTotal: number;
+  lessonsCompleted: number;
+  examsTaken: number;
+  strengths: string[];
+  weaknesses: string[];
+}
+
+// Real per-subject stats derived from lesson_mastery, which is written by
+// actual exam activity. Never from seeded or static rows.
+export function computeSubjectRealStats(
+  rows: LessonMasteryRow[],
+  subject: string
+): SubjectRealStats {
+  const subjectRows = rows.filter((row) => row.subject === subject);
+
+  const lessonsTotal = subjectRows.length;
+  const lessonsCompleted = subjectRows.filter(
+    (row) => row.mastery >= 100 && row.exam_passed
+  ).length;
+  const examsTaken = subjectRows.filter(
+    (row) => row.exam_score !== null
+  ).length;
+
+  const masteryPercent =
+    lessonsTotal > 0
+      ? Math.round(
+          subjectRows.reduce((sum, row) => sum + row.mastery, 0) /
+            lessonsTotal
+        )
+      : 0;
+
+  const strengths = subjectRows
+    .filter((row) => row.exam_passed)
+    .slice(0, 4)
+    .map((row) => row.lesson_title);
+
+  const weaknesses = subjectRows
+    .filter((row) => row.exam_score !== null && !row.exam_passed)
+    .slice(0, 4)
+    .map((row) => row.lesson_title);
+
+  return {
+    masteryPercent,
+    lessonsTotal,
+    lessonsCompleted,
+    examsTaken,
+    strengths,
+    weaknesses,
+  };
+}
+
 export async function unlockNextLesson(
   studentId: string,
   subject: string,
