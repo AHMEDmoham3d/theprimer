@@ -292,7 +292,7 @@ function renderPage(
         return <StudentExams />;
 
       case 'progress':
-        return <StudentProgress />;
+        return <StudentProgress onNavigate={onNavigate} />;
 
       default:
         return <StudentDashboard onNavigate={onNavigate} />;
