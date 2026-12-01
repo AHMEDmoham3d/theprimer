@@ -667,6 +667,69 @@ export async function fetchStudentSchedule(
   }
 }
 
+const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const EN_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Builds a real weekly plan from the student's own lesson_mastery rows
+ * (which come from the curriculum). Only runs when the student has no
+ * schedule yet, so it never overwrites or duplicates anything.
+ */
+export async function generateStudentSchedule(
+  studentId: string,
+  allowedSubjects: Record<string, string>
+): Promise<ScheduleSlotRow[]> {
+  try {
+    const existing = await fetchStudentSchedule(studentId);
+    if (existing.length > 0) return existing;
+
+    const mastery = await fetchLessonMastery(studentId);
+    const rows: Omit<ScheduleSlotRow, 'id' | 'created_at'>[] = [];
+    const subjects = Object.keys(allowedSubjects);
+    const now = new Date();
+    let dayOffset = 1;
+
+    for (let i = 0; i < subjects.length && rows.length < 5; i++) {
+      const subject = subjects[i];
+      const next = mastery
+        .filter((m) => m.subject === subject && m.unlocked && (m.mastery ?? 0) < 100)
+        .sort((a, b) => a.lesson_order - b.lesson_order)[0];
+      if (!next) continue;
+      const date = new Date(now);
+      date.setDate(now.getDate() + dayOffset);
+      dayOffset += 1;
+      const dow = date.getDay();
+      rows.push({
+        student_id: studentId,
+        day_of_week: dow,
+        day_name: AR_DAYS[dow],
+        day_name_en: EN_DAYS[dow],
+        scheduled_time: '17:00',
+        subject,
+        topic: next.lesson_title,
+        duration_minutes: 25,
+        slot_type: 'lesson',
+        status: 'pending',
+      });
+    }
+
+    if (rows.length === 0) return [];
+
+    const { data, error } = await supabase
+      .from('study_schedule')
+      .insert(rows)
+      .select('*');
+
+    if (error || !data) {
+      console.warn('generateStudentSchedule warning:', error?.message);
+      return [];
+    }
+    return data as ScheduleSlotRow[];
+  } catch {
+    return [];
+  }
+}
+
 export async function updateScheduleSlotStatus(
   id: string,
   status: string
