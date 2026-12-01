@@ -21,6 +21,7 @@ type Action =
   | 'update'
   | 'delete'
   | 'update_publication_settings'
+  | 'issue_claim_code'
   | 'list_students'
   | 'update_student_content_access';
 
@@ -384,3 +385,6 @@ export async function verifyAdminSession(
     email: string;
   };
 }
+
+export const adminIssueClaimCode = (studentId: string) =>
+  adminRequest<{code: string; expiresAt: string}>({ action: 'issue_claim_code', student_id: studentId });
