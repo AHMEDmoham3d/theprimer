@@ -33,11 +33,14 @@ import {
 import { SUBJECT_META } from '@/data/subjects';
 import { CurriculumSelector } from '@/components/CurriculumSelector';
 import type { StudentPageProps } from './types';
+import { fetchStudentExamData } from '@/lib/studentCurriculum';
 import { cn } from '@/lib/utils';
 
 import {
   fetchStudentById,
-  fetchStudentProgress,
+  fetchLessonMastery,
+  type LessonMasteryRow,
+  computeSubjectRealStats,
   fetchStudentSchedule,
   fetchCurriculumSubjects,
   updateScheduleSlotStatus,
@@ -46,7 +49,6 @@ import {
   isTrialExpired,
   getTrialDaysLeft,
   type StudentRow,
-  type StudentProgressRow,
   type ScheduleSlotRow,
   type SummerCourseRecommendation,
   type SubscriptionSettingsRow,
@@ -66,7 +68,7 @@ export function StudentDashboard({
   const activeStudentId = studentId || storedStudentId || '';
 
   const [student, setStudent] = useState<StudentRow | null>(null);
-  const [progress, setProgress] = useState<StudentProgressRow[]>([]);
+  const [masteryRows, setMasteryRows] = useState<LessonMasteryRow[]>([]);
   const [schedule, setSchedule] = useState<ScheduleSlotRow[]>([]);
   const [courses, setCourses] = useState<SummerCourseRecommendation[]>([]);
   const [subSettings, setSubSettings] =
@@ -84,7 +86,7 @@ export function StudentDashboard({
 
     const clearStudentData = () => {
       setStudent(null);
-      setProgress([]);
+      setMasteryRows([]);
       setSchedule([]);
       setCourses([]);
       setSubSettings(null);
@@ -118,7 +120,7 @@ export function StudentDashboard({
 
         // Load the verified student's data.
         const [p, sch, c, ss] = await Promise.all([
-          fetchStudentProgress(activeStudentId),
+          fetchStudentExamData(activeStudentId).then((examData) => examData?.masteryRows ?? []),
           fetchStudentSchedule(activeStudentId),
           fetchStudentRecommendations(activeStudentId),
           fetchSubscriptionSettings(),
@@ -145,7 +147,7 @@ export function StudentDashboard({
         if (cancelled) return;
 
         setStudent(s);
-        setProgress(p);
+        setMasteryRows(p);
         setSchedule(sch);
         setCourses(c.filter((r) => r.status === 'confirmed'));
         setSubSettings(ss);
@@ -248,7 +250,10 @@ export function StudentDashboard({
     curriculumSubjects.map((subject) => subject.subject_key)
   );
 
-  const progressData = progress.filter((item) =>
+  const realStatsFor = (subjectKey: string) =>
+    computeSubjectRealStats(masteryRows, subjectKey);
+
+  const visibleMasteryRows = masteryRows.filter((item) =>
     allowedSubjectKeys.has(item.subject)
   );
 
@@ -281,26 +286,23 @@ export function StudentDashboard({
     };
   };
 
-  const totalQuestions = progressData.reduce(
-    (sum, p) => sum + p.questions_answered,
-    0
-  );
-
-  const totalSessions = progressData.reduce(
-    (sum, p) => sum + p.sessions_completed,
-    0
+  const subjectsWithLessons = curriculumSubjects.filter(
+    (subject) =>
+      masteryRows.some((row) => row.subject === subject.subject_key)
   );
 
   const avgMastery =
-    progressData.length > 0
+    subjectsWithLessons.length > 0
       ? Math.round(
-          progressData.reduce((sum, p) => sum + p.mastery, 0) /
-            progressData.length
+          subjectsWithLessons.reduce(
+            (sum, subject) =>
+              sum + realStatsFor(subject.subject_key).masteryPercent,
+            0
+          ) / subjectsWithLessons.length
         )
       : 0;
 
-  // Calculate learning hours based on completed sessions.
-  const totalLearningHours = ((totalSessions * 25) / 60).toFixed(1);
+
 
   // Only show schedule entries belonging to allowed curriculum subjects.
   const scheduleData = schedule.filter((slot) =>
@@ -310,6 +312,9 @@ export function StudentDashboard({
   const doneSlots = scheduleData.filter(
     (s) => s.status === 'done'
   ).length;
+
+  // Calculate learning hours based on completed sessions.
+  const totalLearningHours = ((doneSlots * 25) / 60).toFixed(1);
 
   const totalSlots = scheduleData.length;
 
@@ -476,7 +481,7 @@ export function StudentDashboard({
 
         <StatCard
           label="جلسات مكتملة"
-          value={totalSessions}
+          value={doneSlots}
           icon={<Clock size={20} />}
           change={`${totalLearningHours} ساعة تعلم`}
           trend="up"
@@ -680,18 +685,14 @@ export function StudentDashboard({
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
             {curriculumSubjects.map((subject) => {
-              const subjectProgress = progressData.find(
-                (item) => item.subject === subject.subject_key
-              );
+              const realStats = realStatsFor(subject.subject_key);
 
               const meta = getSubjectDisplay(subject.subject_key);
               const Icon = meta.icon;
 
-              const masteryValue = subjectProgress?.mastery ?? 0;
-              const questionsAnswered =
-                subjectProgress?.questions_answered ?? 0;
-              const sessionsCompleted =
-                subjectProgress?.sessions_completed ?? 0;
+              const masteryValue = realStats.masteryPercent;
+              const examsTaken = realStats.examsTaken;
+              const lessonsCompleted = realStats.lessonsCompleted;
 
               return (
                 <div
@@ -715,7 +716,7 @@ export function StudentDashboard({
                       </h4>
 
                       <p className="text-xs text-neutral-500">
-                        {questionsAnswered} سؤال — {sessionsCompleted} جلسة
+                        {examsTaken} امتحان — {lessonsCompleted} درس مكتمل
                       </p>
                     </div>
 
@@ -729,15 +730,14 @@ export function StudentDashboard({
                     color={meta.accent}
                   />
 
-                  {subjectProgress?.weaknesses &&
-                    subjectProgress.weaknesses.length > 0 && (
+                  {realStats.weaknesses.length > 0 && (
                       <p className="text-[10px] text-neutral-500 mt-2 flex items-center gap-1">
                         <Target
                           size={10}
                           className="text-amber-400"
                         />
                         محتاج شغل على:{' '}
-                        {subjectProgress.weaknesses.join('، ')}
+                        {realStats.weaknesses.join('، ')}
                       </p>
                     )}
                 </div>
@@ -962,9 +962,10 @@ export function StudentDashboard({
                     رسالة من مدرّسك:
                   </span>{' '}
                   يا {studentName.split(' ')[0]}،
-                  {progressData.length > 0 &&
-                  progressData[0]?.weaknesses?.length > 0
-                    ? ` لاحظت إنك بتتعسر في ${progressData[0].weaknesses[0]} — عايز جلسة 25 دقيقة نخلّص الموضوع ده؟`
+                  {visibleMasteryRows.some(
+                    (row) => row.exam_score !== null && !row.exam_passed
+                  )
+                    ? ` لاحظت إنك بتتعسر في ${visibleMasteryRows.find((row) => row.exam_score !== null && !row.exam_passed)?.lesson_title} — عايز جلسة 25 دقيقة نخلّص الموضوع ده؟`
                     : ' عايز تبدأ جلسة مذاكرة 25 دقيقة النهارده؟'}
                 </p>
 
