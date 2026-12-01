@@ -20,6 +20,7 @@ import {
   type PublicationTerm,
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
+import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
 
@@ -36,6 +37,7 @@ export function AdminContent(_: AdminPageProps) {
   const [lessons, setLessons] = useState<Record<string, CurriculumLessonRow[]>>({});
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
+  const [lessonModal, setLessonModal] = useState<{ title: string; initial: LessonDraft; onSave: (d: LessonDraft) => Promise<void> } | null>(null);
 
   const [currentTerm, setCurrentTerm] = useState<PublicationTerm>('first');
   const [savedCurrentTerm, setSavedCurrentTerm] = useState<PublicationTerm>('first');
@@ -654,65 +656,45 @@ export function AdminContent(_: AdminPageProps) {
     });
   }
 
-  async function addLesson(unit: CurriculumUnitRow) {
-    const name_ar = window.prompt(
-      'اسم الدرس بالعربية:'
-    );
-
-    if (!name_ar?.trim()) return;
-
-    const name =
-      window.prompt(
-        'اسم الدرس الأساسي:',
-        name_ar
-      ) || name_ar;
-
-    const content =
-      window.prompt(
-        'محتوى الدرس (يمكنك تركه فارغًا وإضافته لاحقًا):'
-      ) || '';
-
-    await runAction(async () => {
-      await adminCreateLesson({
-        unit_id: unit.id,
-        name,
-        name_ar,
-        content,
-        sort_order:
-          (lessons[unit.id]?.length || 0) + 1,
-      });
-
-      await loadLessons(unit.id);
+  function addLesson(unit: CurriculumUnitRow) {
+    setLessonModal({
+      title: 'درس جديد',
+      initial: { name_ar: '', name: '', objectives: '', explanation: '', examples: '', notes: '' },
+      onSave: async (d) => {
+        await runAction(async () => {
+          await adminCreateLesson({
+            unit_id: unit.id,
+            name: d.name,
+            name_ar: d.name_ar.trim(),
+            content: composeLessonContent(d),
+            sort_order: (lessons[unit.id]?.length || 0) + 1,
+          });
+          await loadLessons(unit.id);
+        });
+        setLessonModal(null);
+      },
     });
   }
 
-  async function editLesson(row: CurriculumLessonRow) {
-    const name_ar = window.prompt(
-      'اسم الدرس:',
-      row.name_ar || row.name
-    );
-
-    if (!name_ar?.trim()) return;
-
-    const name =
-      window.prompt(
-        'الاسم الأساسي:',
-        row.name
-      ) || row.name;
-
-    const content = window.prompt(
-      'محتوى الدرس:',
-      row.content
-    ) ?? row.content;
-
-    await runAction(async () => {
-      await adminUpdateLesson(row.id, {
-        name,
-        name_ar,
-        content,
-      });
-
-      await loadLessons(row.unit_id);
+  function editLesson(row: CurriculumLessonRow) {
+    setLessonModal({
+      title: 'تعديل الدرس',
+      initial: {
+        name_ar: row.name_ar || row.name,
+        name: row.name,
+        ...parseLessonContent(row.content),
+      },
+      onSave: async (d) => {
+        await runAction(async () => {
+          await adminUpdateLesson(row.id, {
+            name: d.name,
+            name_ar: d.name_ar.trim(),
+            content: composeLessonContent(d),
+          });
+          await loadLessons(row.unit_id);
+        });
+        setLessonModal(null);
+      },
     });
   }
 
@@ -1200,7 +1182,7 @@ export function AdminContent(_: AdminPageProps) {
 
                                             <button
                                               title="تعديل الدرس والمحتوى"
-                                              onClick={() => void editLesson(lesson)}
+                                              onClick={() => editLesson(lesson)}
                                               className="p-1 text-neutral-400"
                                             >
                                               <Pencil size={12} />
@@ -1217,7 +1199,7 @@ export function AdminContent(_: AdminPageProps) {
                                         ))}
 
                                         <button
-                                          onClick={() => void addLesson(unit)}
+                                          onClick={() => addLesson(unit)}
                                           className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs text-neutral-400 hover:text-white"
                                         >
                                           <Plus size={12} />
@@ -1261,6 +1243,14 @@ export function AdminContent(_: AdminPageProps) {
             </p>
           )}
         </div>
+      )}
+      {lessonModal && (
+        <LessonEditorModal
+          title={lessonModal.title}
+          initial={lessonModal.initial}
+          onSave={lessonModal.onSave}
+          onClose={() => setLessonModal(null)}
+        />
       )}
     </div>
   );
