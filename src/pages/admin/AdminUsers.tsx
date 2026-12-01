@@ -36,6 +36,7 @@ import { SUBJECT_META } from '@/data/subjects';
 
 import {
   adminFetchStudents,
+  adminIssueClaimCode,
   adminUpdateStudentContentAccess,
   type AdminStudentRow,
 } from '@/lib/adminCurriculumApi';
@@ -627,6 +628,14 @@ export function AdminUsers(_: AdminPageProps) {
 
                           </Badge>
 
+                          <button type="button" className="rounded-lg px-3 py-1.5 text-xs bg-neutral-800 text-white"
+                            onClick={async () => {
+                              if (!window.confirm('إصدار كود دخول جديد؟ استخدامه ينقل حساب الطالب للجهاز الجديد. صالح 24 ساعة ولمرة واحدة.')) return;
+                              try {
+                                const result = await adminIssueClaimCode(student.id);
+                                window.prompt('كود دخول الطالب. شاركه مع الطالب أو ولي أمره فقط:', result.code);
+                              } catch { window.alert('تعذّر إصدار الكود. حاول تاني.'); }
+                            }}>إصدار كود دخول</button>
                           <button
                             type="button"
                             disabled={isUpdating}
