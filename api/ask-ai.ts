@@ -1,6 +1,6 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { authorizeStudent, recordUsage } from './_guard';
+import { authorizeStudent, recordUsage } from './_guard.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
