@@ -132,7 +132,7 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                   </div>
                   <p className="text-xs text-neutral-500">بوابة دفع بديلة — شبكة فوري</p>
                 </div>
-                <Field label="سعر الاشتراك الشهري" value="500 جنيه" />
+                <Field label="سعر الاشتراك الشهري" value="299 جنيه" />
                 <Field label="سعر كورس الصيف" value="300 جنيه" />
                 <Field label="عمولة المدرسة لكل طالب" value="80 جنيه" />
               </div>
