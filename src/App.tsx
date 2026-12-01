@@ -321,16 +321,16 @@ function renderPage(
   if (role === 'parent') {
     switch (page) {
       case 'dashboard':
-        return <ParentDashboard onNavigate={onNavigate} />;
+        return <ParentDashboard />;
 
       case 'reports':
-        return <ParentReports onNavigate={onNavigate} />;
+        return <ParentReports />;
 
       case 'billing':
-        return <ParentBilling onNavigate={onNavigate} />;
+        return <ParentBilling />;
 
       default:
-        return <ParentDashboard onNavigate={onNavigate} />;
+        return <ParentDashboard />;
     }
   }
 
