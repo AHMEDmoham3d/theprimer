@@ -120,7 +120,12 @@ export function StudentDashboard({
 
         // Load the verified student's data.
         const [p, sch, c, ss] = await Promise.all([
-          fetchStudentExamData(activeStudentId).then((examData) => examData?.masteryRows ?? []),
+          fetchStudentExamData(activeStudentId)
+            .then((examData) => examData?.masteryRows ?? [])
+            .catch((error) => {
+              console.warn('Lesson mastery setup failed, reading existing rows:', error);
+              return fetchLessonMastery(activeStudentId);
+            }),
           fetchStudentSchedule(activeStudentId),
           fetchStudentRecommendations(activeStudentId),
           fetchSubscriptionSettings(),
