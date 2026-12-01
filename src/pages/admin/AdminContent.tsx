@@ -927,9 +927,11 @@ export function AdminContent(_: AdminPageProps) {
                       </p>
                     </div>
 
-                    <Badge variant="info">
-                      {currSubjects.length} مواد
-                    </Badge>
+                    {subjects[curr.id] && (
+                      <Badge variant="info">
+                        {currSubjects.length} مواد
+                      </Badge>
+                    )}
 
                     {isExpanded ? (
                       <ChevronDown size={18} />
@@ -1062,9 +1064,11 @@ export function AdminContent(_: AdminPageProps) {
                                 </span>
                               </span>
 
-                              <span className="text-xs text-neutral-400">
-                                {subUnits.length} وحدات
-                              </span>
+                              {units[cs.id] && (
+                                <span className="text-xs text-neutral-400">
+                                  {subUnits.length} وحدات
+                                </span>
+                              )}
 
                               {open ? (
                                 <ChevronDown size={15} />
@@ -1136,9 +1140,11 @@ export function AdminContent(_: AdminPageProps) {
                                               : 'الترم الأول'}
                                         </span>
 
-                                        <span className="text-[10px] text-neutral-500">
-                                          {unitLessons.length} دروس
-                                        </span>
+                                        {lessons[unit.id] && (
+                                          <span className="text-[10px] text-neutral-500">
+                                            {unitLessons.length} دروس
+                                          </span>
+                                        )}
 
                                         {unitOpen ? (
                                           <ChevronDown size={14} />
