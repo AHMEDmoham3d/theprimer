@@ -221,7 +221,7 @@ function App() {
   }
 
   if (appState === 'landing') {
-    return <LandingPage onEnter={enterApp} />;
+    return <LandingPage onEnter={() => setAppState('portal')} />;
   }
 
   if (appState === 'portal') {
