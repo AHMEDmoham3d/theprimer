@@ -486,7 +486,13 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             <Logo size={32} />
             <span className="font-bold">{t.appName}</span>
           </div>
-          <p className={cn('text-xs', mutedText)}>© 2026 {t.appName} — {isAr ? 'جميع الحقوق محفوظة' : 'All rights reserved'}</p>
+          <div className="flex flex-col items-center gap-2 sm:items-end">
+            <div className={cn('flex gap-4 text-xs', mutedText)}>
+              <a href="/privacy" className="hover:underline">{isAr ? 'الخصوصية' : 'Privacy'}</a>
+              <a href="/terms" className="hover:underline">{isAr ? 'الشروط' : 'Terms'}</a>
+            </div>
+            <p className={cn('text-xs', mutedText)}>© 2026 {t.appName} — {isAr ? 'جميع الحقوق محفوظة' : 'All rights reserved'}</p>
+          </div>
         </div>
       </footer>
     </div>
