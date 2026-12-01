@@ -1,3 +1,4 @@
+import { aiSessionHeaders } from '@/lib/studentAuth';
 
 export interface StudentVoiceListenerOptions {
   onSpeechStart: () => void;
@@ -444,8 +445,10 @@ export class StudentVoiceListener {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...await aiSessionHeaders(),
         },
         body: JSON.stringify({
+          studentId: localStorage.getItem('current_student_id'),
           audioBase64,
           mimeType: audioBlob.type,
         }),
