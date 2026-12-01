@@ -27,10 +27,8 @@ import {
   EmptyState,
 } from '@/components/ui';
 
-import {
-  TEACHERS,
-  PARENTS,
-} from '@/data/mockData';
+import { fetchStudents, fetchTeachers } from '@/lib/db';
+import type { StudentRow, TeacherRow } from '@/lib/db';
 
 import { SUBJECT_META } from '@/data/subjects';
 
@@ -117,6 +115,38 @@ export function AdminUsers(_: AdminPageProps) {
 
   const [students, setStudents] = useState<AdminStudentRow[]>([]);
 
+  const [teachers, setTeachers] = useState<TeacherRow[]>([]);
+
+  const [studentRecords, setStudentRecords] = useState<StudentRow[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([fetchTeachers(), fetchStudents()])
+      .then(([t, st]) => {
+        if (!alive) return;
+        setTeachers(t);
+        setStudentRecords(st);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const parents = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; phone: string; childrenIds: string[] }>();
+    studentRecords.forEach((st) => {
+      const name = (st.parent_name || '').trim();
+      const phone = (st.parent_phone || '').trim();
+      if (!name && !phone) return;
+      const key = phone || name;
+      const entry = map.get(key) || { id: key, name: name || phone, phone, childrenIds: [] };
+      entry.childrenIds.push(st.id);
+      map.set(key, entry);
+    });
+    return [...map.values()];
+  }, [studentRecords]);
+
   const [loading, setLoading] = useState(true);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -188,18 +218,18 @@ export function AdminUsers(_: AdminPageProps) {
   const filteredTeachers = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    return TEACHERS.filter(teacher =>
+    return teachers.filter(teacher =>
       teacher.name.toLowerCase().includes(query)
     );
-  }, [search]);
+  }, [search, teachers]);
 
   const filteredParents = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    return PARENTS.filter(parent =>
+    return parents.filter(parent =>
       parent.name.toLowerCase().includes(query)
     );
-  }, [search]);
+  }, [search, parents]);
 
   // ==========================================
   // Change one student's content permission
@@ -291,13 +321,13 @@ export function AdminUsers(_: AdminPageProps) {
       id: 'teachers',
       label: 'المدرّسين',
       icon: GraduationCap,
-      count: TEACHERS.length,
+      count: teachers.length,
     },
     {
       id: 'parents',
       label: 'أولياء الأمور',
       icon: Brain,
-      count: PARENTS.length,
+      count: parents.length,
     },
   ];
 
@@ -748,7 +778,7 @@ export function AdminUsers(_: AdminPageProps) {
                     </h3>
 
                     <p className="text-xs text-neutral-500">
-                      {teacher.schoolName}
+                      {teacher.school_name}
                     </p>
 
                   </div>
@@ -782,7 +812,7 @@ export function AdminUsers(_: AdminPageProps) {
                   </div>
 
                   <Badge variant="info">
-                    {teacher.studentsCount} طالب
+                    {teacher.students_count} طالب
                   </Badge>
 
                 </div>
