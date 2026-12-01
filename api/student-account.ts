@@ -95,6 +95,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const fields = ['name','grade','stage','grade_code','curriculum_id','curriculum_name','parent_name','parent_phone','parent_email','student_phone','student_email'];
     const clean: Record<string, string> = {};
     for (const key of fields) if (typeof data[key] === 'string') clean[key] = data[key].trim().slice(0, 200);
+    // Abuse brake: anonymous sign-ins have no captcha, so cap new self-registrations per hour.
+    const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+    const recent = await db.from('students').select('id', { count: 'exact', head: true }).gte('created_at', hourAgo);
+    if (!recent.error && (recent.count ?? 0) >= 60) return res.status(429).json({ error: 'في ضغط تسجيل كبير دلوقتي. حاول تاني بعد ساعة.' });
     if (!clean.name || !clean.parent_phone || data.guardianConsent !== true) return res.status(400).json({ error: 'اسم الطالب ورقم ولي الأمر وموافقته مطلوبين.' });
     const grade = await db.from('curriculum_grades').select('grade_code').eq('curriculum_id', clean.curriculum_id).eq('stage', clean.stage).eq('grade_code', clean.grade_code).eq('is_active', true).maybeSingle();
     if (grade.error || !grade.data) return res.status(400).json({ error: 'اختار منهج وصف متاحين.' });
