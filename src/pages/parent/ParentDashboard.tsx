@@ -120,7 +120,7 @@ export function ParentDashboard() {
                   <Badge variant={child.subscription_status === 'active' ? 'success' : 'warning'}>
                     {child.subscription_status === 'active' ? 'مشترك' : child.subscription_status === 'trial' ? 'فترة تجريبية' : 'انتهى الاشتراك'}
                   </Badge>
-                  {child.subscription_end_date && <span className="text-xs text-neutral-500">حتى {child.subscription_end_date}</span>}
+                  {child.subscription_end_date && <span className="text-xs text-neutral-500">حتى {String(child.subscription_end_date).slice(0, 10)}</span>}
                 </div>
               </div>
             </Card>
