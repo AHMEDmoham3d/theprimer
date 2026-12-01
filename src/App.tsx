@@ -23,6 +23,7 @@ import { ParentDashboard } from '@/pages/parent/ParentDashboard';
 import { ParentReports } from '@/pages/parent/ParentReports';
 import { ParentBilling } from '@/pages/parent/ParentBilling';
 
+import { LegalPage } from '@/pages/LegalPage';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
@@ -57,7 +58,7 @@ type AppState =
   | 'admin-login'
   | 'admin-checking';
 
-function App() {
+function MainApp() {
   const [appState, setAppState] = useState<AppState>('landing');
 
   const [role, setRole] = useState<Role>('student');
@@ -436,6 +437,13 @@ function renderPage(
   }
 
   return null;
+}
+
+function App() {
+  const legalPath = window.location.pathname.replace(/\/$/, '');
+  if (legalPath === '/privacy') return <LegalPage kind="privacy" />;
+  if (legalPath === '/terms') return <LegalPage kind="terms" />;
+  return <MainApp />;
 }
 
 export default App;
