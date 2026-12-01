@@ -1,3 +1,4 @@
+import { aiSessionHeaders } from '@/lib/studentAuth';
 
 let currentAudioContext: AudioContext | null = null;
 let activeSources = new Set<AudioBufferSourceNode>();
@@ -32,8 +33,9 @@ export async function playTutorAudio(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...await aiSessionHeaders(),
       },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, studentId: localStorage.getItem('current_student_id') }),
     });
 
     if (!response.ok) {
