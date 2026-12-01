@@ -11,6 +11,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { data: auth, error: authError } = await db.auth.getUser(header.slice(7));
     if (authError || !auth.user) return res.status(401).json({ error: 'جلسة الدخول غير صالحة.' });
     const { action, data = {} } = req.body || {};
+    const trialFields = async () => {
+      const s = await db.from('subscription_settings').select('trial_duration_days').limit(1).maybeSingle();
+      const days = typeof s.data?.trial_duration_days === 'number' && s.data.trial_duration_days > 0 ? s.data.trial_duration_days : 14;
+      const end = new Date();
+      end.setDate(end.getDate() + days);
+      return { subscription_status: 'trial', subscription_end_date: end.toISOString().split('T')[0] };
+    };
     const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase());
     const isAdmin = !!auth.user.email_confirmed_at && !!auth.user.email && adminEmails.includes(auth.user.email.toLowerCase());
     if (action === 'register' && isAdmin) {
@@ -18,7 +25,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const clean: Record<string, string | null> = {};
       for (const key of fields) if (typeof data[key] === 'string' || data[key] === null) clean[key] = typeof data[key] === 'string' ? data[key].trim().slice(0,200) : null;
       if (!clean.name || !clean.parent_phone) return res.status(400).json({ error: 'اسم الطالب ورقم ولي الأمر مطلوبين.' });
-      const result = await db.from('students').insert({ ...clean, subscription_status: 'trial' }).select('*').single();
+      const result = await db.from('students').insert({ ...clean, ...(await trialFields()) }).select('*').single();
       if (result.error) throw result.error;
       return res.json({ data: result.data });
     }
@@ -41,7 +48,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!clean.name || !clean.parent_phone || data.guardianConsent !== true) return res.status(400).json({ error: 'اسم الطالب ورقم ولي الأمر وموافقته مطلوبين.' });
     const grade = await db.from('curriculum_grades').select('grade_code').eq('curriculum_id', clean.curriculum_id).eq('stage', clean.stage).eq('grade_code', clean.grade_code).eq('is_active', true).maybeSingle();
     if (grade.error || !grade.data) return res.status(400).json({ error: 'اختار منهج وصف متاحين.' });
-    const result = await db.from('students').insert({ ...clean, auth_user_id: auth.user.id, avatar: clean.name.slice(0,2), school_id: null, school_name: '', active_subject: '', subscription_status: 'trial' }).select('*').single();
+    const result = await db.from('students').insert({ ...clean, auth_user_id: auth.user.id, avatar: clean.name.slice(0,2), school_id: null, school_name: '', active_subject: '', ...(await trialFields()) }).select('*').single();
     if (result.error) throw result.error;
     return res.json({ data: result.data });
   } catch (e) {
