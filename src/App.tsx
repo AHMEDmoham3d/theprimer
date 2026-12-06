@@ -32,6 +32,7 @@ import { AdminTeachers } from '@/pages/admin/AdminTeachers';
 import { AdminContent } from '@/pages/admin/AdminContent';
 import { AdminAnalytics } from '@/pages/admin/AdminAnalytics';
 import { AdminFinance } from '@/pages/admin/AdminFinance';
+import { AdminBilling } from '@/pages/admin/AdminBilling';
 import { AdminNotifications } from '@/pages/admin/AdminNotifications';
 import { AdminSettings } from '@/pages/admin/AdminSettings';
 import { AdminWhatsApp } from '@/pages/admin/AdminWhatsApp';
@@ -424,6 +425,9 @@ function renderPage(
 
       case 'finance':
         return <AdminFinance onNavigate={onNavigate} />;
+
+      case 'billing':
+        return <AdminBilling onNavigate={onNavigate} />;
 
       case 'notifications':
         return <AdminNotifications onNavigate={onNavigate} />;
