@@ -2,15 +2,14 @@ import type { BoardBlock, ShapeInstruction } from '@/types';
 
 // The tutor's lesson arrives as typed blocks in order, with no coordinates.
 // This module owns every position on the board: a canvas wider and taller than
-// the screen, laid out top to bottom, painted by one of the board's looks.
+// the screen, laid out top to bottom, painted by the board's own look.
 //
 // The look is ours, not borrowed: it is built from the app's own type and colour
-// logic, in two treatments the student can switch between.
-
-export type BoardLook = 'grid' | 'panel';
+// logic. There is one board, and it is an index card.
 
 export type BoardTheme = {
   paper: string;
+  rule: string;
   ink: string;
   accent: string;
   accentSoft: string;
@@ -20,31 +19,19 @@ export type BoardTheme = {
   arrow: string;
 };
 
-export const BOARD_THEMES: Record<BoardLook, BoardTheme> = {
-  // A teacher's instrument panel: deep slate, a fine engineering grid, emerald
-  // marks, white type. Reads from the back of a room.
-  grid: {
-    paper: '#0b1220',
-    ink: '#f4f7fb',
-    accent: '#34d399',
-    accentSoft: 'rgba(52, 211, 153, 0.14)',
-    panel: '#122033',
-    panelStroke: '#24405c',
-    band: 'rgba(52, 211, 153, 0.16)',
-    arrow: '#34d399',
-  },
-  // An index card: warm paper, ink type, one blue rule per idea, numbered like a
-  // lesson plan. Quiet and legible.
-  panel: {
-    paper: '#faf8f3',
-    ink: '#14181f',
-    accent: '#2563eb',
-    accentSoft: 'rgba(37, 99, 235, 0.08)',
-    panel: '#ffffff',
-    panelStroke: '#d8d2c6',
-    band: 'rgba(37, 99, 235, 0.1)',
-    arrow: '#1d4ed8',
-  },
+// An index card: warm paper, ink type, one blue rule per idea, numbered like a
+// lesson plan. The ruled lines carry enough weight to read as a deliberate
+// surface on a bright screen, and the ink stays the loudest thing on the board.
+export const BOARD_THEME: BoardTheme = {
+  paper: '#faf8f3',
+  rule: 'rgba(23, 42, 84, 0.18)',
+  ink: '#14181f',
+  accent: '#2563eb',
+  accentSoft: 'rgba(37, 99, 235, 0.08)',
+  panel: '#ffffff',
+  panelStroke: '#c9c1b1',
+  band: 'rgba(37, 99, 235, 0.1)',
+  arrow: '#1d4ed8',
 };
 
 export const BOARD_FONT = "'Cairo', 'Aref Ruqaa', sans-serif";
@@ -317,13 +304,9 @@ function connector(
   return shapes;
 }
 
-// The whole lesson, laid out on the big canvas. Geometry is the same for both
-// looks; only the paint changes.
-export function layoutBoard(
-  entries: { block: BoardBlock; step: number }[],
-  look: BoardLook
-): BoardLayout {
-  const theme = BOARD_THEMES[look];
+// The whole lesson, laid out on the big canvas.
+export function layoutBoard(entries: { block: BoardBlock; step: number }[]): BoardLayout {
+  const theme = BOARD_THEME;
   const m = metrics(BOARD_CANVAS);
   const rows = buildRows(entries.filter((entry) => entry.block && entry.block.kind), m);
 
@@ -433,24 +416,7 @@ export function layoutBoard(
         const boxH = size * 1.7;
         const boxW = piece.width + padX * 2;
 
-        if (look === 'grid') {
-          pen.draw(
-            {
-              kind: 'rect',
-              color: strong ? theme.accent : theme.panelStroke,
-              strokeWidth: strong ? m.stroke * 1.6 : m.stroke,
-              fill: strong ? theme.accentSoft : theme.panel,
-              fillOpacity: 1,
-              radius: Math.round(m.h * 0.018),
-              x1: round(piece.centreX - boxW / 2),
-              y1: round(centreY - boxH / 2),
-              x2: round(piece.centreX + boxW / 2),
-              y2: round(centreY + boxH / 2),
-            },
-            90
-          );
-        } else {
-          // An index card: a tinted band and a rule, no frame.
+        // An index card: a tinted band and a rule, no frame.
           pen.draw(
             {
               kind: 'rect',
@@ -479,7 +445,6 @@ export function layoutBoard(
             },
             60
           );
-        }
 
         pen.draw(inkText(piece.label, piece.centreX, baseline, size, theme.ink, 700), 100);
 
@@ -519,7 +484,6 @@ export function layoutBoard(
 // Kept for callers that only need the drawing (the lesson cache in ai.ts).
 export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
   return layoutBoard(
-    (blocks || []).filter(Boolean).map((block) => ({ block, step: 0 })),
-    'panel'
+    (blocks || []).filter(Boolean).map((block) => ({ block, step: 0 }))
   ).shapes;
 }

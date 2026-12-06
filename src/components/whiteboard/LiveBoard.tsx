@@ -3,13 +3,12 @@ import { PenTool } from 'lucide-react';
 
 import type { ShapeInstruction, StepAnimation } from '@/types';
 import { ShapeRenderer } from '@/components/whiteboard/Whiteboard';
-import { BOARD_CANVAS, BOARD_FONT, BOARD_THEMES, layoutBoard, type BoardItem, type BoardLook } from '@/lib/boardLayout';
+import { BOARD_CANVAS, BOARD_FONT, BOARD_THEME, layoutBoard, type BoardItem } from '@/lib/boardLayout';
 import { cn } from '@/lib/utils';
 
 interface LiveBoardProps {
   steps: StepAnimation[];
   stepIndex: number;
-  look: BoardLook;
   selected: BoardItem | null;
   onSelect: (item: BoardItem | null) => void;
   recentreSignal: number;
@@ -29,7 +28,6 @@ function BoardShape({ shape }: { shape: ShapeInstruction }) {
 export function LiveBoard({
   steps,
   stepIndex,
-  look,
   selected,
   onSelect,
   recentreSignal,
@@ -44,7 +42,7 @@ export function LiveBoard({
   const lastStep = useRef(-1);
   const [viewHeight, setViewHeight] = useState(0);
 
-  const theme = BOARD_THEMES[look];
+  const theme = BOARD_THEME;
 
   const entries = useMemo(() => {
     const upto = Math.max(0, Math.min(stepIndex, steps.length - 1));
@@ -54,7 +52,7 @@ export function LiveBoard({
       .flatMap((step, index) => (step.blocks ?? []).map((block) => ({ block, step: index })));
   }, [steps, stepIndex]);
 
-  const layout = useMemo(() => layoutBoard(entries, look), [entries, look]);
+  const layout = useMemo(() => layoutBoard(entries), [entries]);
 
   useEffect(() => {
     const host = viewRef.current;
@@ -238,11 +236,8 @@ export function LiveBoard({
       className={cn('absolute inset-0 overflow-hidden', className)}
       style={{
         backgroundColor: theme.paper,
-        backgroundImage:
-          look === 'grid'
-            ? 'linear-gradient(to right, rgba(56,189,248,0.10) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.10) 1px, transparent 1px)'
-            : 'linear-gradient(to bottom, rgba(20,24,31,0.05) 1px, transparent 1px)',
-        backgroundSize: look === 'grid' ? '44px 44px' : '100% 34px',
+        backgroundImage: `linear-gradient(to bottom, ${theme.rule} 1px, transparent 1px)`,
+        backgroundSize: '100% 34px',
       }}
     >
       <div

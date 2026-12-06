@@ -1,6 +1,6 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { authorizeStudent, recordUsage } from './_guard.js';
+import { authorizeStudent, recordUsage, serverDb } from './_guard.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
@@ -798,6 +798,81 @@ async function requestGroq(
   };
 }
 
+
+type TutorMemory = {
+  lessonTitle: string;
+  lessonUnit: string;
+  lastLine: string;
+  askedAbout: string[];
+  gotWrong: string[];
+  note: string;
+  sessions: number;
+};
+
+// The tutor's memory of one student. Read at the start of a session so the
+// lesson can open where they stopped, and written from what this session
+// actually did. A missing table simply means no memory.
+async function readTutorMemory(studentId: string): Promise<TutorMemory | null> {
+  try {
+    const db = serverDb();
+    const { data, error } = await db
+      .from('tutor_student_memory')
+      .select('*')
+      .eq('student_id', studentId)
+      .maybeSingle();
+
+    if (error || !data) return null;
+
+    return {
+      lessonTitle: typeof data.lesson_title === 'string' ? data.lesson_title : '',
+      lessonUnit: typeof data.lesson_unit === 'string' ? data.lesson_unit : '',
+      lastLine: typeof data.last_line === 'string' ? data.last_line : '',
+      askedAbout: Array.isArray(data.asked_about) ? data.asked_about.filter((v: unknown) => typeof v === 'string').slice(-6) : [],
+      gotWrong: Array.isArray(data.got_wrong) ? data.got_wrong.filter((v: unknown) => typeof v === 'string').slice(-6) : [],
+      note: typeof data.note === 'string' ? data.note : '',
+      sessions: Number(data.sessions) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function saveTutorMemory(input: {
+  studentId: string;
+  lessonId: string;
+  lessonTitle: string;
+  lessonUnit: string;
+  lastLine: string;
+  question: string;
+}) {
+  const previous = await readTutorMemory(input.studentId);
+  const askedAbout = previous ? [...previous.askedAbout] : [];
+  const question = input.question.trim().slice(0, 160);
+
+  if (question && !askedAbout.includes(question)) {
+    askedAbout.push(question);
+  }
+
+  const db = serverDb();
+  const { error } = await db.from('tutor_student_memory').upsert(
+    {
+      student_id: input.studentId,
+      lesson_id: input.lessonId || null,
+      lesson_title: input.lessonTitle || null,
+      lesson_unit: input.lessonUnit || null,
+      last_line: input.lastLine ? input.lastLine.slice(0, 300) : null,
+      asked_about: askedAbout.slice(-6),
+      got_wrong: previous ? previous.gotWrong : [],
+      note: previous ? previous.note : null,
+      sessions: (previous ? previous.sessions : 0) + 1,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'student_id' }
+  );
+
+  if (error) throw new Error(error.message);
+}
+
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
@@ -957,7 +1032,34 @@ export default async function handler(
       ? weakTopics.join('، ')
       : 'لا توجد نقاط ضعف مسجلة حتى الآن';
 
+  const tutorMemory = await readTutorMemory(studentId);
+
+  const memoryText = tutorMemory
+    ? [
+        `آخر درس اتكلمنا فيه: ${tutorMemory.lessonTitle || 'مش مسجل'}`,
+        `آخر حاجة وقفنا عندها: ${tutorMemory.lastLine || 'مش مسجلة'}`,
+        `أسئلة الطالب قبل كده: ${tutorMemory.askedAbout.length ? tutorMemory.askedAbout.join(' | ') : 'مفيش'}`,
+        `أخطاء مسجلة: ${tutorMemory.gotWrong.length ? tutorMemory.gotWrong.join(' | ') : 'مفيش'}`,
+        `ملاحظة قصيرة: ${tutorMemory.note || 'مفيش'}`,
+        `عدد الحصص: ${tutorMemory.sessions}`,
+      ].join('\n')
+    : 'مفيش ذاكرة سابقة عن الطالب.';
+
   const systemPrompt = `
+حدود المحتوى - قاعدة أعلى من أي قاعدة تانية في البرومبت ده:
+1. كل حاجة بتقولها لازم تكون جوه محتوى الدرس المنشور من صفحة الأدمن وملاحظات المدرس الذكي. مفيش معلومة من برّه المحتوى ده.
+2. لو الطالب سأل عن حاجة برّه المحتوى، قول بوضوح إن دي برّه اللي الدرس ده بيغطيه، وارجع بيه للدرس. متجاوبش من معرفة عامة.
+3. لو المحتوى ناقص، قول إن الباقي لسه مش منشور، ومتكمّلش من عندك.
+4. الذاكرة والشخصية بيغيّروا طريقة الكلام واللي تبدأ بيه بس، ومش بيوسّعوا المحتوى المسموح.
+
+ذاكرة المدرس عن الطالب (حقائق مرصودة من حصص سابقة فقط):
+${memoryText}
+قواعد الذاكرة:
+1. لو الذاكرة فيها آخر درس وآخر حاجة وقفنا عندها، ابدأ الحصة من هناك بجملة واحدة طبيعية، زي "وقفنا عند ...، نكمل؟".
+2. متقولش أي حقيقة عن الطالب مش موجودة في الذاكرة أو مش اتقالت في الحصة دي.
+3. لو الذاكرة فاضية، اسأل الطالب هو واقف فين، ومتفترضش.
+4. الذاكرة مش بتوسّع المحتوى المسموح.
+
 أنت "The Primer"، مدرس خصوصي ذكي للطلاب المصريين.
 
 معلومات الطالب:
@@ -1403,6 +1505,21 @@ ${
       stepsWithEmptyShapes: boardSteps
         .filter((step) => step.shapes.length === 0)
         .map((step) => step.id),
+    });
+
+    const lastNarration = boardSteps.length
+      ? boardSteps[boardSteps.length - 1].narration || ''
+      : '';
+
+    void saveTutorMemory({
+      studentId,
+      lessonId: currentLessonId || lessons[0]?.lessonId || '',
+      lessonTitle: currentLessonTitle || lessons[0]?.lessonTitle || '',
+      lessonUnit: currentLessonUnit || lessons[0]?.unitTitle || '',
+      lastLine: lastNarration,
+      question: prompt,
+    }).catch((error) => {
+      console.warn('Tutor memory write skipped:', error);
     });
 
     res.status(200);

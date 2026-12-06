@@ -43,6 +43,9 @@ function Preview() {
           steps={lessonSteps}
           stepIndex={step}
           status="بيشرح دلوقتي"
+          selected={null}
+          onSelect={() => {}}
+          onRecentre={() => {}}
           isListening={false}
           micMuted={true}
           followUp=""

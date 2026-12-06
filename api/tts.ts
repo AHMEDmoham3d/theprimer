@@ -5,8 +5,13 @@ import { authorizeStudent, serverDb } from './_guard.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 const MODEL = 'gemini-3.8-flash-tts';
-const VOICE = 'Kore';
+const VOICE = 'Leda';
 const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+
+// One short delivery instruction: the same warm Egyptian teacher every lesson,
+// unhurried, plain words, a beat before the point that matters.
+const DELIVERY_STYLE =
+  'A warm, clear Egyptian teacher explaining to a student: unhurried, plain words, a small pause before each point that matters, never a newsreader.';
 
 // The same lesson line always produces the same audio, so the audio is stored
 // once and replayed for every student and every replay. The cache is optional:
@@ -128,8 +133,7 @@ export default async function handler(
                   annotations: [
                     {
                       type: 'speech_metadata',
-                      style:
-                        'A warm, clear, friendly teacher speaking naturally in Egyptian Arabic. Use conversational pacing, natural pauses, and a patient educational tone. Speak the provided text verbatim.',
+                      style: DELIVERY_STYLE,
                     },
                   ],
                 },

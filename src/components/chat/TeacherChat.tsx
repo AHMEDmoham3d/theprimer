@@ -70,7 +70,7 @@ import { playTutorAudio, stopTutorAudio } from '@/lib/tts';
 import { playTutorNarration, stopTutorNarration } from '@/lib/tutorNarration';
 import { LiveTutorStage } from '@/components/chat/LiveTutorStage';
 
-import type { BoardItem, BoardLook } from '@/lib/boardLayout';
+import type { BoardItem } from '@/lib/boardLayout';
 
 import { StudentVoiceListener } from '@/lib/studentVoice';
 
@@ -176,12 +176,6 @@ export function TeacherChat({
   const [liveStepIndex, setLiveStepIndex] = useState(0);
   const [boardView, setBoardView] = useState(true);
 
-  const [boardLook, setBoardLook] = useState<BoardLook>(() =>
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('board') === 'panel'
-      ? 'panel'
-      : 'grid'
-  );
 
   const [boardSelection, setBoardSelection] = useState<BoardItem | null>(null);
 
@@ -2216,12 +2210,6 @@ export function TeacherChat({
           }
 
           speechDraft={speechDraft}
-
-          look={boardLook}
-
-          onToggleLook={() =>
-            setBoardLook((current) => (current === 'grid' ? 'panel' : 'grid'))
-          }
 
           selected={boardSelection}
 
