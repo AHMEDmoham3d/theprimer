@@ -20,8 +20,8 @@ interface LiveTutorStageProps {
   className?: string;
 }
 
-// The tutor's live board: it writes the lesson while it speaks, and the student
-// can interrupt with a follow-up question at any moment.
+// The tutor's live board: the dotted paper is the screen, the tutor writes the
+// lesson on it while it speaks, and only the small controls float on top.
 export function LiveTutorStage({
   steps,
   stepIndex,
@@ -44,53 +44,58 @@ export function LiveTutorStage({
   const narration = hasSteps ? steps[activeIndex]?.narration : '';
 
   return (
-    <div className={cn('flex min-h-0 flex-col gap-2', className)}>
-      <div className="flex flex-wrap items-center gap-2 px-1">
-        <span className="flex items-center gap-1.5 text-xs text-emerald-400">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-          {status}
-        </span>
+    <div className={cn('relative min-h-0 flex-1 overflow-hidden', className)}>
+      <LiveBoard
+        steps={steps}
+        stepIndex={activeIndex}
+        className="absolute inset-0"
+        reserveBottom={164}
+      />
 
-        {hasSteps && (
-          <span className="text-[10px] tabular-nums text-neutral-500">
-            خطوة {activeIndex + 1} من {steps.length}
-          </span>
-        )}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-white/65 px-3 py-1.5 text-[11px] text-neutral-700 backdrop-blur-sm">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+          <span>{status}</span>
+
+          {hasSteps && (
+            <span className="tabular-nums text-neutral-500">
+              خطوة {activeIndex + 1} من {steps.length}
+            </span>
+          )}
+        </div>
 
         <button
           onClick={onOpenChat}
-          className="mr-auto flex items-center gap-1.5 rounded-lg bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-300 transition hover:text-white"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-[11px] font-medium text-neutral-700 backdrop-blur-sm transition hover:bg-white/90"
           aria-label="عرض المحادثة المكتوبة"
         >
-          <MessageSquare size={14} />
+          <MessageSquare size={13} />
           المحادثة
         </button>
       </div>
 
-      <LiveBoard
-        steps={steps}
-        stepIndex={activeIndex}
-        className="min-h-0 flex-1"
-      />
-
       {narration && (
-        <div className="flex items-start gap-2 rounded-xl border border-[#2a2a2a] bg-[#141414] px-3 py-2">
-          <Volume2 size={16} className="mt-0.5 shrink-0 text-blue-400" />
-          <p dir="rtl" className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-7 text-neutral-200">{narration}</p>
+        <div className="pointer-events-none absolute inset-x-0 bottom-[4.75rem] flex justify-center px-4">
+          <div className="flex max-w-3xl items-start gap-2 rounded-2xl bg-white/70 px-4 py-2 backdrop-blur-sm">
+            <Volume2 size={15} className="mt-1 shrink-0 text-neutral-500" />
+            <p dir="rtl" className="min-w-0 whitespace-pre-wrap break-words text-[13px] leading-6 text-neutral-800">
+              {narration}
+            </p>
+          </div>
         </div>
       )}
 
-      <div className="rounded-2xl border border-[#2a2a2a] bg-[#111111] p-2">
+      <div className="absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-4">
         {speechDraft && (
           <div
             dir="auto"
-            className="mb-2 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-right text-xs leading-6 text-neutral-300"
+            className="w-full max-w-2xl rounded-xl bg-white/70 px-3 py-2 text-right text-xs leading-6 text-neutral-700 backdrop-blur-sm"
           >
             {speechDraft}
           </div>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full max-w-2xl items-center gap-2 rounded-full border border-black/10 bg-[#141414]/95 px-2 py-1.5 shadow-lg backdrop-blur">
           <button
             type="button"
             onClick={onToggleMic}
@@ -118,14 +123,14 @@ export function LiveTutorStage({
             }}
             placeholder="اسأل سؤال متابعة..."
             disabled={disabled}
-            className="min-w-0 flex-1 rounded-xl border border-[#2a2a2a] bg-[#0f0f0f] px-4 py-2.5 text-sm text-white placeholder:text-neutral-600 focus:outline-none disabled:opacity-50"
+            className="min-w-0 flex-1 bg-transparent px-2 text-sm text-white placeholder:text-neutral-500 focus:outline-none disabled:opacity-50"
           />
 
           <button
             type="button"
             onClick={onSend}
             disabled={disabled || !followUp.trim()}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-800 text-white transition hover:bg-neutral-700 disabled:opacity-30"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-white transition hover:bg-neutral-700 disabled:opacity-30"
             aria-label="إرسال السؤال"
           >
             <Send size={17} />

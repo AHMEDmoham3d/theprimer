@@ -1,19 +1,21 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PenTool } from 'lucide-react';
 
 import type { ShapeInstruction, StepAnimation } from '@/types';
 import { ShapeRenderer } from '@/components/whiteboard/Whiteboard';
-import { BOARD_PAPER, blocksToShapes } from '@/lib/boardLayout';
+import { BOARD_FONT, BOARD_PAPER, blocksToShapes } from '@/lib/boardLayout';
 import { cn } from '@/lib/utils';
 
 // Handwriting look for the tutor's board. Falls back to the site font when the
 // web font has not loaded, so the board never waits on it.
-const HANDWRITING_FONT = "'Aref Ruqaa', 'Cairo', sans-serif";
+const HANDWRITING_FONT = BOARD_FONT;
 
 interface LiveBoardProps {
   steps: StepAnimation[];
   stepIndex: number;
   className?: string;
+  // Space kept clear at the bottom for the floating follow-up pill and caption.
+  reserveBottom?: number;
 }
 
 function withHandwriting(shape: ShapeInstruction): ShapeInstruction {
@@ -263,16 +265,6 @@ function makeBox(
   };
 }
 
-function overlaps(a: ShapeInstruction, b: ShapeInstruction, gap: number) {
-  const boxA = boxOf(a);
-  const boxB = boxOf(b);
-
-  return (
-    Math.abs(boxA.x - boxB.x) < (boxA.w + boxB.w) / 2 + gap &&
-    Math.abs(boxA.y - boxB.y) < (boxA.h + boxB.h) / 2 + gap
-  );
-}
-
 // The lesson plan comes from the model, so the board tidies it before drawing:
 // duplicate boxes collapse, every box fits the words it holds, words sit
 // centred inside their box, boxes never overlap, and connectors meet the box
@@ -427,7 +419,36 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
   return finished;
 }
 
-export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
+export function LiveBoard({ steps, stepIndex, className, reserveBottom = 0 }: LiveBoardProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [board, setBoard] = useState({ w: 1000, h: 620 });
+
+  // The board is measured, not assumed: it fills whatever space the stage gives
+  // it, and every size on it is worked out from that height.
+  useEffect(() => {
+    const element = hostRef.current;
+
+    if (!element) return;
+
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+
+      if (rect.width > 0 && rect.height > 0) {
+        setBoard({
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+        });
+      }
+    };
+
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, []);
+
   const usesBlocks = useMemo(
     () => steps.some((step) => (step.blocks?.length ?? 0) > 0),
     [steps]
@@ -455,8 +476,15 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
       .slice(0, upto + 1)
       .flatMap((step) => step.blocks ?? []);
 
-    return blocksToShapes(blocks);
-  }, [steps, stepIndex, usesBlocks]);
+    // The writing lives above the floating controls, so the lesson never hides
+    // behind the pill.
+    const layout = {
+      w: board.w,
+      h: Math.max(260, board.h - reserveBottom),
+    };
+
+    return blocksToShapes(blocks, layout);
+  }, [steps, stepIndex, usesBlocks, board, reserveBottom]);
 
   const hasSteps = laidOutSteps.length > 0;
   const activeIndex = hasSteps
@@ -465,156 +493,149 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
   const visibleSteps = hasSteps ? laidOutSteps.slice(0, activeIndex + 1) : [];
   const currentStep = hasSteps ? laidOutSteps[activeIndex] : null;
 
+  const dotSize = Math.max(16, Math.round(board.h * 0.042));
+
   return (
     <div
-      className={cn(
-        'relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-neutral-200/80',
-        className
-      )}
-      style={{ backgroundColor: BOARD_PAPER }}
+      ref={hostRef}
+      className={cn('relative h-full w-full overflow-hidden', className)}
+      style={{
+        backgroundColor: BOARD_PAPER,
+        backgroundImage: 'radial-gradient(circle, #d8d3c6 1.15px, transparent 1.2px)',
+        backgroundSize: `${dotSize}px ${dotSize}px`,
+        backgroundPosition: `${dotSize / 2}px ${dotSize / 2}px`,
+      }}
     >
-      <div
-        className="relative flex min-h-0 flex-1 items-center justify-center"
-        style={{
-          backgroundColor: BOARD_PAPER,
-          backgroundImage: 'radial-gradient(circle, #d7d3c8 1.1px, transparent 1.2px)',
-          backgroundSize: '17px 17px',
-          backgroundPosition: '9px 9px',
-        }}
+      <svg
+        viewBox={`0 0 ${board.w} ${board.h}`}
+        className="h-full w-full"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label="سبورة المدرس"
       >
-        <div
-          className="relative w-full max-w-full"
-          style={{ aspectRatio: '500 / 320', maxHeight: '100%' }}
-        >
-        <svg
-          viewBox="0 0 500 320"
-          className="h-full w-full"
-          preserveAspectRatio="xMidYMid meet"
-          role="img"
-          aria-label="سبورة المدرس"
-        >
-          <style>
-            {`
-              @import url('https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@400;700&display=swap');
+        <style>
+          {`
+            @import url('https://fonts.googleapis.com/css2?family=Lalezar&family=Aref+Ruqaa:wght@400;700&display=swap');
 
-              @keyframes wb-draw {
-                from {
-                  stroke-dashoffset: 100;
-                }
-                to {
-                  stroke-dashoffset: 0;
-                }
-              }
-
-              @keyframes wb-fade {
-                from {
-                  opacity: 0;
-                }
-                to {
-                  opacity: 1;
-                }
-              }
-
-              @keyframes wb-appear {
-                from {
-                  opacity: 0;
-                  transform: scale(0.65);
-                }
-                to {
-                  opacity: 1;
-                  transform: scale(1);
-                }
-              }
-
-              @keyframes wb-write {
-                from {
-                  clip-path: inset(0 0 0 100%);
-                }
-                to {
-                  clip-path: inset(0 0 0 0);
-                }
-              }
-
-              .wb-draw {
-                stroke-dasharray: 100;
+            @keyframes wb-draw {
+              from {
                 stroke-dashoffset: 100;
-                animation-name: wb-draw;
-                animation-timing-function: ease-in-out;
-                animation-fill-mode: forwards;
               }
+              to {
+                stroke-dashoffset: 0;
+              }
+            }
 
-              .wb-fade {
+            @keyframes wb-fade {
+              from {
                 opacity: 0;
-                animation: wb-fade 450ms ease forwards;
               }
+              to {
+                opacity: 1;
+              }
+            }
 
-              .wb-appear {
+            @keyframes wb-appear {
+              from {
                 opacity: 0;
-                transform-box: fill-box;
-                transform-origin: center;
-                animation: wb-appear 500ms ease forwards;
+                transform: scale(0.65);
               }
-
-              .wb-write {
-                animation-name: wb-write;
-                animation-timing-function: linear;
-                animation-fill-mode: both;
+              to {
+                opacity: 1;
+                transform: scale(1);
               }
-            `}
-          </style>
+            }
 
+            @keyframes wb-write {
+              from {
+                clip-path: inset(0 0 0 100%);
+              }
+              to {
+                clip-path: inset(0 0 0 0);
+              }
+            }
 
-          {blockShapes
-            ? blockShapes.map((shape, shapePosition) => (
-                <BoardShape key={`block-${shapePosition}`} shape={shape} />
+            .wb-draw {
+              stroke-dasharray: 100;
+              stroke-dashoffset: 100;
+              animation-name: wb-draw;
+              animation-timing-function: ease-in-out;
+              animation-fill-mode: forwards;
+            }
+
+            .wb-fade {
+              opacity: 0;
+              animation: wb-fade 450ms ease forwards;
+            }
+
+            .wb-appear {
+              opacity: 0;
+              transform-box: fill-box;
+              transform-origin: center;
+              animation: wb-appear 500ms ease forwards;
+            }
+
+            .wb-write {
+              animation-name: wb-write;
+              animation-timing-function: linear;
+              animation-fill-mode: both;
+            }
+          `}
+        </style>
+
+        {blockShapes ? (
+          blockShapes.map((shape, shapePosition) => (
+            <BoardShape key={`block-${shapePosition}`} shape={shape} />
+          ))
+        ) : (
+          <g transform={`scale(${board.w / 500} ${board.h / 320})`}>
+            {visibleSteps.map((step, stepPosition) =>
+              (step.shapes ?? []).map((shape, shapePosition) => (
+                <BoardShape
+                  key={`${stepPosition}-${shapePosition}`}
+                  shape={shape}
+                />
               ))
-            : visibleSteps.map((step, stepPosition) =>
-                (step.shapes ?? []).map((shape, shapePosition) => (
-                  <BoardShape
-                    key={`${stepPosition}-${shapePosition}`}
-                    shape={shape}
-                  />
-                ))
+            )}
+          </g>
+        )}
+      </svg>
+
+      {hasSteps && (
+        <div className="pointer-events-none absolute right-3 top-12 flex gap-1.5 rounded-full bg-white/55 px-2 py-1.5 backdrop-blur-sm">
+          {laidOutSteps.map((step, index) => (
+            <div
+              key={step.id || index}
+              className={cn(
+                'h-1.5 rounded-full transition-all duration-300',
+                index <= activeIndex ? 'w-6 bg-neutral-700/80' : 'w-1.5 bg-neutral-400/50'
               )}
-        </svg>
+            />
+          ))}
         </div>
+      )}
 
-        {hasSteps && (
-          <div className="absolute left-3 top-3 flex gap-1.5 rounded-full bg-white/90 px-2 py-2 shadow-sm">
-            {laidOutSteps.map((step, index) => (
-              <div
-                key={step.id || index}
-                className={cn(
-                  'h-2 rounded-full transition-all duration-300',
-                  index <= activeIndex ? 'w-7 bg-blue-600' : 'w-2 bg-neutral-300'
-                )}
-              />
-            ))}
+      {currentStep?.label && (
+        <div className="pointer-events-none absolute bottom-2 right-3 max-w-[40%] truncate text-[11px] font-medium text-neutral-500/80">
+          {currentStep.label}
+        </div>
+      )}
+
+      {!hasSteps && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-neutral-500">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-300/70 bg-white/60">
+            <PenTool size={22} className="animate-pulse text-blue-600" />
           </div>
-        )}
 
-        {currentStep?.label && (
-          <div className="absolute bottom-2.5 right-3 max-w-[80%] px-1 text-xs font-medium text-neutral-500/90">
-            {currentStep.label}
-          </div>
-        )}
+          <p className="text-base font-semibold text-neutral-600">
+            السبورة جاهزة
+          </p>
 
-        {!hasSteps && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-neutral-500">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-200 bg-white/70">
-              <PenTool size={22} className="animate-pulse text-blue-600" />
-            </div>
-
-            <p className="text-base font-semibold text-neutral-600">
-              السبورة جاهزة
-            </p>
-
-            <p className="text-sm text-neutral-400">
-              المدرس هيكتب الدرس هنا خطوة بخطوة
-            </p>
-          </div>
-        )}
-      </div>
+          <p className="text-sm text-neutral-400">
+            المدرس هيكتب الدرس هنا خطوة بخطوة
+          </p>
+        </div>
+      )}
     </div>
   );
 }

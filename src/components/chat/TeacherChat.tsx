@@ -1756,9 +1756,19 @@ export function TeacherChat({
 
     <div className="flex h-[calc(100vh-8rem)] flex-col gap-3 md:flex-row">
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#2a2a2a] bg-[#141414]">
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col overflow-hidden',
+          !boardView && 'rounded-2xl border border-[#2a2a2a] bg-[#141414]'
+        )}
+      >
 
-        <div className="flex items-center gap-3 border-b border-[#2a2a2a] bg-gradient-to-l from-[#1a1a1a] to-[#141414] px-4 py-3">
+        <div
+          className={cn(
+            'flex items-center gap-3 border-b border-[#2a2a2a] bg-gradient-to-l from-[#1a1a1a] to-[#141414] px-4 py-3',
+            boardView && 'hidden'
+          )}
+        >
 
           <div className="relative shrink-0">
 
@@ -1881,7 +1891,12 @@ export function TeacherChat({
 
         )}
 
-        <div className="border-b border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2">
+        <div
+          className={cn(
+            'border-b border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2',
+            boardView && 'hidden'
+          )}
+        >
 
           {availableSubjects.length === 0 ? (
 
