@@ -103,19 +103,23 @@ type Metrics = {
   stroke: number;
 };
 
+// Type is sized from the width of the board the student is actually looking at,
+// not from a fixed canvas: the writing has to sit on the board at a readable
+// size and fill it, so a phone and a laptop get the same proportion of the page.
 function metrics(size: { w: number; h: number }): Metrics {
-  const line = size.h * 0.05;
+  const unit = Math.min(1.3, Math.max(0.82, size.w / 430));
+  const line = 19 * unit;
 
   return {
     w: size.w,
     h: size.h,
-    margin: size.h * 0.06,
-    title: size.h * 0.105,
+    margin: Math.round(size.w * 0.065),
+    title: 33 * unit,
     line,
-    term: size.h * 0.068,
-    lineHeight: line * 1.5,
-    gap: size.h * 0.03,
-    stroke: Math.max(2, size.h * 0.0035),
+    term: 22 * unit,
+    lineHeight: line * 1.62,
+    gap: line * 1.05,
+    stroke: Math.max(2, 1.9 * unit),
   };
 }
 
@@ -156,13 +160,13 @@ function buildRows(blocks: { block: BoardBlock; step: number }[], m: Metrics): R
     if (block.kind === 'title') {
       rows.push({
         kind: 'title',
-        lines: wrapText(text, charsFor(fullWidth * 0.8, m.title)).slice(0, 2),
+        lines: wrapText(text, charsFor(fullWidth, m.title)).slice(0, 2),
         step,
       });
       return;
     }
 
-    rows.push({ kind: 'line', lines: wrapText(text, charsFor(fullWidth, m.line)).slice(0, 3), step });
+    rows.push({ kind: 'line', lines: wrapText(text, charsFor(fullWidth, m.line)).slice(0, 4), step });
   });
 
   flush();
@@ -239,7 +243,7 @@ function inkText(
 
 // The mark under a title: a short accent rule, not a swoosh.
 function titleRule(centreX: number, y: number, width: number, theme: BoardTheme, m: Metrics): ShapeInstruction {
-  const w = Math.max(m.h * 0.14, Math.min(m.w * 0.5, width));
+  const w = Math.max(m.line * 2.4, Math.min(m.w * 0.6, width));
   const x1 = centreX - w / 2;
 
   return {
@@ -266,7 +270,7 @@ function connector(
   const dy = to.y - from.y;
   const length = Math.hypot(dx, dy);
 
-  if (length < m.h * 0.03) return [];
+  if (length < m.line * 0.8) return [];
 
   const cx = (from.x + to.x) / 2 - dy * bend;
   const cy = (from.y + to.y) / 2 + dx * bend;
@@ -274,7 +278,7 @@ function connector(
   const stop = m.stroke * 2;
   const end = { x: to.x - Math.cos(angle) * stop, y: to.y - Math.sin(angle) * stop };
 
-  const head = Math.max(m.h * 0.016, Math.min(m.h * 0.024, length * 0.4));
+  const head = Math.max(m.line * 0.42, Math.min(m.line * 0.66, length * 0.4));
   const wing = 0.5;
 
   const shapes: ShapeInstruction[] = [
@@ -304,37 +308,43 @@ function connector(
   return shapes;
 }
 
-// The whole lesson, laid out on the big canvas.
-export function layoutBoard(entries: { block: BoardBlock; step: number }[]): BoardLayout {
+// The whole lesson, laid out on the board the student is looking at.
+export function layoutBoard(
+  entries: { block: BoardBlock; step: number }[],
+  viewport?: { w: number; h: number }
+): BoardLayout {
   const theme = BOARD_THEME;
-  const m = metrics(BOARD_CANVAS);
+  const size = {
+    w: Math.max(280, Math.round(viewport?.w || BOARD_CANVAS.w)),
+    h: Math.max(320, Math.round(viewport?.h || BOARD_CANVAS.h)),
+  };
+  const m = metrics(size);
   const rows = buildRows(entries.filter((entry) => entry.block && entry.block.kind), m);
 
   if (rows.length === 0) {
-    return { shapes: [], items: [], width: BOARD_CANVAS.w, height: BOARD_CANVAS.h };
+    return { shapes: [], items: [], width: m.w, height: size.h };
   }
 
-  const available = m.h - m.margin * 2;
   const gaps = Math.max(1, rows.length - 1);
-  const rawHeight = rows.reduce((sum, row) => sum + rowHeight(row, m), 0);
-
-  const fit = (available - m.gap * gaps) / Math.max(1, rawHeight);
-  const scale = Math.min(1.5, Math.max(0.62, fit));
-
-  const heights = rows.map((row) => rowHeight(row, m) * scale);
+  const heights = rows.map((row) => rowHeight(row, m));
   const content = heights.reduce((sum, height) => sum + height, 0);
-  const leftover = Math.max(0, available - content - m.gap * gaps);
-  const gap = Math.min(m.gap + leftover / gaps, m.gap * 2.6);
-  const used = content + gap * gaps;
+
+  // The board is exactly as wide as the student's screen, so the writing spans
+  // it instead of spilling past both edges, and it only grows downwards as the
+  // lesson is written: what is already on the board never moves.
+  const height = Math.max(
+    Math.round(size.h * 1.08),
+    Math.round(m.margin * 2 + content + m.gap * gaps)
+  );
 
   const pen = makePen();
-  let cursor = m.margin + Math.max(0, (available - used) / 2);
+  let cursor = m.margin;
 
   rows.forEach((row, rowIndex) => {
     const height = heights[rowIndex];
 
     if (row.kind === 'title') {
-      const fontSize = m.title * scale;
+      const fontSize = m.title;
       let baseline = cursor + fontSize * 0.92;
 
       pen.group = `title-${rowIndex}`;
@@ -361,14 +371,14 @@ export function layoutBoard(entries: { block: BoardBlock; step: number }[]): Boa
     }
 
     if (row.kind === 'line') {
-      const fontSize = m.line * scale;
+      const fontSize = m.line;
       const widest = Math.max(...row.lines.map((line) => textWidth(line, fontSize)));
 
       pen.group = `line-${rowIndex}`;
 
       row.lines.forEach((line, index) => {
         pen.draw(
-          inkText(line, m.w / 2, cursor + m.lineHeight * scale * index + fontSize * 1.1, fontSize, theme.ink, 600),
+          inkText(line, m.w / 2, cursor + m.lineHeight * index + fontSize * 1.1, fontSize, theme.ink, 600),
           80
         );
       });
@@ -385,16 +395,21 @@ export function layoutBoard(entries: { block: BoardBlock; step: number }[]): Boa
     }
 
     if (row.kind === 'terms') {
-      const fontSize = m.term * scale;
+      const fontSize = m.term;
       const labels = row.blocks.map((entry) => (entry.block.text || '').trim());
       const widths = labels.map((label) => textWidth(label, fontSize));
-      const spread = m.w * 0.1;
-      const total = widths.reduce((sum, width) => sum + width, 0) + spread * (labels.length - 1);
+      const spread = Math.max(m.line * 2.4, m.w * 0.08);
       const room = m.w - m.margin * 2;
+      // A card is the word plus its padding, so the pair is measured with the
+      // cards on, not just the words.
+      const total =
+        widths.reduce((sum, width) => sum + width + fontSize * 1.1, 0) + spread * (labels.length - 1);
       const shrink = total > room ? room / total : 1;
       const size = fontSize * shrink;
       const finalWidths = labels.map((label) => textWidth(label, size));
-      const finalTotal = finalWidths.reduce((sum, width) => sum + width, 0) + spread * (labels.length - 1);
+      const padX = size * 0.55;
+      const finalTotal =
+        finalWidths.reduce((sum, width) => sum + width + padX * 2, 0) + spread * (labels.length - 1);
 
       const centreY = cursor + height / 2;
       const baseline = centreY + size * 0.34;
@@ -402,19 +417,19 @@ export function layoutBoard(entries: { block: BoardBlock; step: number }[]): Boa
 
       const placed = labels.map((label, index) => {
         const width = finalWidths[index];
-        const centreX = rightEdge - width / 2;
-        rightEdge -= width + spread;
+        const boxW = width + padX * 2;
+        const centreX = rightEdge - boxW / 2;
+        rightEdge -= boxW + spread;
 
-        return { label, width, centreX, entry: row.blocks[index] };
+        return { label, width, boxW, centreX, entry: row.blocks[index] };
       });
 
       placed.forEach((piece) => {
         const strong = Boolean(piece.entry.block.highlight);
 
         pen.group = `term-${rowIndex}-${piece.entry.step}`;
-        const padX = size * 0.55;
         const boxH = size * 1.7;
-        const boxW = piece.width + padX * 2;
+        const boxW = piece.boxW;
 
         // An index card: a tinted band and a rule, no frame.
           pen.draw(
@@ -424,7 +439,7 @@ export function layoutBoard(entries: { block: BoardBlock; step: number }[]): Boa
               fill: strong ? theme.band : 'rgba(0,0,0,0)',
               fillOpacity: 1,
               strokeWidth: 0,
-              radius: Math.round(m.h * 0.008),
+              radius: Math.round(m.line * 0.22),
               x1: round(piece.centreX - boxW / 2),
               y1: round(centreY - boxH / 2),
               x2: round(piece.centreX + boxW / 2),
@@ -468,17 +483,19 @@ export function layoutBoard(entries: { block: BoardBlock; step: number }[]): Boa
 
         pen.group = `terms-${rowIndex}`;
 
-        const from = { x: letter.centreX + towards * (letter.width / 2 + size * 0.75), y: centreY };
-        const to = { x: word.centreX - towards * (word.width / 2 + size * 0.75), y: centreY };
+        // The arrow runs from the edge of one card to the edge of the next, with
+        // a small gap either side so it never sits on the writing.
+        const from = { x: letter.centreX + towards * (letter.boxW / 2 + size * 0.3), y: centreY };
+        const to = { x: word.centreX - towards * (word.boxW / 2 + size * 0.3), y: centreY };
 
         connector(from, to, theme, m, 0.12).forEach((shape) => pen.draw(shape, 70));
       }
     }
 
-    cursor += height + gap;
+    cursor += height + m.gap;
   });
 
-  return { shapes: pen.shapes, items: pen.items, width: m.w, height: m.h };
+  return { shapes: pen.shapes, items: pen.items, width: m.w, height };
 }
 
 // Kept for callers that only need the drawing (the lesson cache in ai.ts).

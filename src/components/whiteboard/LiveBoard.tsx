@@ -43,7 +43,7 @@ export function LiveBoard({
   const [dragging, setDragging] = useState(false);
   const started = useRef(false);
   const lastStep = useRef(-1);
-  const [viewHeight, setViewHeight] = useState(0);
+  const [viewSize, setViewSize] = useState({ w: 0, h: 0 });
 
   const theme = BOARD_THEME;
 
@@ -55,14 +55,20 @@ export function LiveBoard({
       .flatMap((step, index) => (step.blocks ?? []).map((block) => ({ block, step: index })));
   }, [steps, stepIndex]);
 
-  const layout = useMemo(() => layoutBoard(entries), [entries]);
+  // The board is laid out for the size of the window the student is holding, so
+  // the writing fills the width of the board and stays at a readable size.
+  const layout = useMemo(() => layoutBoard(entries, viewSize), [entries, viewSize]);
 
   useEffect(() => {
     const host = viewRef.current;
 
     if (!host) return;
 
-    const measure = () => setViewHeight(host.getBoundingClientRect().height);
+    const measure = () => {
+      const rect = host.getBoundingClientRect();
+
+      setViewSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+    };
 
     measure();
 
@@ -77,10 +83,10 @@ export function LiveBoard({
   const hidden = useMemo(() => {
     const hiddenIds = new Set<string>();
 
-    if (viewHeight <= 0) return hiddenIds;
+    if (viewSize.h <= 0) return hiddenIds;
 
     const top = -pan.y;
-    const bottom = top + viewHeight;
+    const bottom = top + viewSize.h;
 
     layout.items.forEach((item) => {
       if (item.y - item.h / 2 < top - 1 || item.y + item.h / 2 > bottom + 1) {
@@ -89,7 +95,7 @@ export function LiveBoard({
     });
 
     return hiddenIds;
-  }, [layout.items, pan.y, viewHeight]);
+  }, [layout.items, pan.y, viewSize.h]);
 
   // The board can never be dragged past its own edges: panning stops when an
   // edge of the canvas reaches an edge of the screen.
@@ -142,13 +148,13 @@ export function LiveBoard({
 
     const host = viewRef.current;
 
-    if (!host) return;
+    if (!host || viewSize.w <= 0) return;
 
     started.current = true;
     // The step we arrived on is already in view; only later steps move the board.
     lastStep.current = stepIndex;
     setPan(topOfBoard());
-  }, [layout.items.length, topOfBoard, stepIndex]);
+  }, [layout.items.length, topOfBoard, stepIndex, viewSize.w]);
 
   // After that, new writing is followed as the lesson advances.
   useEffect(() => {
