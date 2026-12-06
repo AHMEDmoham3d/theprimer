@@ -860,7 +860,9 @@ async function saveTutorMemory(input: {
       lesson_id: input.lessonId || null,
       lesson_title: input.lessonTitle || null,
       lesson_unit: input.lessonUnit || null,
-      last_line: input.lastLine ? input.lastLine.slice(0, 300) : null,
+      // Keep the last line the tutor actually wrote: a follow-up answer has no
+      // board steps and must not erase where the lesson stopped.
+      last_line: input.lastLine ? input.lastLine.slice(0, 300) : (previous?.lastLine ?? null),
       asked_about: askedAbout.slice(-6),
       got_wrong: previous ? previous.gotWrong : [],
       note: previous ? previous.note : null,

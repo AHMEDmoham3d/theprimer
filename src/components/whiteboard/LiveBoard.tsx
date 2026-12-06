@@ -15,6 +15,8 @@ interface LiveBoardProps {
   // Height kept clear at the bottom for the narration caption, the pill and the
   // mic. The writing is clipped above it, so nothing is ever covered.
   bandHeight: number;
+  // Height kept clear at the top so the floating chips never sit on the writing.
+  topInset?: number;
   className?: string;
 }
 
@@ -32,6 +34,7 @@ export function LiveBoard({
   onSelect,
   recentreSignal,
   bandHeight,
+  topInset = 0,
   className,
 }: LiveBoardProps) {
   const viewRef = useRef<HTMLDivElement | null>(null);
@@ -243,7 +246,7 @@ export function LiveBoard({
       <div
         ref={viewRef}
         className={cn('absolute inset-x-0 top-0 overflow-hidden', dragging ? 'cursor-grabbing' : 'cursor-grab')}
-        style={{ bottom: bandHeight, touchAction: 'none', userSelect: 'none' }}
+        style={{ top: topInset, bottom: bandHeight, touchAction: 'none', userSelect: 'none' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

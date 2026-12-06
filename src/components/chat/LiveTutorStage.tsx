@@ -61,6 +61,7 @@ export function LiveTutorStage({
         onSelect={onSelect}
         recentreSignal={recentre}
         bandHeight={210}
+        topInset={52}
         className="absolute inset-0"
       />
 
