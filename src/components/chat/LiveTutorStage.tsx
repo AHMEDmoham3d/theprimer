@@ -49,7 +49,14 @@ export function LiveTutorStage({
 }: LiveTutorStageProps) {
   const hasSteps = steps.length > 0;
   const activeIndex = hasSteps ? Math.max(0, Math.min(stepIndex, steps.length - 1)) : 0;
-  const narration = hasSteps ? steps[activeIndex]?.narration : '';
+  const activeStep = hasSteps ? steps[activeIndex] : undefined;
+  // The board writes the sentences of this step itself, so the caption would
+  // print the same line twice on one screen. It speaks only for narration the
+  // board does not write: a step that just draws, or a follow-up answer.
+  const writesLines = Boolean(
+    activeStep?.blocks?.some((block) => block.kind === 'line' && (block.text || '').trim())
+  );
+  const narration = activeStep && !writesLines ? activeStep.narration : '';
   const [recentre, setRecentre] = useState(0);
 
   return (

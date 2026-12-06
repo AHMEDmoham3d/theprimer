@@ -270,6 +270,32 @@ function isValidBoardSteps(value: unknown): value is StepAnimation[] {
   });
 }
 
+// A lesson must never open on an empty board. If the model sends the title on
+// its own, it is folded into the next step so the board starts with content.
+function foldOpeningTitle(list: StepAnimation[]): StepAnimation[] {
+  const opening = list[0];
+
+  if (list.length < 2 || !opening) return list;
+
+  const hasContent = (opening.blocks ?? []).some(
+    (block) => block.kind !== 'title' && (block.text ?? '').trim()
+  );
+
+  if (hasContent) return list;
+
+  const [, next, ...rest] = list;
+
+  return [
+    {
+      ...next,
+      blocks: [...(opening.blocks ?? []), ...(next.blocks ?? [])],
+      narration: [opening.narration, next.narration].filter(Boolean).join(' '),
+      durationMs: (opening.durationMs ?? 0) + (next.durationMs ?? 0),
+    },
+    ...rest,
+  ];
+}
+
 export async function askAITutor(
   prompt: string,
   studentContext?: StudentContext,
@@ -378,7 +404,7 @@ export async function askAITutor(
               // The model returns blocks without coordinates; the board's own
               // layout turns them into shapes so nothing can overlap.
               onBoardSteps?.(
-                event.steps.map((step: StepAnimation) => ({
+                foldOpeningTitle(event.steps).map((step: StepAnimation) => ({
                   ...step,
                   shapes:
                     step.blocks && step.blocks.length > 0
