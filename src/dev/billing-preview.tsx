@@ -74,12 +74,9 @@ const rows = LOG_LINES.split('\n').map((line, index) => {
   };
 });
 
-// Real cache facts: 3 stored lines, 791,040 bytes in total, last written 17:13.
-const cacheRows = [
-  { id: 'cache-1', byte_size: 263680, created_at: '2026-12-06T17:13:00+02:00' },
-  { id: 'cache-2', byte_size: 263680, created_at: '2026-12-06T16:58:00+02:00' },
-  { id: 'cache-3', byte_size: 263680, created_at: '2026-12-06T16:40:00+02:00' },
-];
+// The cache table is service-role only, so the browser sees an empty list even
+// though the table holds rows. The preview reproduces exactly that.
+const cacheRows: unknown[] = [];
 
 const realFetch = window.fetch.bind(window);
 
@@ -102,8 +99,12 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 const { AdminBilling } = await import('@/pages/admin/AdminBilling');
 
 function Preview() {
+  // Screenshot helper: ?shift=<px> pulls the page up so the lower sections can
+  // be captured without relying on headless scrolling.
+  const shift = Number(new URLSearchParams(window.location.search).get('shift') || 0);
+
   return (
-    <div dir="rtl" className="min-h-screen bg-[#0b0b0d] p-6">
+    <div dir="rtl" className="min-h-screen bg-[#0b0b0d] p-6" style={shift ? { marginTop: -shift } : undefined}>
       <div className="mx-auto max-w-5xl">
         <AdminBilling onNavigate={() => undefined} />
       </div>

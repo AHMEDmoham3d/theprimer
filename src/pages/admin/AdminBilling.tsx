@@ -64,12 +64,20 @@ async function loadUsage(): Promise<Load> {
       cache = { state: 'unavailable', reason: cacheError.message };
     } else {
       const list = (cached ?? []) as { id: string; byte_size: number; created_at: string }[];
-      cache = {
-        state: 'ready',
-        lines: list.length,
-        bytes: list.reduce((sum, row) => sum + (Number(row.byte_size) || 0), 0),
-        lastAt: list.map((row) => row.created_at).sort().pop() ?? null,
-      };
+
+      // Row-level security gives the browser an empty list whether the table is
+      // empty or closed to it, and those mean opposite things. A zero here would
+      // read as "the cache is empty" when it may be full, so it is reported as
+      // unavailable instead.
+      cache =
+        list.length === 0
+          ? { state: 'unavailable', reason: 'الجدول مقفول للقراءة من المتصفح' }
+          : {
+              state: 'ready',
+              lines: list.length,
+              bytes: list.reduce((sum, row) => sum + (Number(row.byte_size) || 0), 0),
+              lastAt: list.map((row) => row.created_at).sort().pop() ?? null,
+            };
     }
   } catch (err) {
     cache = { state: 'unavailable', reason: err instanceof Error ? err.message : 'القراءة فشلت' };
