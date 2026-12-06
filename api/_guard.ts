@@ -36,10 +36,17 @@ export async function authorizeStudent(req: VercelRequest, kind: 'chat' | 'trans
   return { status: 200, studentId: student.id as string, studentName: student.name as string } as const;
 }
 
+// Published list prices for the chat model we actually call, per 1M tokens.
+// Source: https://console.groq.com/docs/models (openai/gpt-oss-120b, $0.33 in /
+// $0.71 out). Overridable per deployment, but the default must be the real rate:
+// a stale default silently under-reports every invoice.
+export const AI_PRICE_IN_PER_M = 0.33;
+export const AI_PRICE_OUT_PER_M = 0.71;
+
 export function estimateCostUsd(promptTokens: number, completionTokens: number) {
-  // Estimates only, prices are configurable and are not billed totals.
-  const pin = Number(process.env.AI_PRICE_IN_PER_M) || 0.15;
-  const pout = Number(process.env.AI_PRICE_OUT_PER_M) || 0.75;
+  // Estimates from the published rate, not a billed total.
+  const pin = Number(process.env.AI_PRICE_IN_PER_M) || AI_PRICE_IN_PER_M;
+  const pout = Number(process.env.AI_PRICE_OUT_PER_M) || AI_PRICE_OUT_PER_M;
   return (promptTokens * pin + completionTokens * pout) / 1_000_000;
 }
 
