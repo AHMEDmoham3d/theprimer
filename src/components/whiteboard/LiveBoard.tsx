@@ -106,6 +106,61 @@ function edgePoint(box: { x: number; y: number; w: number; h: number }, towards:
 // The lesson plan comes from the model, so the board tidies it before drawing:
 // duplicate boxes collapse, every box fits the words it holds, words sit
 // centred inside their box, and connectors meet the box edge with a real head.
+type BoxedItem = { box: ShapeInstruction; text: ShapeInstruction };
+
+function makeBox(
+  colour: string,
+  centre: { x: number; y: number },
+  value: string,
+  fontSize: number,
+  auto: boolean
+): BoxedItem {
+  const width = Math.max(
+    textWidth(value, fontSize) + BOX_PADDING_X * 2,
+    fontSize * 1.9
+  );
+  const height = fontSize * 1.85 + 14;
+
+  return {
+    box: {
+      kind: 'rect',
+      color: auto ? '#1d4ed8' : colour,
+      strokeWidth: 3,
+      fill: auto ? '#ffffff' : colour,
+      fillOpacity: auto ? 1 : 0.1,
+      radius: 12,
+      x1: centre.x - width / 2,
+      y1: centre.y - height / 2,
+      x2: centre.x + width / 2,
+      y2: centre.y + height / 2,
+    },
+    text: {
+      kind: 'text',
+      color: colour,
+      textAnchor: 'middle',
+      fontWeight: '700',
+      fontSize,
+      x1: centre.x,
+      y1: centre.y + fontSize * 0.34,
+      text: value,
+    },
+  };
+}
+
+function overlaps(a: ShapeInstruction, b: ShapeInstruction, gap: number) {
+  const boxA = boxOf(a);
+  const boxB = boxOf(b);
+
+  return (
+    Math.abs(boxA.x - boxB.x) < (boxA.w + boxB.w) / 2 + gap &&
+    Math.abs(boxA.y - boxB.y) < (boxA.h + boxB.h) / 2 + gap
+  );
+}
+
+// The lesson plan comes from the model, so the board tidies it before drawing:
+// duplicate boxes collapse, every box fits the words it holds, words sit
+// centred inside their box, boxes never overlap, and connectors meet the box
+// edge with a real head.
 function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
   const texts = shapes.filter(
     (shape) => shape.kind === 'text' && (shape.text || '').trim().length > 0
@@ -115,25 +170,25 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
     (shape) => shape.kind !== 'text' && shape.kind !== 'rect'
   );
 
-  const boxes: ShapeInstruction[] = [];
+  const uniqueBoxes: ShapeInstruction[] = [];
 
   rects.forEach((rect) => {
     const centre = boxOf(rect);
-    const twin = boxes.some((other) => {
+    const twin = uniqueBoxes.some((other) => {
       const otherCentre = boxOf(other);
       return Math.hypot(otherCentre.x - centre.x, otherCentre.y - centre.y) < 26;
     });
 
     if (!twin) {
-      boxes.push({ ...rect });
+      uniqueBoxes.push(rect);
     }
   });
 
-  const laid: ShapeInstruction[] = [...rest];
-  const placed: ShapeInstruction[] = [];
+  const items: BoxedItem[] = [];
+  const looseTexts: ShapeInstruction[] = [];
   const usedTexts = new Set<ShapeInstruction>();
 
-  boxes.forEach((box) => {
+  uniqueBoxes.forEach((box) => {
     const centre = boxOf(box);
     let label: ShapeInstruction | null = null;
     let closest = Infinity;
@@ -150,29 +205,24 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
       }
     });
 
+    // A box with nothing to say is never drawn.
     if (!label || closest > 150) return;
 
     const text = label as ShapeInstruction;
     usedTexts.add(text);
 
     const fontSize = text.fontSize ?? 22;
-    const width = textWidth(text.text || '', fontSize) + BOX_PADDING_X * 2;
-    const height = fontSize * 1.7 + BOX_PADDING_Y * 2;
+    const fitted = makeBox(
+      text.color || box.color,
+      centre,
+      (text.text || '').trim(),
+      fontSize,
+      false
+    );
 
-    placed.push({
-      ...box,
-      x1: centre.x - width / 2,
-      y1: centre.y - height / 2,
-      x2: centre.x + width / 2,
-      y2: centre.y + height / 2,
-      fillOpacity: box.fillOpacity ?? 0.1,
-    });
-
-    laid.push({
-      ...text,
-      textAnchor: 'middle',
-      x1: centre.x,
-      y1: centre.y + fontSize * 0.34,
+    items.push({
+      box: { ...box, ...fitted.box, color: box.color, fill: box.fill, fillOpacity: box.fillOpacity },
+      text: { ...text, ...fitted.text, color: text.color, fontWeight: text.fontWeight ?? '700' },
     });
   });
 
@@ -187,36 +237,49 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
     // box even when the lesson plan forgot to draw one. A word alone in the
     // middle of the board reads as a mistake.
     if (isHeading) {
-      laid.push(text);
+      looseTexts.push(text);
       return;
     }
 
-    const point = pointOf(text);
-    const width = textWidth(value, fontSize) + BOX_PADDING_X * 2;
-    const height = fontSize * 1.7 + BOX_PADDING_Y * 2;
-
-    placed.push({
-      kind: 'rect',
-      color: text.color,
-      strokeWidth: 3,
-      fill: text.color,
-      fillOpacity: 0.1,
-      radius: 10,
-      x1: point.x - width / 2,
-      y1: point.y - height / 2,
-      x2: point.x + width / 2,
-      y2: point.y + height / 2,
-    });
-
-    laid.push({
-      ...text,
-      textAnchor: 'middle',
-      x1: point.x,
-      y1: point.y + fontSize * 0.34,
-    });
+    items.push(makeBox(text.color, pointOf(text), value, fontSize, true));
   });
 
-  laid.push(...placed);
+  // Boxes must never sit on top of each other: the lower one moves down.
+  items
+    .slice()
+    .sort((a, b) => boxOf(a.box).y - boxOf(b.box).y)
+    .forEach((item, index, ordered) => {
+      for (let pass = 0; pass < 6; pass++) {
+        const moved = ordered
+          .slice(0, index)
+          .find((other) => overlaps(item.box, other.box, 10));
+
+        if (!moved) break;
+
+        const mine = boxOf(item.box);
+        const theirs = boxOf(moved.box);
+        const shift = theirs.y + theirs.h / 2 + 10 + mine.h / 2 - mine.y;
+        const nextY = Math.min(310 - mine.h / 2, mine.y + Math.max(shift, 6));
+
+        item.box = {
+          ...item.box,
+          y1: nextY - mine.h / 2,
+          y2: nextY + mine.h / 2,
+        };
+        item.text = {
+          ...item.text,
+          y1: nextY + (item.text.fontSize ?? 22) * 0.34,
+        };
+      }
+    });
+
+  const laid: ShapeInstruction[] = [...rest];
+  const placed = items.map((item) => item.box);
+
+  items.forEach((item) => {
+    laid.push(item.box, item.text);
+  });
+  looseTexts.forEach((text) => laid.push(text));
 
   // Connectors: start and end on the edge of the boxes they join, and carry a
   // visible head so the direction of the idea is obvious.
