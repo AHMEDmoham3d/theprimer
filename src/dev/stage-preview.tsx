@@ -10,17 +10,19 @@ import '@/index.css';
 const blockSteps = [
   { id: 's1', label: 'عنوان الدرس', narration: 'النهاردة هنعرف حرف الألف، وازاي بنكتبه في أول الكلمة وفي وسطها.', blocks: [{ kind: 'title' as const, text: 'الوحدة: من أكون - الدرس: أنا مميز' }] },
   { id: 's2', label: 'الفكرة', narration: 'حرف الألف شكله خط عمودي، وبيتكتب من فوق لتحت زي ما بنشوفه في السبورة.', blocks: [
-    { kind: 'line' as const, text: 'الألف خط عمودي بنكتبه من فوق لتحت' },
+    { kind: 'line' as const, text: 'حرف الألف خط عمودي بنكتبه من فوق لتحت في أول الكلمة.' },
     { kind: 'box' as const, text: 'أ' },
+    { kind: 'box' as const, text: 'باب' },
+    { kind: 'arrow' as const },
   ] },
   { id: 's3', label: 'المثال', narration: 'كلمة باب فيها حرف الباء مرتين، وكلمة ماما فيها الميم مرتين، وكلهم حروف اتعلمناها.', blocks: [
-    { kind: 'line' as const, text: 'ونلاقي الحروف في كلمات بنستخدمها كل يوم' },
-    { kind: 'box' as const, text: 'باب' },
+    { kind: 'line' as const, text: 'ونلاقي الحروف دي في كلمات بنستخدمها كل يوم في البيت.' },
+    { kind: 'box' as const, text: 'م' },
     { kind: 'box' as const, text: 'ماما' },
     { kind: 'arrow' as const },
   ] },
   { id: 's4', label: 'القاعدة', narration: 'يبقى القاعدة: الحرف ليه شكل ثابت، وبيتغير شكله على حسب مكانه في الكلمة.', blocks: [
-    { kind: 'line' as const, text: 'القاعدة: شكل الحرف بيتغير حسب مكانه' },
+    { kind: 'line' as const, text: 'القاعدة: شكل الحرف بيتغير حسب مكانه في الكلمة.' },
     { kind: 'box' as const, text: 'اكتب كلمة فيها حرف الألف', highlight: true },
   ] },
 ];

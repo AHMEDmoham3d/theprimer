@@ -8,9 +8,16 @@ const BOARD_W = 500;
 const BOARD_H = 320;
 const MARGIN = 14;
 const GAP = 10;
-const TITLE_HEIGHT = 40;
-const LINE_HEIGHT = 26;
-const BOX_HEIGHT = 48;
+const TITLE_SIZE = 25;
+const LINE_SIZE = 18;
+const BOX_SIZE = 20;
+const LINE_HEIGHT = 25;
+const BOX_HEIGHT = 46;
+const LINE_CHARS = 44;
+
+// Everything the tutor writes on the board is handwritten; only the app's own
+// chrome keeps the normal face.
+export const BOARD_FONT = "'Aref Ruqaa', 'Cairo', sans-serif";
 
 const INK = '#111827';
 const BOX_STROKE = '#1d4ed8';
@@ -19,13 +26,34 @@ const BOX_TEXT = '#1e3a8a';
 const HIGHLIGHT_STROKE = '#f59e0b';
 const HIGHLIGHT_FILL = '#fef3c7';
 
-type Row = { kind: 'title' | 'line' | 'box'; blocks: BoardBlock[] };
+type Row =
+  | { kind: 'title'; text: string }
+  | { kind: 'line'; lines: string[] }
+  | { kind: 'box'; blocks: BoardBlock[] };
 
-function rowHeight(kind: Row['kind']) {
-  if (kind === 'title') return TITLE_HEIGHT;
-  if (kind === 'line') return LINE_HEIGHT;
+function wrapText(text: string): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
 
-  return BOX_HEIGHT;
+  words.forEach((word) => {
+    if (!current) {
+      current = word;
+      return;
+    }
+
+    if ((current + ' ' + word).length <= LINE_CHARS) {
+      current += ' ' + word;
+      return;
+    }
+
+    lines.push(current);
+    current = word;
+  });
+
+  if (current) lines.push(current);
+
+  return lines.slice(0, 3);
 }
 
 function buildRows(blocks: BoardBlock[]): Row[] {
@@ -44,19 +72,35 @@ function buildRows(blocks: BoardBlock[]): Row[] {
 
     if (block.kind === 'arrow') return;
 
+    const text = (block.text || '').trim();
+
+    if (!text) return;
+
     if (block.kind === 'box') {
-      // A box with no words is never drawn.
-      if ((block.text || '').trim()) pending.push(block);
+      pending.push(block);
       return;
     }
 
     flush();
-    rows.push({ kind: block.kind, blocks: [block] });
+
+    if (block.kind === 'title') {
+      rows.push({ kind: 'title', text });
+      return;
+    }
+
+    rows.push({ kind: 'line', lines: wrapText(text) });
   });
 
   flush();
 
   return rows;
+}
+
+function rowHeight(row: Row) {
+  if (row.kind === 'title') return 38;
+  if (row.kind === 'line') return row.lines.length * LINE_HEIGHT;
+
+  return BOX_HEIGHT;
 }
 
 export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
@@ -67,7 +111,7 @@ export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
   }
 
   const spacing = GAP * Math.max(0, rows.length - 1);
-  const needed = rows.reduce((sum, row) => sum + rowHeight(row.kind), 0) + spacing;
+  const needed = rows.reduce((sum, row) => sum + rowHeight(row), 0) + spacing;
   const available = BOARD_H - MARGIN * 2;
   const scale = needed > available ? available / needed : 1;
 
@@ -76,21 +120,20 @@ export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
   let delay = 0;
 
   const push = (shape: ShapeInstruction) => {
-    shapes.push({ ...shape, delayMs: delay });
-    delay += 180;
+    shapes.push({ ...shape, delayMs: delay, fontFamily: BOARD_FONT });
+    delay += 140;
   };
 
   rows.forEach((row) => {
-    const height = rowHeight(row.kind) * scale;
+    const height = rowHeight(row) * scale;
 
     if (row.kind === 'title') {
-      const fontSize = Math.max(14, Math.round(24 * scale));
-      const block = row.blocks[0];
+      const fontSize = Math.max(15, Math.round(TITLE_SIZE * scale));
 
       push({
         kind: 'text',
         color: INK,
-        text: (block.text || '').trim(),
+        text: row.text,
         fontSize,
         fontWeight: '700',
         textAnchor: 'middle',
@@ -100,17 +143,18 @@ export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
     }
 
     if (row.kind === 'line') {
-      const fontSize = Math.max(11, Math.round(17 * scale));
-      const block = row.blocks[0];
+      const fontSize = Math.max(12, Math.round(LINE_SIZE * scale));
 
-      push({
-        kind: 'text',
-        color: INK,
-        text: (block.text || '').trim(),
-        fontSize,
-        textAnchor: 'middle',
-        x1: BOARD_W / 2,
-        y1: cursor + height / 2 + fontSize * 0.35,
+      row.lines.forEach((line, index) => {
+        push({
+          kind: 'text',
+          color: INK,
+          text: line,
+          fontSize,
+          textAnchor: 'middle',
+          x1: BOARD_W / 2,
+          y1: cursor + LINE_HEIGHT * index * scale + fontSize * 1.1,
+        });
       });
     }
 
@@ -121,10 +165,10 @@ export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
         count === 1
           ? Math.min(
               BOARD_W - MARGIN * 2,
-              Math.max(150, label.length * 13 + 60)
+              Math.max(150, label.length * 14 + 60)
             )
           : (BOARD_W - MARGIN * 2 - GAP * 2) / 2;
-      const fontSize = Math.max(11, Math.round(20 * scale));
+      const fontSize = Math.max(12, Math.round(BOX_SIZE * scale));
 
       row.blocks.forEach((block, index) => {
         // Right to left: the first box of a row sits on the right.
