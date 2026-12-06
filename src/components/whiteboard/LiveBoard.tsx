@@ -42,6 +42,7 @@ export function LiveBoard({
   const [dragging, setDragging] = useState(false);
   const started = useRef(false);
   const lastStep = useRef(-1);
+  const [viewHeight, setViewHeight] = useState(0);
 
   const theme = BOARD_THEMES[look];
 
@@ -54,6 +55,40 @@ export function LiveBoard({
   }, [steps, stepIndex]);
 
   const layout = useMemo(() => layoutBoard(entries, look), [entries, look]);
+
+  useEffect(() => {
+    const host = viewRef.current;
+
+    if (!host) return;
+
+    const measure = () => setViewHeight(host.getBoundingClientRect().height);
+
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+
+    return () => observer.disconnect();
+  }, []);
+
+  // A block is either wholly on the board or not drawn at all: nothing is ever
+  // sliced in half by the edge of the visible area.
+  const hidden = useMemo(() => {
+    const hiddenIds = new Set<string>();
+
+    if (viewHeight <= 0) return hiddenIds;
+
+    const top = -pan.y;
+    const bottom = top + viewHeight;
+
+    layout.items.forEach((item) => {
+      if (item.y - item.h / 2 < top - 1 || item.y + item.h / 2 > bottom + 1) {
+        hiddenIds.add(item.id);
+      }
+    });
+
+    return hiddenIds;
+  }, [layout.items, pan.y, viewHeight]);
 
   // The board can never be dragged past its own edges: panning stops when an
   // edge of the canvas reaches an edge of the screen.
@@ -248,13 +283,15 @@ export function LiveBoard({
               `}
             </style>
 
-            {layout.shapes.map((shape, index) => (
-              <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
-                <BoardShape shape={shape} />
-              </g>
-            ))}
+            {layout.shapes.map((shape, index) =>
+              shape.id && hidden.has(shape.id) ? null : (
+                <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
+                  <BoardShape shape={shape} />
+                </g>
+              )
+            )}
 
-            {selected && (
+            {selected && !hidden.has(selected.id) && (
               <rect
                 x={selected.x - selected.w / 2 - 10}
                 y={selected.y - selected.h / 2 - 10}

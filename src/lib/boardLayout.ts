@@ -194,6 +194,7 @@ type Pen = {
   shapes: ShapeInstruction[];
   items: BoardItem[];
   delay: number;
+  group: string;
   draw: (shape: ShapeInstruction, stepMs?: number) => void;
   item: (item: BoardItem) => void;
 };
@@ -202,10 +203,17 @@ function makePen(): Pen {
   const shapes: ShapeInstruction[] = [];
   const items: BoardItem[] = [];
   let delay = 0;
+  let group = '';
 
   return {
     shapes,
     items,
+    get group() {
+      return group;
+    },
+    set group(value: string) {
+      group = value;
+    },
     get delay() {
       return delay;
     },
@@ -213,7 +221,7 @@ function makePen(): Pen {
       delay = value;
     },
     draw(shape, stepMs = 110) {
-      shapes.push({ ...shape, delayMs: delay, fontFamily: BOARD_FONT });
+      shapes.push({ ...shape, id: group, delayMs: delay, fontFamily: BOARD_FONT });
       delay += stepMs;
     },
     item(next) {
@@ -346,13 +354,16 @@ export function layoutBoard(
       const fontSize = m.title * scale;
       let baseline = cursor + fontSize * 0.92;
 
+      pen.group = `title-${rowIndex}`;
+
       row.lines.forEach((line) => {
         pen.draw(inkText(line, m.w / 2, baseline, fontSize, theme.ink, 800));
         baseline += fontSize * 1.1;
       });
 
       const lastLine = row.lines[row.lines.length - 1] ?? '';
-      const ruleY = baseline - fontSize * 0.5;
+      // Clear of the last line and its descenders, wherever the title wraps.
+      const ruleY = baseline - fontSize * 0.62;
       pen.draw(titleRule(m.w / 2, ruleY, textWidth(lastLine, fontSize) * 0.9, theme, m), 70);
 
       pen.item({
@@ -369,6 +380,8 @@ export function layoutBoard(
     if (row.kind === 'line') {
       const fontSize = m.line * scale;
       const widest = Math.max(...row.lines.map((line) => textWidth(line, fontSize)));
+
+      pen.group = `line-${rowIndex}`;
 
       row.lines.forEach((line, index) => {
         pen.draw(
@@ -414,6 +427,8 @@ export function layoutBoard(
 
       placed.forEach((piece) => {
         const strong = Boolean(piece.entry.block.highlight);
+
+        pen.group = `term-${rowIndex}-${piece.entry.step}`;
         const padX = size * 0.55;
         const boxH = size * 1.7;
         const boxW = piece.width + padX * 2;
@@ -485,6 +500,8 @@ export function layoutBoard(
         const letter = firstIsLetter ? placed[0] : placed[1];
         const word = firstIsLetter ? placed[1] : placed[0];
         const towards = word.centreX < letter.centreX ? -1 : 1;
+
+        pen.group = `terms-${rowIndex}`;
 
         const from = { x: letter.centreX + towards * (letter.width / 2 + size * 0.75), y: centreY };
         const to = { x: word.centreX - towards * (word.width / 2 + size * 0.75), y: centreY };
