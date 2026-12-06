@@ -3,7 +3,7 @@ import { PenTool } from 'lucide-react';
 
 import type { ShapeInstruction, StepAnimation } from '@/types';
 import { ShapeRenderer } from '@/components/whiteboard/Whiteboard';
-import { blocksToShapes } from '@/lib/boardLayout';
+import { BOARD_PAPER, blocksToShapes } from '@/lib/boardLayout';
 import { cn } from '@/lib/utils';
 
 // Handwriting look for the tutor's board. Falls back to the site font when the
@@ -468,16 +468,18 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
   return (
     <div
       className={cn(
-        'relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-neutral-300 bg-white shadow-lg',
+        'relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-neutral-200/80',
         className
       )}
+      style={{ backgroundColor: BOARD_PAPER }}
     >
       <div
-        className="relative flex min-h-0 flex-1 items-center justify-center bg-[#fbfcfe]"
+        className="relative flex min-h-0 flex-1 items-center justify-center"
         style={{
-          backgroundImage:
-            'linear-gradient(to right, #e8edf3 1px, transparent 1px), linear-gradient(to bottom, #e8edf3 1px, transparent 1px)',
-          backgroundSize: '28px 28px',
+          backgroundColor: BOARD_PAPER,
+          backgroundImage: 'radial-gradient(circle, #d7d3c8 1.1px, transparent 1.2px)',
+          backgroundSize: '17px 17px',
+          backgroundPosition: '9px 9px',
         }}
       >
         <div
@@ -491,22 +493,6 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
           role="img"
           aria-label="سبورة المدرس"
         >
-          <defs>
-            <pattern
-              id="live-board-grid"
-              width="25"
-              height="25"
-              patternUnits="userSpaceOnUse"
-            >
-              <path
-                d="M 25 0 L 0 0 0 25"
-                fill="none"
-                stroke="#e8edf3"
-                strokeWidth="0.8"
-              />
-            </pattern>
-          </defs>
-
           <style>
             {`
               @import url('https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@400;700&display=swap');
@@ -608,14 +594,14 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
         )}
 
         {currentStep?.label && (
-          <div className="absolute bottom-3 right-3 max-w-[80%] rounded-lg border border-neutral-200 bg-white/95 px-3 py-2 text-sm font-semibold text-neutral-800 shadow-sm">
+          <div className="absolute bottom-2.5 right-3 max-w-[80%] px-1 text-xs font-medium text-neutral-500/90">
             {currentStep.label}
           </div>
         )}
 
         {!hasSteps && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-neutral-500">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-300 bg-white shadow-sm">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-200 bg-white/70">
               <PenTool size={22} className="animate-pulse text-blue-600" />
             </div>
 
