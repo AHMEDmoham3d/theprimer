@@ -85,15 +85,16 @@ function waitForGesture(signal: AbortSignal): Promise<boolean> {
   });
 }
 
+// Whether this page is allowed to play sound. The audio context's own state is
+// the browser's answer: a page that has not been touched yet keeps it suspended.
 async function canPlay(context: AudioContext) {
+  const state = () => context.state as AudioContextState;
+
+  if (state() === 'running') return true;
+
   await Promise.race([context.resume().catch(() => undefined), sleep(CLOCK_CHECK_MS)]);
 
-  if (context.state !== 'running') return false;
-
-  const clockAtStart = context.currentTime;
-  await sleep(CLOCK_CHECK_MS);
-
-  return context.currentTime - clockAtStart >= 0.2;
+  return state() === 'running';
 }
 
 async function openSpeechStream(text: string, signal: AbortSignal) {
