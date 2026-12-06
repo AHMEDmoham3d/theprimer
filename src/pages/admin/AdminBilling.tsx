@@ -266,7 +266,7 @@ export function AdminBilling(_props: AdminPageProps) {
           { label: 'المسجل في الشهر', value: money(totals.recorded), hint: `${totals.count} طلب`, icon: DollarSign },
           {
             label: 'المحسوب بالسعر المنشور',
-            value: `${money(totals.floor, 4)} – ${money(totals.ceiling, 4)}`,
+            value: `<ltr>${money(totals.floor, 4)} – ${money(totals.ceiling, 4)}</ltr>`,
             hint: 'النطاق بين إدخال كامل وإخراج كامل',
             icon: Zap,
           },
@@ -283,7 +283,15 @@ export function AdminBilling(_props: AdminPageProps) {
               <p className="print-muted text-xs text-neutral-400">{stat.label}</p>
               <stat.icon size={16} className="print-muted text-neutral-500" />
             </div>
-            <p className="print-ink mt-2 font-mono text-lg font-bold text-white">{stat.value}</p>
+            <p className="print-ink mt-2 font-mono text-lg font-bold text-white">
+              {stat.value.startsWith('<ltr>') ? (
+                <span dir="ltr" className="inline-block">
+                  {stat.value.replace('<ltr>', '').replace('</ltr>', '')}
+                </span>
+              ) : (
+                stat.value
+              )}
+            </p>
             <p className="print-muted mt-1 text-[11px] text-neutral-500">{stat.hint}</p>
           </div>
         ))}
@@ -344,7 +352,9 @@ export function AdminBilling(_props: AdminPageProps) {
                   </td>
                   <td className="px-3 py-2 font-mono text-emerald-400">{row.recorded.toFixed(5)}</td>
                   <td className="px-3 py-2 font-mono text-[11px] text-neutral-400">
-                    {row.floor.toFixed(5)} – {row.ceiling.toFixed(5)}
+                    <span dir="ltr" className="inline-block">
+                      {row.floor.toFixed(5)} – {row.ceiling.toFixed(5)}
+                    </span>
                   </td>
                   <td className="px-3 py-2">
                     <span
@@ -379,7 +389,9 @@ export function AdminBilling(_props: AdminPageProps) {
                   <td className="px-3 py-2" />
                   <td className="px-3 py-2 font-mono text-emerald-400">{totals.recorded.toFixed(5)}</td>
                   <td className="px-3 py-2 font-mono text-[11px]">
-                    {totals.floor.toFixed(5)} – {totals.ceiling.toFixed(5)}
+                    <span dir="ltr" className="inline-block">
+                      {totals.floor.toFixed(5)} – {totals.ceiling.toFixed(5)}
+                    </span>
                   </td>
                   <td className="px-3 py-2" />
                 </tr>
