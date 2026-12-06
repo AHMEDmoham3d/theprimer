@@ -1,5 +1,6 @@
 
-import type { StepAnimation, ShapeInstruction } from '@/types';
+import type { BoardBlock, StepAnimation, ShapeInstruction } from '@/types';
+import { blocksToShapes } from '@/lib/boardLayout';
 import { supabase } from '@/lib/supabase';
 
 export interface StudentContext {
@@ -259,9 +260,12 @@ function isValidBoardSteps(value: unknown): value is StepAnimation[] {
       typeof item.narration === 'string' &&
       typeof item.durationMs === 'number' &&
       Number.isFinite(item.durationMs) &&
-      Array.isArray(item.shapes) &&
-      item.shapes.length <= 12 &&
-      item.shapes.every((shape) => isValidShape(shape))
+      Array.isArray(item.blocks) &&
+      item.blocks.length > 0
+        ? true
+        : Array.isArray(item.shapes) &&
+          item.shapes.length <= 12 &&
+          item.shapes.every((shape) => isValidShape(shape))
     );
   });
 }
@@ -371,7 +375,17 @@ export async function askAITutor(
                 }))
               );
 
-              onBoardSteps?.(event.steps);
+              // The model returns blocks without coordinates; the board's own
+              // layout turns them into shapes so nothing can overlap.
+              onBoardSteps?.(
+                event.steps.map((step: StepAnimation) => ({
+                  ...step,
+                  shapes:
+                    step.blocks && step.blocks.length > 0
+                      ? blocksToShapes(step.blocks as BoardBlock[])
+                      : step.shapes,
+                }))
+              );
             } else {
               console.warn(
                 'Whiteboard event received but its steps are invalid:',

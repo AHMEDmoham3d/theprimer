@@ -2,49 +2,34 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 
 import { LiveTutorStage } from '@/components/chat/LiveTutorStage';
+import { blocksToShapes } from '@/lib/boardLayout';
 import type { StepAnimation } from '@/types';
 import '@/index.css';
 
 // Local-only preview of the tutor's live board. Not part of the app.
-const lessonSteps: StepAnimation[] = [
-  {
-    id: 's1',
-    label: 'عنوان الدرس',
-    narration: 'النهاردة هنعرف حرف الألف، وازاي بنكتبه في أول الكلمة وفي وسطها.',
-    durationMs: 5000,
-    shapes: [
-      { kind: 'text', color: '#111827', x1: 250, y1: 48, text: 'أنا مميز', fontSize: 30, fontWeight: '700', textAnchor: 'middle' },
-    ],
-  },
-  {
-    id: 's2',
-    label: 'الحروف',
-    narration: 'الألف بشكلها خط عمودي، والميم دايرة صغيرة، والباء تحتها نقطة.',
-    durationMs: 5000,
-    shapes: [
-      { kind: 'text', color: '#111827', x1: 250, y1: 48, text: 'أنا مميز', fontSize: 30, fontWeight: '700', textAnchor: 'middle' },
-      { kind: 'text', color: '#111827', x1: 170, y1: 150, text: 'أ', fontSize: 22 },
-      { kind: 'text', color: '#111827', x1: 250, y1: 150, text: 'م', fontSize: 22 },
-      { kind: 'text', color: '#111827', x1: 330, y1: 150, text: 'ب', fontSize: 22 },
-      { kind: 'line', color: '#10b981', x1: 175, y1: 160, x2: 240, y2: 165, strokeWidth: 3 },
-    ],
-  },
-  {
-    id: 's3',
-    label: 'مثال',
-    narration: 'كلمة باب فيها حرف الباء في الأول وفي الآخر، وكلمة ماما فيها الميم مرتين.',
-    durationMs: 5000,
-    shapes: [
-      { kind: 'text', color: '#111827', x1: 250, y1: 48, text: 'أنا مميز', fontSize: 30, fontWeight: '700', textAnchor: 'middle' },
-      { kind: 'text', color: '#111827', x1: 170, y1: 150, text: 'أ', fontSize: 22 },
-      { kind: 'text', color: '#111827', x1: 250, y1: 150, text: 'م', fontSize: 22 },
-      { kind: 'text', color: '#111827', x1: 330, y1: 150, text: 'ب', fontSize: 22 },
-      { kind: 'line', color: '#10b981', x1: 175, y1: 160, x2: 240, y2: 165, strokeWidth: 3 },
-      { kind: 'text', color: '#1d4ed8', x1: 250, y1: 240, text: 'باب', fontSize: 22 },
-      { kind: 'text', color: '#1d4ed8', x1: 250, y1: 285, text: 'ماما', fontSize: 22 }, { kind: 'text', color: '#059669', x1: 250, y1: 305, text: 'اكتب كلمة', fontSize: 22 },
-    ],
-  },
+const blockSteps = [
+  { id: 's1', label: 'عنوان الدرس', narration: 'النهاردة هنعرف حرف الألف، وازاي بنكتبه في أول الكلمة وفي وسطها.', blocks: [{ kind: 'title' as const, text: 'الوحدة: من أكون - الدرس: أنا مميز' }] },
+  { id: 's2', label: 'الفكرة', narration: 'حرف الألف شكله خط عمودي، وبيتكتب من فوق لتحت زي ما بنشوفه في السبورة.', blocks: [
+    { kind: 'line' as const, text: 'الألف خط عمودي بنكتبه من فوق لتحت' },
+    { kind: 'box' as const, text: 'أ' },
+  ] },
+  { id: 's3', label: 'المثال', narration: 'كلمة باب فيها حرف الباء مرتين، وكلمة ماما فيها الميم مرتين، وكلهم حروف اتعلمناها.', blocks: [
+    { kind: 'line' as const, text: 'ونلاقي الحروف في كلمات بنستخدمها كل يوم' },
+    { kind: 'box' as const, text: 'باب' },
+    { kind: 'box' as const, text: 'ماما' },
+    { kind: 'arrow' as const },
+  ] },
+  { id: 's4', label: 'القاعدة', narration: 'يبقى القاعدة: الحرف ليه شكل ثابت، وبيتغير شكله على حسب مكانه في الكلمة.', blocks: [
+    { kind: 'line' as const, text: 'القاعدة: شكل الحرف بيتغير حسب مكانه' },
+    { kind: 'box' as const, text: 'اكتب كلمة فيها حرف الألف', highlight: true },
+  ] },
 ];
+
+const lessonSteps: StepAnimation[] = blockSteps.map((step) => ({
+  ...step,
+  durationMs: 5000,
+  shapes: blocksToShapes(step.blocks),
+}));
 
 function Preview() {
   const params = new URLSearchParams(window.location.search);

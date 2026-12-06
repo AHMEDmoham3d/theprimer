@@ -3,6 +3,7 @@ import { PenTool } from 'lucide-react';
 
 import type { ShapeInstruction, StepAnimation } from '@/types';
 import { ShapeRenderer } from '@/components/whiteboard/Whiteboard';
+import { blocksToShapes } from '@/lib/boardLayout';
 import { cn } from '@/lib/utils';
 
 // Handwriting look for the tutor's board. Falls back to the site font when the
@@ -164,6 +165,31 @@ function settleBoxes(items: BoxedItem[]) {
       total = column.reduce((sum, item) => sum + boxOf(item.box).h, 0) + gap * (column.length - 1);
     }
 
+    // A column that still does not fit is written smaller, the way a teacher
+    // squeezes the last line onto a full board.
+    if (total > 300) {
+      const scale = 300 / total;
+
+      column.forEach((item) => {
+        const box = boxOf(item.box);
+        const fontSize = Math.max(11, Math.round((item.text.fontSize ?? 22) * scale));
+        const value = (item.text.text || '').trim();
+        const height = fontSize * 1.85 + 14;
+        const width = Math.max(textWidth(value, fontSize) + BOX_PADDING_X * 2, fontSize * 1.9);
+
+        item.text = { ...item.text, fontSize };
+        item.box = {
+          ...item.box,
+          x1: box.x - width / 2,
+          y1: box.y - height / 2,
+          x2: box.x + width / 2,
+          y2: box.y + height / 2,
+        };
+      });
+
+      total = column.reduce((sum, item) => sum + boxOf(item.box).h, 0) + gap * (column.length - 1);
+    }
+
     let cursor = Math.max(6, boxOf(column[0].box).y - boxOf(column[0].box).h / 2);
 
     if (cursor + total > 314) {
@@ -311,7 +337,7 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
     );
 
     items.push({
-      box: { ...box, ...fitted.box, color: box.color, fill: box.fill, fillOpacity: box.fillOpacity },
+      box: { ...box, ...fitted.box, color: box.color, fill: '#ffffff', fillOpacity: 1 },
       text: { ...text, ...fitted.text, color: text.color, fontWeight: text.fontWeight ?? '700' },
     });
   });
@@ -402,14 +428,35 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
 }
 
 export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
+  const usesBlocks = useMemo(
+    () => steps.some((step) => (step.blocks?.length ?? 0) > 0),
+    [steps]
+  );
+
   const laidOutSteps = useMemo(
     () =>
       steps.map((step) => ({
         ...step,
-        shapes: layoutStep(step.shapes ?? []),
+        // Steps that arrive as blocks already own a clean layout; only older
+        // coordinate-based steps are tidied here.
+        shapes:
+          step.blocks && step.blocks.length > 0
+            ? step.shapes ?? []
+            : layoutStep(step.shapes ?? []),
       })),
     [steps]
   );
+
+  const blockShapes = useMemo(() => {
+    if (!usesBlocks) return null;
+
+    const upto = Math.max(0, Math.min(stepIndex, steps.length - 1));
+    const blocks = steps
+      .slice(0, upto + 1)
+      .flatMap((step) => step.blocks ?? []);
+
+    return blocksToShapes(blocks);
+  }, [steps, stepIndex, usesBlocks]);
 
   const hasSteps = laidOutSteps.length > 0;
   const activeIndex = hasSteps
@@ -531,14 +578,18 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
           </style>
 
 
-          {visibleSteps.map((step, stepPosition) =>
-            (step.shapes ?? []).map((shape, shapePosition) => (
-              <BoardShape
-                key={`${stepPosition}-${shapePosition}`}
-                shape={shape}
-              />
-            ))
-          )}
+          {blockShapes
+            ? blockShapes.map((shape, shapePosition) => (
+                <BoardShape key={`block-${shapePosition}`} shape={shape} />
+              ))
+            : visibleSteps.map((step, stepPosition) =>
+                (step.shapes ?? []).map((shape, shapePosition) => (
+                  <BoardShape
+                    key={`${stepPosition}-${shapePosition}`}
+                    shape={shape}
+                  />
+                ))
+              )}
         </svg>
         </div>
 
