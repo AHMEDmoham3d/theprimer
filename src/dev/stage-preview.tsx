@@ -41,7 +41,7 @@ const lessonSteps: StepAnimation[] = [
       { kind: 'text', color: '#111827', x1: 330, y1: 150, text: 'ب', fontSize: 22 },
       { kind: 'line', color: '#10b981', x1: 175, y1: 160, x2: 240, y2: 165, strokeWidth: 3 },
       { kind: 'text', color: '#1d4ed8', x1: 250, y1: 240, text: 'باب', fontSize: 22 },
-      { kind: 'text', color: '#1d4ed8', x1: 250, y1: 285, text: 'ماما', fontSize: 22 },
+      { kind: 'text', color: '#1d4ed8', x1: 250, y1: 285, text: 'ماما', fontSize: 22 }, { kind: 'text', color: '#059669', x1: 250, y1: 305, text: 'اكتب كلمة', fontSize: 22 },
     ],
   },
 ];

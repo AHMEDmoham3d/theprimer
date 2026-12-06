@@ -103,6 +103,96 @@ function edgePoint(box: { x: number; y: number; w: number; h: number }, towards:
   return { x: box.x + dx * scale, y: box.y + dy * scale };
 }
 
+function clampItem(item: BoxedItem) {
+  const box = boxOf(item.box);
+  const x = Math.min(Math.max(box.x, box.w / 2 + 6), 494 - box.w / 2);
+  const y = Math.min(Math.max(box.y, box.h / 2 + 6), 314 - box.h / 2);
+
+  item.box = {
+    ...item.box,
+    x1: x - box.w / 2,
+    y1: y - box.h / 2,
+    x2: x + box.w / 2,
+    y2: y + box.h / 2,
+  };
+  item.text = { ...item.text, x1: x, y1: y + (item.text.fontSize ?? 22) * 0.34 };
+}
+
+function moveItem(item: BoxedItem, dy: number) {
+  const box = boxOf(item.box);
+
+  item.box = {
+    ...item.box,
+    y1: box.y - box.h / 2 + dy,
+    y2: box.y + box.h / 2 + dy,
+  };
+  item.text = {
+    ...item.text,
+    y1: box.y + dy + (item.text.fontSize ?? 22) * 0.34,
+  };
+}
+
+// Boxes never overlap and never hang off the board. Items that share a column
+// are stacked with even spacing, and a column that is too tall slides up.
+function settleBoxes(items: BoxedItem[]) {
+  items.forEach(clampItem);
+
+  const columns: BoxedItem[][] = [];
+
+  items.forEach((item) => {
+    const centre = boxOf(item.box);
+    const column = columns.find((group) => {
+      const other = boxOf(group[0].box);
+      return Math.abs(other.x - centre.x) < 45;
+    });
+
+    if (column) {
+      column.push(item);
+    } else {
+      columns.push([item]);
+    }
+  });
+
+  columns.forEach((column) => {
+    column.sort((a, b) => boxOf(a.box).y - boxOf(b.box).y);
+
+    let gap = 10;
+    let total = column.reduce((sum, item) => sum + boxOf(item.box).h, 0) + gap * (column.length - 1);
+
+    if (total > 300 && column.length > 1) {
+      gap = 4;
+      total = column.reduce((sum, item) => sum + boxOf(item.box).h, 0) + gap * (column.length - 1);
+    }
+
+    let cursor = Math.max(6, boxOf(column[0].box).y - boxOf(column[0].box).h / 2);
+
+    if (cursor + total > 314) {
+      cursor = Math.max(6, 314 - total);
+    }
+
+    column.forEach((item) => {
+      const box = boxOf(item.box);
+      const centreY = cursor + box.h / 2;
+      const centreX = Math.min(Math.max(box.x, box.w / 2 + 6), 494 - box.w / 2);
+
+      item.box = {
+        ...item.box,
+        x1: centreX - box.w / 2,
+        y1: centreY - box.h / 2,
+        x2: centreX + box.w / 2,
+        y2: centreY + box.h / 2,
+      };
+      item.text = {
+        ...item.text,
+        x1: centreX,
+        y1: centreY + (item.text.fontSize ?? 22) * 0.34,
+      };
+
+      cursor = centreY + box.h / 2 + gap;
+    });
+  });
+}
+
 // The lesson plan comes from the model, so the board tidies it before drawing:
 // duplicate boxes collapse, every box fits the words it holds, words sit
 // centred inside their box, and connectors meet the box edge with a real head.
@@ -244,34 +334,7 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
     items.push(makeBox(text.color, pointOf(text), value, fontSize, true));
   });
 
-  // Boxes must never sit on top of each other: the lower one moves down.
-  items
-    .slice()
-    .sort((a, b) => boxOf(a.box).y - boxOf(b.box).y)
-    .forEach((item, index, ordered) => {
-      for (let pass = 0; pass < 6; pass++) {
-        const moved = ordered
-          .slice(0, index)
-          .find((other) => overlaps(item.box, other.box, 10));
-
-        if (!moved) break;
-
-        const mine = boxOf(item.box);
-        const theirs = boxOf(moved.box);
-        const shift = theirs.y + theirs.h / 2 + 10 + mine.h / 2 - mine.y;
-        const nextY = Math.min(310 - mine.h / 2, mine.y + Math.max(shift, 6));
-
-        item.box = {
-          ...item.box,
-          y1: nextY - mine.h / 2,
-          y2: nextY + mine.h / 2,
-        };
-        item.text = {
-          ...item.text,
-          y1: nextY + (item.text.fontSize ?? 22) * 0.34,
-        };
-      }
-    });
+  settleBoxes(items);
 
   const laid: ShapeInstruction[] = [...rest];
   const placed = items.map((item) => item.box);
