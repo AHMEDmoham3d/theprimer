@@ -76,7 +76,7 @@ export function LiveTutorStage({
       {narration && (
         <div className="flex items-start gap-2 rounded-xl border border-[#2a2a2a] bg-[#141414] px-3 py-2">
           <Volume2 size={16} className="mt-0.5 shrink-0 text-blue-400" />
-          <p dir="rtl" className="whitespace-pre-wrap break-words text-sm leading-7 text-neutral-200">{narration}</p>
+          <p dir="rtl" className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-7 text-neutral-200">{narration}</p>
         </div>
       )}
 

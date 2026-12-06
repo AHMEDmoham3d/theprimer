@@ -90,24 +90,42 @@ function inkText(
   };
 }
 
-// The yellow marker stroke behind a key word. It is a fill, not an outline.
-function highlightBand(
+// The yellow marker stroke behind a key word: a swash, not a chip. The ends are
+// ragged and the band leans a couple of degrees, the way a real highlighter
+// drags across paper.
+function markerSwash(
   centreX: number,
   baseline: number,
   width: number,
   fontSize: number,
   strong = false
 ): ShapeInstruction {
+  const w = width + 26;
+  const h = fontSize * 1.02;
+  const x1 = centreX - w / 2;
+  const x2 = centreX + w / 2;
+  const top = baseline - h * 0.8;
+  const bottom = baseline + h * 0.26;
+  const lean = 2.4;
+
+  const topLeft = top + lean;
+  const topRight = top - lean * 0.4;
+  const bottomLeft = bottom + lean * 0.5;
+  const bottomRight = bottom - lean;
+
   return {
-    kind: 'highlight',
+    kind: 'path',
     color: HIGHLIGHTER,
     fill: HIGHLIGHTER,
-    fillOpacity: strong ? 0.95 : 0.82,
-    radius: 3,
-    x1: centreX - width / 2 - 7,
-    y1: baseline - fontSize * 0.95,
-    x2: centreX + width / 2 + 7,
-    y2: baseline + fontSize * 0.28,
+    fillOpacity: strong ? 0.82 : 0.66,
+    strokeWidth: 0,
+    pathData: [
+      `M ${round(x1)} ${round(topLeft)}`,
+      `Q ${round(centreX)} ${round(top - 3)} ${round(x2)} ${round(topRight)}`,
+      `L ${round(x2 + 3)} ${round(bottomRight)}`,
+      `Q ${round(centreX)} ${round(bottom + 3.5)} ${round(x1 - 1)} ${round(bottomLeft)}`,
+      'Z',
+    ].join(' '),
   };
 }
 
@@ -139,38 +157,44 @@ function curvedArrow(
 ): ShapeInstruction[] {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
 
-  if (Math.hypot(dx, dy) < 16) return [];
+  if (length < 16) return [];
 
   const controlX = (from.x + to.x) / 2 - dy * bend;
   const controlY = (from.y + to.y) / 2 + dx * bend;
+  const angle = Math.atan2(to.y - controlY, to.x - controlX);
+
+  // The shaft stops just short of the tip so the head reads as an open chevron
+  // instead of a filled triangle.
+  const stop = 3.5;
+  const shaftEnd = {
+    x: to.x - Math.cos(angle) * stop,
+    y: to.y - Math.sin(angle) * stop,
+  };
 
   const shapes: ShapeInstruction[] = [
     {
       kind: 'path',
       color: INK,
-      strokeWidth: 1.2,
+      strokeWidth: 1.1,
       fill: 'none',
       lineCap: 'round',
       lineJoin: 'round',
       pathData: `M ${round(from.x)} ${round(from.y)} Q ${round(controlX)} ${round(
         controlY
-      )} ${round(to.x)} ${round(to.y)}`,
+      )} ${round(shaftEnd.x)} ${round(shaftEnd.y)}`,
     },
   ];
 
-  const angle = Math.atan2(to.y - controlY, to.x - controlX);
-  // Short connectors get a small head, so the arrow reads as a pen stroke and
-  // not as a filled triangle.
-  const length = Math.hypot(dx, dy);
-  const head = Math.max(4.5, Math.min(7, length * 0.3));
-  const wingAngle = length < 60 ? 0.62 : 0.45;
+  const head = Math.max(9, Math.min(12, length * 0.42));
+  const wingAngle = 0.52;
 
   [wingAngle, -wingAngle].forEach((wing) => {
     shapes.push({
       kind: 'line',
       color: INK,
-      strokeWidth: 1.2,
+      strokeWidth: 1.1,
       lineCap: 'round',
       x1: round(to.x - Math.cos(angle + wing) * head),
       y1: round(to.y - Math.sin(angle + wing) * head),
@@ -403,7 +427,7 @@ function conceptBoard(blocks: BoardBlock[]): ShapeInstruction[] | null {
 
   // The idea itself, marked with the highlighter last, as the point of it all.
   pen.draw(
-    highlightBand(
+    markerSwash(
       centre.x,
       centre.y + centreFont * 0.35,
       centreWidth,
@@ -435,16 +459,27 @@ function sequentialBoard(blocks: BoardBlock[]): ShapeInstruction[] {
 
   if (rows.length === 0) return [];
 
-  const spacing = GAP * Math.max(0, rows.length - 1);
-  const needed = rows.reduce((sum, row) => sum + rowHeight(row), 0) + spacing;
   const available = BOARD_H - MARGIN * 2;
-  const scale = needed > available ? Math.max(0.62, available / needed) : 1;
+  const gaps = Math.max(1, rows.length - 1);
+  const rawHeight = rows.reduce((sum, row) => sum + rowHeight(row), 0);
+
+  // The lesson fills the page: written larger when there is room, smaller when
+  // the board is crowded, and the leftover space is spread between the rows so
+  // the writing never piles up at the top.
+  const fit = (available - GAP * gaps) / Math.max(1, rawHeight);
+  const scale = Math.min(1.35, Math.max(0.6, fit));
+
+  const heights = rows.map((row) => rowHeight(row) * scale);
+  const content = heights.reduce((sum, height) => sum + height, 0);
+  const leftover = Math.max(0, available - content - GAP * gaps);
+  const gap = Math.min(GAP + leftover / gaps, 46);
+  const used = content + gap * gaps;
 
   const pen = makePen();
-  let cursor = MARGIN;
+  let cursor = MARGIN + Math.max(0, (available - used) / 2);
 
-  rows.forEach((row) => {
-    const height = rowHeight(row) * scale;
+  rows.forEach((row, rowIndex) => {
+    const height = heights[rowIndex];
 
     if (row.kind === 'title') {
       const fontSize = Math.max(15, Math.round(TITLE_SIZE * scale));
@@ -477,8 +512,8 @@ function sequentialBoard(blocks: BoardBlock[]): ShapeInstruction[] {
       const fontSize = Math.max(12, Math.round(TERM_SIZE * scale));
       const labels = row.blocks.map((block) => (block.text || '').trim());
       const widths = labels.map((label) => textWidth(label, fontSize));
-      const gap = Math.min(72, Math.max(44, 60 * scale));
-      const total = widths.reduce((sum, width) => sum + width, 0) + gap * (labels.length - 1);
+      const spread = Math.min(72, Math.max(44, 60 * scale));
+      const total = widths.reduce((sum, width) => sum + width, 0) + spread * (labels.length - 1);
       const room = BOARD_W - MARGIN * 2;
 
       // Two long words are written smaller rather than pushed off the page.
@@ -486,7 +521,7 @@ function sequentialBoard(blocks: BoardBlock[]): ShapeInstruction[] {
       const size = Math.max(11, Math.round(fontSize * shrink));
       const finalWidths = labels.map((label) => textWidth(label, size));
       const finalTotal =
-        finalWidths.reduce((sum, width) => sum + width, 0) + gap * (labels.length - 1);
+        finalWidths.reduce((sum, width) => sum + width, 0) + spread * (labels.length - 1);
 
       const centreY = cursor + height / 2;
       const baseline = centreY + size * 0.35;
@@ -495,7 +530,7 @@ function sequentialBoard(blocks: BoardBlock[]): ShapeInstruction[] {
       const placed = labels.map((label, index) => {
         const width = finalWidths[index];
         const centreX = rightEdge - width / 2;
-        rightEdge -= width + gap;
+        rightEdge -= width + spread;
 
         return { label, width, centreX };
       });
@@ -503,19 +538,26 @@ function sequentialBoard(blocks: BoardBlock[]): ShapeInstruction[] {
       placed.forEach((item, index) => {
         const strong = Boolean(row.blocks[index]?.highlight);
 
-        pen.draw(highlightBand(item.centreX, baseline, item.width, size, strong), 80);
+        pen.draw(markerSwash(item.centreX, baseline, item.width, size, strong), 80);
         pen.draw(inkText(item.label, item.centreX, baseline, size, 700), 110);
       });
 
-      // A hand-drawn arrow joins the two ideas on the line: right to left.
+      // A hand-drawn arrow joins the two ideas on the line, always running from
+      // the letter to the word it appears in.
       if (placed.length === 2) {
-        const from = { x: placed[0].centreX - placed[0].width / 2 - 12, y: centreY };
-        const to = { x: placed[1].centreX + placed[1].width / 2 + 12, y: centreY };
+        const firstIsLetter = placed[0].label.length <= placed[1].label.length;
+        const letter = firstIsLetter ? placed[0] : placed[1];
+        const word = firstIsLetter ? placed[1] : placed[0];
+        const towardsWord = word.centreX < letter.centreX ? -1 : 1;
+
+        const from = { x: letter.centreX + towardsWord * (letter.width / 2 + 12), y: centreY };
+        const to = { x: word.centreX - towardsWord * (word.width / 2 + 12), y: centreY };
+
         curvedArrow(from, to, 0.14).forEach((shape) => pen.draw(shape, 80));
       }
     }
 
-    cursor += height + GAP * scale;
+    cursor += height + gap;
   });
 
   return pen.shapes;
