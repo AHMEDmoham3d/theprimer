@@ -1,6 +1,53 @@
-import { authorizeStudent } from './_guard.js';
+import { createHash } from 'crypto';
+
+import { authorizeStudent, serverDb } from './_guard.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+const MODEL = 'gemini-3.8-flash-tts';
+const VOICE = 'Kore';
+const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+
+// The same lesson line always produces the same audio, so the audio is stored
+// once and replayed for every student and every replay. The cache is optional:
+// when it is missing or unreachable the endpoint behaves exactly as before.
+function cacheKey(text: string) {
+  return createHash('sha256')
+    .update(`${MODEL}|${VOICE}|${text.trim()}`)
+    .digest('hex');
+}
+
+async function readCachedAudio(key: string): Promise<Buffer | null> {
+  const db = serverDb();
+  const { data, error } = await db
+    .from('tts_audio_cache')
+    .select('audio_base64')
+    .eq('id', key)
+    .maybeSingle();
+
+  if (error || !data || typeof data.audio_base64 !== 'string' || !data.audio_base64) {
+    return null;
+  }
+
+  return Buffer.from(data.audio_base64, 'base64');
+}
+
+async function writeCachedAudio(key: string, text: string, audio: Buffer) {
+  const db = serverDb();
+  const { error } = await db.from('tts_audio_cache').upsert(
+    {
+      id: key,
+      model: MODEL,
+      voice: VOICE,
+      text_preview: text.trim().slice(0, 160),
+      byte_size: audio.length,
+      audio_base64: audio.toString('base64'),
+    },
+    { onConflict: 'id' }
+  );
+
+  if (error) throw new Error(error.message);
+}
 
 export default async function handler(
   req: VercelRequest,
@@ -41,6 +88,25 @@ export default async function handler(
     });
   }
 
+  const key = cacheKey(text);
+
+  // A cache hit is streamed back exactly like fresh speech, so the player cannot
+  // tell the difference and the board stays in step with the voice.
+  try {
+    const cached = await readCachedAudio(key);
+
+    if (cached && cached.length > 0) {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-TTS-Cache', 'hit');
+      return res.end(cached);
+    }
+  } catch (error) {
+    console.warn('TTS cache read skipped:', error);
+  }
+
   try {
     const response = await fetch(
       'https://generativelanguage.googleapis.com/v1beta/interactions',
@@ -51,7 +117,7 @@ export default async function handler(
           'x-goog-api-key': apiKey.trim(),
         },
         body: JSON.stringify({
-          model: 'gemini-3.8-flash-tts',
+          model: MODEL,
           input: [
             {
               type: 'user_input',
@@ -78,7 +144,7 @@ export default async function handler(
           generation_config: {
             speech_config: [
               {
-                voice: 'Kore',
+                voice: VOICE,
               },
             ],
           },
@@ -116,12 +182,16 @@ export default async function handler(
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-TTS-Cache', 'miss');
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
 
     let pending = '';
     let audioReceived = false;
+    let cacheable = true;
+    const collected: Buffer[] = [];
+    let collectedBytes = 0;
 
     function processEvent(block: string) {
       const dataLines = block
@@ -148,6 +218,16 @@ export default async function handler(
           if (audioBytes.length > 0) {
             audioReceived = true;
             res.write(audioBytes);
+
+            if (cacheable) {
+              collected.push(audioBytes);
+              collectedBytes += audioBytes.length;
+
+              if (collectedBytes > MAX_CACHE_BYTES) {
+                cacheable = false;
+                collected.length = 0;
+              }
+            }
           }
         }
 
@@ -193,6 +273,14 @@ export default async function handler(
           error: 'No audio was returned',
         });
       }
+
+      return res.end();
+    }
+
+    if (cacheable && collectedBytes > 0) {
+      void writeCachedAudio(key, text, Buffer.concat(collected)).catch((error) => {
+        console.warn('TTS cache write skipped:', error);
+      });
     }
 
     return res.end();

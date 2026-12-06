@@ -171,6 +171,7 @@ export function TeacherChat({
   const [typing, setTyping] = useState(false);
 
   const [drawing, setDrawing] = useState(false);
+  const [awaitingSoundStart, setAwaitingSoundStart] = useState(false);
   const [liveSteps, setLiveSteps] = useState<StepAnimation[]>([]);
   const [liveStepIndex, setLiveStepIndex] = useState(0);
   const [boardView, setBoardView] = useState(true);
@@ -1249,6 +1250,16 @@ export function TeacherChat({
 
               }
 
+            },
+
+            {
+
+              // The browser only plays sound after the student has touched the
+              // page once. Ask for that tap instead of going silent.
+              onNeedsGesture: () => setAwaitingSoundStart(true),
+
+              onGestureReady: () => setAwaitingSoundStart(false),
+
             }
 
           );
@@ -1268,6 +1279,8 @@ export function TeacherChat({
         tutorSpeakingRef.current = false;
 
         setIsTutorSpeaking(false);
+
+        setAwaitingSoundStart(false);
 
         if (micEnabledRef.current && !studentVoiceRef.current) {
 
@@ -2173,6 +2186,8 @@ export function TeacherChat({
           stepIndex={liveStepIndex}
 
           status={tutorStatus}
+
+          soundPrompt={awaitingSoundStart}
 
           isListening={isListening}
 

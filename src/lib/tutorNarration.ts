@@ -2,17 +2,52 @@ import { aiSessionHeaders } from '@/lib/studentAuth';
 
 // Speaks a lesson step by step. Audio for a step is streamed and scheduled as
 // it arrives, so the board moves on the exact moment that step's voice starts.
-// When the browser cannot play audio at all, the lesson still unfolds: each
-// step is shown and read at a natural pace instead of waiting forever.
+// A line that was spoken before is replayed from memory instead of being asked
+// for again, which keeps a repeated lesson free. When the browser has not seen a
+// gesture yet it cannot play audio, so the lesson asks for one instead of going
+// silent. When the browser cannot play audio at all, the lesson still unfolds:
+// each step is shown and read at a natural pace instead of waiting forever.
 
 const SAMPLE_RATE = 24000;
 const CLOCK_CHECK_MS = 1500;
 const SEGMENT_TIMEOUT_MS = 8000;
+const CACHE_BUDGET_BYTES = 24 * 1024 * 1024;
 
 let playbackId = 0;
 let currentContext: AudioContext | null = null;
 let currentAbort: AbortController | null = null;
 const activeSources = new Set<AudioBufferSourceNode>();
+
+// Spoken lines kept for this page session, keyed by their exact text. A
+// treatment switch, a re-render or a repeated lesson costs no speech request.
+const spokenLines = new Map<string, Uint8Array>();
+let spokenBytes = 0;
+
+function cacheGet(text: string): Uint8Array | null {
+  return spokenLines.get(text) ?? null;
+}
+
+function cacheSet(text: string, bytes: Uint8Array) {
+  if (bytes.length === 0 || spokenLines.has(text)) return;
+
+  spokenLines.set(text, bytes);
+  spokenBytes += bytes.length;
+
+  while (spokenBytes > CACHE_BUDGET_BYTES && spokenLines.size > 1) {
+    const oldest = spokenLines.keys().next();
+    if (oldest.done) break;
+    const stored = spokenLines.get(oldest.value);
+    if (stored) spokenBytes -= stored.length;
+    spokenLines.delete(oldest.value);
+  }
+}
+
+export interface NarrationOptions {
+  // The page has no user gesture yet, so the browser will not let it play.
+  onNeedsGesture?: () => void;
+  // The gesture arrived and speech is about to start.
+  onGestureReady?: () => void;
+}
 
 function sleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -23,6 +58,42 @@ function sleep(ms: number) {
 function estimatedSeconds(text: string) {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   return Math.max(words / 2.5, 1);
+}
+
+// Resolves when the student touches, clicks or types anywhere in the page.
+function waitForGesture(signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const events = ['pointerdown', 'touchstart', 'mousedown', 'keydown'];
+
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      for (const name of events) window.removeEventListener(name, onGesture, true);
+      resolve(value);
+    };
+
+    const onGesture = () => finish(true);
+
+    for (const name of events) {
+      window.addEventListener(name, onGesture, true);
+    }
+
+    signal.addEventListener('abort', () => finish(false), { once: true });
+  });
+}
+
+async function canPlay(context: AudioContext) {
+  await Promise.race([context.resume().catch(() => undefined), sleep(CLOCK_CHECK_MS)]);
+
+  if (context.state !== 'running') return false;
+
+  const clockAtStart = context.currentTime;
+  await sleep(CLOCK_CHECK_MS);
+
+  return context.currentTime - clockAtStart >= 0.2;
 }
 
 async function openSpeechStream(text: string, signal: AbortSignal) {
@@ -59,7 +130,8 @@ async function openSpeechStream(text: string, signal: AbortSignal) {
 
 export async function playTutorNarration(
   texts: string[],
-  onSegmentStart: (index: number) => void
+  onSegmentStart: (index: number) => void,
+  options: NarrationOptions = {}
 ): Promise<void> {
   const segments = texts
     .map((text, index) => ({ index, text: (text || '').trim() }))
@@ -102,18 +174,28 @@ export async function playTutorNarration(
   };
 
   try {
-    await Promise.race([context.resume().catch(() => undefined), sleep(CLOCK_CHECK_MS)]);
+    let playable = await canPlay(context);
 
-    // A suspended context means this browser cannot play the lesson aloud.
-    if (context.state !== 'running') {
-      await speakWithoutAudio(0);
-      return;
+    if (!playable && !cancelled()) {
+      // No gesture in this page yet, so the browser keeps audio suspended.
+      // Ask for one clear tap instead of quietly reading the lesson out loud
+      // to nobody.
+      options.onNeedsGesture?.();
+
+      const gestured = await waitForGesture(abort.signal);
+
+      if (cancelled()) return;
+
+      if (gestured) {
+        playable = await canPlay(context);
+      }
+
+      options.onGestureReady?.();
+
+      if (cancelled()) return;
     }
 
-    const clockAtStart = context.currentTime;
-    await sleep(CLOCK_CHECK_MS);
-
-    if (context.currentTime - clockAtStart < 0.2) {
+    if (!playable) {
       await speakWithoutAudio(0);
       return;
     }
@@ -122,85 +204,113 @@ export async function playTutorNarration(
       if (cancelled()) return;
 
       const segment = segments[index];
-      let reader = await Promise.race([
-        openSpeechStream(segment.text, abort.signal),
-        sleep(SEGMENT_TIMEOUT_MS).then(() => null),
-      ]);
-
-      if (cancelled()) return;
-
       let started = false;
       let pendingByte: number | null = null;
+      const received: Uint8Array[] = [];
 
-      if (reader) {
-        // A speech stream that opens but never sends audio must not stall the
-        // lesson: give the first chunk a deadline, then read at a natural pace.
-        const firstChunk = await Promise.race([
-          reader.read(),
-          sleep(3000).then(() => null),
+      const scheduleChunk = (chunk: Uint8Array) => {
+        let bytes = chunk;
+
+        if (pendingByte !== null) {
+          const merged = new Uint8Array(bytes.length + 1);
+          merged[0] = pendingByte;
+          merged.set(bytes, 1);
+          bytes = merged;
+          pendingByte = null;
+        }
+
+        if (bytes.length % 2 !== 0) {
+          pendingByte = bytes[bytes.length - 1];
+          bytes = bytes.subarray(0, bytes.length - 1);
+        }
+
+        if (bytes.length === 0) return;
+
+        const samples = new Int16Array(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.length / 2
+        );
+        const buffer = context.createBuffer(1, samples.length, SAMPLE_RATE);
+        const channel = buffer.getChannelData(0);
+
+        for (let sample = 0; sample < samples.length; sample++) {
+          channel[sample] = samples[sample] / 32768;
+        }
+
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.onended = () => {
+          activeSources.delete(source);
+        };
+
+        const startTime = Math.max(nextStartTime, context.currentTime + 0.05);
+        source.start(startTime);
+        activeSources.add(source);
+        nextStartTime = startTime + buffer.duration;
+
+        if (!started) {
+          started = true;
+          due.push({ at: startTime, index: segment.index });
+        }
+      };
+
+      const remembered = cacheGet(segment.text);
+
+      if (remembered) {
+        scheduleChunk(remembered);
+      } else {
+        let reader = await Promise.race([
+          openSpeechStream(segment.text, abort.signal),
+          sleep(SEGMENT_TIMEOUT_MS).then(() => null),
         ]);
 
-        if (!firstChunk || firstChunk.done) {
-          void reader.cancel().catch(() => undefined);
-          reader = null;
-        }
-      }
+        if (cancelled()) return;
 
-      if (reader) {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          if (cancelled()) {
+        if (reader) {
+          // A speech stream that opens but never sends audio must not stall the
+          // lesson: give the first chunk a deadline, then read at a natural pace.
+          const firstChunk = await Promise.race([
+            reader.read(),
+            sleep(3000).then(() => null),
+          ]);
+
+          if (!firstChunk || firstChunk.done) {
             void reader.cancel().catch(() => undefined);
-            return;
+            reader = null;
+          } else if (firstChunk.value && firstChunk.value.length > 0) {
+            received.push(firstChunk.value);
+            scheduleChunk(firstChunk.value);
           }
-          if (!value || value.length === 0) continue;
+        }
 
-          let bytes = value;
+        if (reader) {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (cancelled()) {
+              void reader.cancel().catch(() => undefined);
+              return;
+            }
+            if (!value || value.length === 0) continue;
 
-          if (pendingByte !== null) {
-            const merged = new Uint8Array(bytes.length + 1);
-            merged[0] = pendingByte;
-            merged.set(bytes, 1);
-            bytes = merged;
-            pendingByte = null;
+            received.push(value);
+            scheduleChunk(value);
+          }
+        }
+
+        if (received.length > 0) {
+          const total = received.reduce((sum, part) => sum + part.length, 0);
+          const whole = new Uint8Array(total);
+          let offset = 0;
+
+          for (const part of received) {
+            whole.set(part, offset);
+            offset += part.length;
           }
 
-          if (bytes.length % 2 !== 0) {
-            pendingByte = bytes[bytes.length - 1];
-            bytes = bytes.subarray(0, bytes.length - 1);
-          }
-
-          if (bytes.length === 0) continue;
-
-          const samples = new Int16Array(
-            bytes.buffer,
-            bytes.byteOffset,
-            bytes.length / 2
-          );
-          const buffer = context.createBuffer(1, samples.length, SAMPLE_RATE);
-          const channel = buffer.getChannelData(0);
-
-          for (let sample = 0; sample < samples.length; sample++) {
-            channel[sample] = samples[sample] / 32768;
-          }
-
-          const source = context.createBufferSource();
-          source.buffer = buffer;
-          source.connect(context.destination);
-          source.onended = () => {
-            activeSources.delete(source);
-          };
-
-          const startTime = Math.max(nextStartTime, context.currentTime + 0.05);
-          source.start(startTime);
-          activeSources.add(source);
-          nextStartTime = startTime + buffer.duration;
-
-          if (!started) {
-            started = true;
-            due.push({ at: startTime, index: segment.index });
-          }
+          cacheSet(segment.text, whole);
         }
       }
 

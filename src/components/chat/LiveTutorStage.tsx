@@ -10,6 +10,7 @@ interface LiveTutorStageProps {
   steps: StepAnimation[];
   stepIndex: number;
   status: string;
+  soundPrompt?: boolean;
   isListening: boolean;
   micMuted: boolean;
   followUp: string;
@@ -33,6 +34,7 @@ export function LiveTutorStage({
   steps,
   stepIndex,
   status,
+  soundPrompt = false,
   isListening,
   micMuted,
   followUp,
@@ -133,6 +135,18 @@ export function LiveTutorStage({
       </div>
 
       <div className="absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-4">
+        {soundPrompt && (
+          <div
+            className={cn(
+              'pointer-events-none flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] backdrop-blur',
+              dark ? 'bg-emerald-500/25 text-white' : 'bg-emerald-50 text-emerald-900'
+            )}
+          >
+            <Volume2 size={13} className="animate-pulse" />
+            <span>دوس في أي حتة عشان تسمع الشرح</span>
+          </div>
+        )}
+
         {narration && (
           <div
             className={cn(
