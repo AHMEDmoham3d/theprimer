@@ -108,8 +108,14 @@ function normalizeArabic(value: string): string {
 function selectRelevantLessons(
   lessons: CurriculumLesson[],
   prompt: string,
-  lastLessonTitle: string
+  lastLessonTitle: string,
+  currentLessonId: string
 ): CurriculumLesson[] {
+  const currentIndex = currentLessonId
+    ? lessons.findIndex(
+        (lesson) => lesson.lessonId === currentLessonId
+      )
+    : -1;
   if (lessons.length <= MAX_LESSONS) {
     return lessons;
   }
@@ -143,6 +149,9 @@ function selectRelevantLessons(
     ) {
       score += 8;
     }
+    if (currentIndex >= 0 && index === currentIndex) {
+      score += 12;
+    }
 
     return {
       lesson,
@@ -157,17 +166,29 @@ function selectRelevantLessons(
     return lessons.slice(0, MAX_LESSONS);
   }
 
-  return scored
+  const selected = scored
     .sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
       }
-
       return a.index - b.index;
     })
     .slice(0, MAX_LESSONS)
     .sort((a, b) => a.index - b.index)
     .map((item) => item.lesson);
+  // The lesson the student is actually on always reaches the tutor.
+  if (
+    currentIndex >= 0 &&
+    !selected.some(
+      (lesson) => lesson.lessonId === currentLessonId
+    )
+  ) {
+    selected[selected.length - 1] = lessons[currentIndex];
+    selected.sort(
+      (a, b) => lessons.indexOf(a) - lessons.indexOf(b)
+    );
+  }
+  return selected;
 }
 
 function getConversationHistory(
@@ -776,6 +797,7 @@ export default async function handler(
     conversationHistory,
     tutorOptions,
     curriculumLessons: rawCurriculumLessons,
+    currentLesson: rawCurrentLesson,
   } = req.body || {};
 
   if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -848,6 +870,21 @@ export default async function handler(
     200
   );
 
+  const currentLessonId = getSafeText(
+    rawCurrentLesson?.lessonId,
+    '',
+    100
+  );
+  const currentLessonTitle = getSafeText(
+    rawCurrentLesson?.lessonTitle,
+    '',
+    200
+  );
+  const currentLessonUnit = getSafeText(
+    rawCurrentLesson?.unitTitle,
+    '',
+    200
+  );
   const allLessons = getCurriculumLessons(
     rawCurriculumLessons
   );
@@ -855,7 +892,8 @@ export default async function handler(
   const lessons = selectRelevantLessons(
     allLessons,
     prompt,
-    lastLessonTitle
+    lastLessonTitle,
+    currentLessonId
   );
 
   const history = getConversationHistory(
@@ -962,6 +1000,15 @@ ${
 
 آخر درس: ${lastLessonTitle || 'لا يوجد'}
 آخر موضوع: ${lastTopic || 'لا يوجد'}
+الدرس الحالي للطالب من منهجه المنشور:
+الوحدة: ${currentLessonUnit || 'غير محددة'}
+الدرس: ${currentLessonTitle || 'غير محدد'}
+قواعد الدرس الحالي:
+1. الدرس اللي بتشرحه هو الدرس الحالي المذكور فوق، ومحتواه من المنهج المنشور اللي اتبعتلك.
+2. أول خطوة على السبورة تكتب فيها عنوان الدرس (ومعاه عنوان الوحدة) بشكل text في أعلى السبورة.
+3. امشي على محتوى الدرس نفسه: الأهداف، ثم الشرح، ثم الأمثلة. ممنوع تشرح درسًا تاني أو تجيب شرح من بره المنهج.
+4. لو الطالب سأل سؤال متابعة، جاوب في إطار نفس الدرس وكمّل من نفس النقطة.
+5. لو الدرس الحالي مش موجود في المحتوى المرسل، متألفش شرح من عندك؛ قول إن محتواه لسه مش منشور.
 
 إخراج الإجابة:
 لازم ترجع JSON صالح فقط، من غير Markdown أو أي نص بره JSON.
@@ -1023,6 +1070,8 @@ ${
 27. استخدم ألوانًا منطقية للشيء المرسوم وحدودًا واضحة، ولا تستخدم لونًا واحدًا لكل العناصر لو ده هيقلل وضوحها.
 28. في رسومات الأطفال، الأولوية إن الطالب يعرف الشيء من شكله قبل ما يقرأ اسمه. التفاصيل البسيطة المميزة أهم من الزخرفة.
 29. لو مش قادر ترسم الشيء بدقة باستخدام الأنواع المتاحة، استخدم رسمًا تخطيطيًا واضحًا مع كتابة اسمه، ومتدّعيش إنه رسم واقعي كامل.
+30. خلي narration في كل خطوة جملتين قصيرتين على الأكثر، لأن السبورة بتتكتب مع الكلام في نفس الوقت.
+31. أول خطوة في السبورة لازم تكون عنوان الدرس من المنهج، والخطوات بعدها تبني الشرح والرسم.
 
 مثال إلزامي لطريقة رسم التفاحة:
 - جسم التفاحة يكون path مغلقًا ومنحنيًا، بتعبئة حمراء أو خضراء وحد واضح.

@@ -34,7 +34,7 @@ import {
 
 } from 'lucide-react';
 
-import type { ChatMessage, Subject } from '@/types';
+import type { ChatMessage, StepAnimation, Subject } from '@/types';
 
 import { Whiteboard } from '@/components/whiteboard/Whiteboard';
 
@@ -67,6 +67,8 @@ import { askAITutor, type TutorLessonContext } from '@/lib/ai';
 import { fetchStudentSubjectLessons } from '@/lib/studentCurriculum';
 
 import { playTutorAudio, stopTutorAudio } from '@/lib/tts';
+import { playTutorNarration, stopTutorNarration } from '@/lib/tutorNarration';
+import { LiveTutorStage } from '@/components/chat/LiveTutorStage';
 
 import { StudentVoiceListener } from '@/lib/studentVoice';
 
@@ -167,6 +169,10 @@ export function TeacherChat({
   const [typing, setTyping] = useState(false);
 
   const [drawing, setDrawing] = useState(false);
+  const [liveSteps, setLiveSteps] = useState<StepAnimation[]>([]);
+  const [liveStepIndex, setLiveStepIndex] = useState(0);
+  const [boardView, setBoardView] = useState(true);
+  const liveStepsRef = useRef<StepAnimation[]>([]);
 
   const [panelOpen, setPanelOpen] = useState(false);
 
@@ -492,6 +498,8 @@ export function TeacherChat({
 
     stopTutorAudio();
 
+    stopTutorNarration();
+
     // Stop the previous subject's microphone listener before loading the new conversation.
     micEnabledRef.current = false;
     studentVoiceRef.current?.stop();
@@ -809,6 +817,8 @@ export function TeacherChat({
 
       stopTutorAudio();
 
+      stopTutorNarration();
+
     };
 
   }, []);
@@ -826,6 +836,18 @@ export function TeacherChat({
     );
 
   }, [dbLessons]);
+
+  const currentLessonContext = useMemo(() => {
+    if (!currentActiveLesson) return null;
+    const published = curriculumLessons.find(
+      (lesson) => lesson.lessonId === currentActiveLesson.lesson_id
+    );
+    return {
+      lessonId: currentActiveLesson.lesson_id,
+      lessonTitle: currentActiveLesson.lesson_title,
+      unitTitle: published?.unitTitle || '',
+    };
+  }, [currentActiveLesson, curriculumLessons]);
 
   // Use database names for dynamic subjects and existing metadata for known ones.
 
@@ -978,6 +1000,9 @@ export function TeacherChat({
       createAssistantMessage(options.messageId),
 
     ]);
+    liveStepsRef.current = [];
+    setLiveSteps([]);
+    setLiveStepIndex(0);
 
     setTyping(true);
 
@@ -1036,10 +1061,15 @@ export function TeacherChat({
           lastTopic: options.conversationRow.last_topic || null,
 
           curriculumLessons,
+          currentLesson: currentLessonContext,
 
           onBoardSteps: (steps) => {
 
             if (currentRequestId !== requestIdRef.current) return;
+            liveStepsRef.current = steps;
+            setLiveSteps(steps);
+            setLiveStepIndex(0);
+            setBoardView(steps.length > 0);
 
             setMessages((currentMessages) =>
 
@@ -1189,7 +1219,31 @@ export function TeacherChat({
 
         }
 
-        await playTutorAudio(responseText);
+        const narrationSteps = liveStepsRef.current;
+
+        if (narrationSteps.length > 0) {
+
+          await playTutorNarration(
+
+            narrationSteps.map((step) => step.narration),
+
+            (index) => {
+
+              if (currentRequestId === requestIdRef.current) {
+
+                setLiveStepIndex(index);
+
+              }
+
+            }
+
+          );
+
+        } else {
+
+          await playTutorAudio(responseText);
+
+        }
 
       } catch (error) {
 
@@ -1261,6 +1315,8 @@ export function TeacherChat({
 
     stopTutorAudio();
 
+    stopTutorNarration();
+
     void runTutorResponse(prompt, {
 
       isFirstMessage,
@@ -1328,6 +1384,8 @@ export function TeacherChat({
     const currentRequestId = ++requestIdRef.current;
 
     stopTutorAudio();
+
+    stopTutorNarration();
 
     const studentMsg: ChatMessage = {
 
@@ -1467,8 +1525,6 @@ export function TeacherChat({
 
   };
 
-
-
   const startVoiceInput = async (allowDuringTutor = false): Promise<void> => {
 
     if (
@@ -1489,8 +1545,6 @@ export function TeacherChat({
 
     }
 
-
-
     if (!window.isSecureContext) {
 
       setStudentLoadError(
@@ -1507,13 +1561,9 @@ export function TeacherChat({
 
     }
 
-
-
     setStudentLoadError('');
 
     setSpeechDraft('');
-
-
 
     const listener = new StudentVoiceListener({
 
@@ -1527,19 +1577,17 @@ export function TeacherChat({
 
         voiceInterruptingTutorRef.current = tutorSpeakingRef.current;
 
-
-
         if (tutorSpeakingRef.current) {
 
           stopTutorAudio();
+
+          stopTutorNarration();
 
           tutorSpeakingRef.current = false;
 
           setIsTutorSpeaking(false);
 
         }
-
-
 
         setIsListening(true);
 
@@ -1559,8 +1607,6 @@ export function TeacherChat({
 
           .trim();
 
-
-
         const normalizedTutorText = tutorSpeechTextRef.current
 
           .toLocaleLowerCase('ar-EG')
@@ -1572,8 +1618,6 @@ export function TeacherChat({
           .replace(/\s+/g, ' ')
 
           .trim();
-
-
 
         const looksLikeTutorEcho =
 
@@ -1597,11 +1641,7 @@ export function TeacherChat({
 
             ));
 
-
-
         voiceInterruptingTutorRef.current = false;
-
-
 
         if (looksLikeTutorEcho) {
 
@@ -1610,8 +1650,6 @@ export function TeacherChat({
           return;
 
         }
-
-
 
         setSpeechDraft(transcript);
 
@@ -1627,17 +1665,11 @@ export function TeacherChat({
 
     });
 
-
-
     studentVoiceRef.current = listener;
-
-
 
     try {
 
       await listener.start();
-
-
 
       if (studentVoiceRef.current === listener && micEnabledRef.current) {
 
@@ -1653,15 +1685,11 @@ export function TeacherChat({
 
       }
 
-
-
       setIsListening(false);
 
       micEnabledRef.current = false;
 
       setMicMuted(true);
-
-
 
       setStudentLoadError(
 
@@ -1676,8 +1704,6 @@ export function TeacherChat({
     }
 
   };
-
-
 
   const toggleVoiceInput = () => {
 
@@ -1703,8 +1729,6 @@ export function TeacherChat({
 
     }
 
-
-
     micManuallyMutedRef.current = false;
 
     micEnabledRef.current = true;
@@ -1714,8 +1738,15 @@ export function TeacherChat({
     void startVoiceInput(true);
 
   };
-
-
+  const tutorStatus = typing
+    ? 'بجهز السبورة...'
+    : isTutorSpeaking
+      ? 'بيشرح دلوقتي'
+      : drawing
+        ? 'بيكتب على السبورة...'
+        : isListening
+          ? 'بسمعك...'
+          : 'جاهز أي وقت';
 
   const voiceActive = voiceOn && !micMuted;
 
@@ -1788,8 +1819,15 @@ export function TeacherChat({
             </span>
 
           </div>
-
           <div className="mr-auto flex items-center gap-2">
+            <button
+              onClick={() => setBoardView((visible) => !visible)}
+              className="flex items-center gap-1.5 rounded-lg bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-300 transition hover:text-white"
+              aria-label={boardView ? 'عرض المحادثة' : 'عرض السبورة'}
+            >
+              <PenTool size={14} />
+              {boardView ? 'المحادثة' : 'السبورة'}
+            </button>
 
             <button
 
@@ -1991,7 +2029,10 @@ export function TeacherChat({
 
           ref={scrollRef}
 
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+          className={cn(
+            'min-h-0 flex-1 space-y-4 overflow-y-auto p-4',
+            boardView && 'hidden'
+          )}
 
         >
 
@@ -2089,7 +2130,47 @@ export function TeacherChat({
 
         </div>
 
-        <div className="border-t border-[#2a2a2a] bg-[#111111] p-3">
+        <LiveTutorStage
+
+          steps={liveSteps}
+
+          stepIndex={liveStepIndex}
+
+          status={tutorStatus}
+
+          isListening={isListening}
+
+          micMuted={micMuted}
+
+          followUp={input}
+
+          onFollowUpChange={setInput}
+
+          onSend={() => void send()}
+
+          onToggleMic={toggleVoiceInput}
+
+          onOpenChat={() => setBoardView(false)}
+
+          disabled={
+
+            availableSubjects.length === 0 ||
+
+            conversationLoading ||
+
+            curriculumLessonsLoading ||
+
+            typing
+
+          }
+
+          speechDraft={speechDraft}
+
+          className={cn('min-h-0 flex-1', !boardView && 'hidden')}
+
+        />
+
+        <div className={cn('border-t border-[#2a2a2a] bg-[#111111] p-3', boardView && 'hidden')}>
 
           <div className="mb-2 flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-gradient-to-l from-emerald-500/[0.08] to-transparent px-2.5 py-1.5">
 

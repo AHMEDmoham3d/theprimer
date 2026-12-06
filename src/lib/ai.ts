@@ -25,6 +25,12 @@ export interface TutorLessonContext {
   order: number;
 }
 
+export interface TutorCurrentLesson {
+  lessonId: string;
+  lessonTitle: string;
+  unitTitle?: string;
+}
+
 export interface TutorAIOptions {
   conversationHistory?: TutorAIMessage[];
   isFirstMessage?: boolean;
@@ -33,6 +39,9 @@ export interface TutorAIOptions {
 
   // Actual lessons published for the student's selected curriculum.
   curriculumLessons?: TutorLessonContext[];
+
+  // The lesson the student is actually on, so the board writes that lesson.
+  currentLesson?: TutorCurrentLesson | null;
 
   // Receives structured whiteboard steps from the AI backend.
   onBoardSteps?: (steps: StepAnimation[]) => void;
@@ -266,6 +275,7 @@ export async function askAITutor(
   const {
     onBoardSteps,
     curriculumLessons,
+    currentLesson,
     ...tutorOptions
   } = options || {};
 
@@ -292,6 +302,7 @@ export async function askAITutor(
         lastTopic: tutorOptions.lastTopic || null,
       },
       curriculumLessons: curriculumLessons || [],
+      currentLesson: currentLesson || null,
     }),
   });
 
