@@ -13,6 +13,9 @@ interface LiveBoardProps {
   selected: BoardItem | null;
   onSelect: (item: BoardItem | null) => void;
   recentreSignal: number;
+  // Height kept clear at the bottom for the narration caption, the pill and the
+  // mic. The writing is clipped above it, so nothing is ever covered.
+  bandHeight: number;
   className?: string;
 }
 
@@ -21,13 +24,24 @@ function BoardShape({ shape }: { shape: ShapeInstruction }) {
 }
 
 // The tutor's board: a canvas bigger than the screen. The student drags it in
-// any direction, taps a piece to ask about it, and the current step is always
-// brought back into view as the lesson advances.
-export function LiveBoard({ steps, stepIndex, look, selected, onSelect, recentreSignal, className }: LiveBoardProps) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
+// any direction, taps a piece to ask about it, and new writing is brought into
+// view as the lesson advances.
+export function LiveBoard({
+  steps,
+  stepIndex,
+  look,
+  selected,
+  onSelect,
+  recentreSignal,
+  bandHeight,
+  className,
+}: LiveBoardProps) {
+  const viewRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef<{ id: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const started = useRef(false);
+  const lastStep = useRef(-1);
 
   const theme = BOARD_THEMES[look];
 
@@ -41,48 +55,80 @@ export function LiveBoard({ steps, stepIndex, look, selected, onSelect, recentre
 
   const layout = useMemo(() => layoutBoard(entries, look), [entries, look]);
 
-  const clamp = useCallback((next: { x: number; y: number }) => {
-    const host = hostRef.current;
+  // The board can never be dragged past its own edges: panning stops when an
+  // edge of the canvas reaches an edge of the screen.
+  const clampTo = useCallback(
+    (next: { x: number; y: number }) => {
+      const host = viewRef.current;
 
-    if (!host) return next;
+      if (!host) return next;
+
+      const rect = host.getBoundingClientRect();
+      const maxX = Math.max(0, (layout.width - rect.width) / 2);
+      const maxY = Math.max(0, (layout.height - rect.height) / 2);
+
+      return {
+        x: Math.min(Math.max(next.x, -maxX), maxX),
+        y: Math.min(Math.max(next.y, -maxY), maxY),
+      };
+    },
+    [layout.width, layout.height]
+  );
+
+  // The first view lines the top of the lesson up with the top of the screen,
+  // so arriving at a lesson shows its beginning.
+  const topOfBoard = useCallback(() => {
+    const host = viewRef.current;
+    const first = layout.items[0];
+
+    if (!host || !first) return { x: 0, y: 0 };
 
     const rect = host.getBoundingClientRect();
-    const maxX = Math.max(0, (BOARD_CANVAS.w - rect.width) / 2) + rect.width * 0.25;
-    const maxY = Math.max(0, (BOARD_CANVAS.h - rect.height) / 2) + rect.height * 0.25;
+    const margin = Math.round(rect.height * 0.06);
 
-    return {
-      x: Math.min(Math.max(next.x, -maxX), maxX),
-      y: Math.min(Math.max(next.y, -maxY), maxY),
-    };
-  }, []);
+    return clampTo({ x: rect.width / 2 - first.x, y: margin - (first.y - first.h / 2) });
+  }, [layout.items, clampTo]);
 
-  // Keep the newest thing the tutor wrote in the middle of the screen.
   const centreOnLatest = useCallback(() => {
-    const host = hostRef.current;
+    const host = viewRef.current;
     const latest = layout.items[layout.items.length - 1];
 
     if (!host || !latest) return;
 
     const rect = host.getBoundingClientRect();
 
-    setPan(
-      clamp({
-        x: rect.width / 2 - latest.x,
-        y: rect.height / 2 - latest.y,
-      })
-    );
-  }, [layout.items, clamp]);
+    setPan(clampTo({ x: rect.width / 2 - latest.x, y: rect.height / 2 - latest.y }));
+  }, [layout.items, clampTo]);
 
+  // Arriving at a lesson shows its beginning, not the middle.
   useEffect(() => {
+    if (started.current || layout.items.length === 0) return;
+
+    const host = viewRef.current;
+
+    if (!host) return;
+
+    started.current = true;
+    // The step we arrived on is already in view; only later steps move the board.
+    lastStep.current = stepIndex;
+    setPan(topOfBoard());
+  }, [layout.items.length, topOfBoard, stepIndex]);
+
+  // After that, new writing is followed as the lesson advances.
+  useEffect(() => {
+    if (!started.current) return;
+    if (lastStep.current === stepIndex) return;
+
+    lastStep.current = stepIndex;
     centreOnLatest();
-  }, [stepIndex, look, centreOnLatest]);
+  }, [stepIndex, centreOnLatest]);
 
   useEffect(() => {
     if (recentreSignal > 0) centreOnLatest();
   }, [recentreSignal, centreOnLatest]);
 
   const pointToCanvas = (clientX: number, clientY: number) => {
-    const host = hostRef.current;
+    const host = viewRef.current;
 
     if (!host) return null;
 
@@ -132,7 +178,7 @@ export function LiveBoard({ steps, stepIndex, look, selected, onSelect, recentre
     if (!state.moved && Math.hypot(dx, dy) > 6) state.moved = true;
 
     if (state.moved) {
-      setPan(clamp({ x: state.originX + dx, y: state.originY + dy }));
+      setPan(clampTo({ x: state.originX + dx, y: state.originY + dy }));
     }
   };
 
@@ -151,108 +197,99 @@ export function LiveBoard({ steps, stepIndex, look, selected, onSelect, recentre
   };
 
   const hasSteps = steps.length > 0;
-  const dotSize = look === 'grid' ? 44 : 0;
 
   return (
     <div
-      ref={hostRef}
-      className={cn('absolute inset-0 overflow-hidden', dragging ? 'cursor-grabbing' : 'cursor-grab', className)}
+      className={cn('absolute inset-0 overflow-hidden', className)}
       style={{
         backgroundColor: theme.paper,
         backgroundImage:
           look === 'grid'
-            ? `linear-gradient(to right, rgba(56,189,248,0.10) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.10) 1px, transparent 1px)`
+            ? 'linear-gradient(to right, rgba(56,189,248,0.10) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.10) 1px, transparent 1px)'
             : 'linear-gradient(to bottom, rgba(20,24,31,0.05) 1px, transparent 1px)',
-        backgroundSize: look === 'grid' ? `${dotSize}px ${dotSize}px` : `100% ${Math.round(34)}px`,
-        touchAction: 'none',
-        userSelect: 'none',
+        backgroundSize: look === 'grid' ? '44px 44px' : '100% 34px',
       }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
     >
       <div
-        className="absolute left-0 top-0"
-        style={{
-          width: layout.width,
-          height: layout.height,
-          transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`,
-        }}
+        ref={viewRef}
+        className={cn('absolute inset-x-0 top-0 overflow-hidden', dragging ? 'cursor-grabbing' : 'cursor-grab')}
+        style={{ bottom: bandHeight, touchAction: 'none', userSelect: 'none' }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
       >
-        <svg
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          width={layout.width}
-          height={layout.height}
-          role="img"
-          aria-label="سبورة المدرس"
+        <div
+          className="absolute left-0 top-0"
+          style={{
+            width: layout.width,
+            height: layout.height,
+            transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`,
+          }}
         >
-          <style>
-            {`
-              @keyframes wb-fade {
-                from { opacity: 0; }
-                to { opacity: 1; }
-              }
-
-              .wb-fade {
-                opacity: 0;
-                animation: wb-fade 420ms ease forwards;
-              }
-
-              @keyframes wb-draw {
-                from { stroke-dashoffset: 100; }
-                to { stroke-dashoffset: 0; }
-              }
-
-              .wb-draw {
-                stroke-dasharray: 100;
-                stroke-dashoffset: 100;
-                animation: wb-draw 520ms ease-in-out forwards;
-              }
-            `}
-          </style>
-
-          {layout.shapes.map((shape, index) => (
-            <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
-              <BoardShape shape={shape} />
-            </g>
-          ))}
-
-          {selected && (
-            <rect
-              x={selected.x - selected.w / 2 - 10}
-              y={selected.y - selected.h / 2 - 10}
-              width={selected.w + 20}
-              height={selected.h + 20}
-              rx={14}
-              fill="none"
-              stroke={theme.accent}
-              strokeWidth={3}
-              strokeDasharray="10 8"
-              opacity={0.9}
-            />
-          )}
-        </svg>
-      </div>
-
-      {!hasSteps && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
-          <div
-            className="flex h-14 w-14 items-center justify-center rounded-full border"
-            style={{ borderColor: theme.panelStroke, color: theme.accent }}
+          <svg
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            width={layout.width}
+            height={layout.height}
+            role="img"
+            aria-label="سبورة المدرس"
           >
-            <PenTool size={22} className="animate-pulse" />
-          </div>
+            <style>
+              {`
+                @keyframes wb-fade {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
 
-          <p className="text-base font-semibold" style={{ color: theme.ink }}>
-            السبورة جاهزة
-          </p>
+                .wb-fade {
+                  opacity: 0;
+                  animation: wb-fade 420ms ease forwards;
+                }
+              `}
+            </style>
 
-          <p className="text-sm opacity-60" style={{ color: theme.ink }}>
-            المدرس هيكتب الدرس هنا خطوة بخطوة
-          </p>
+            {layout.shapes.map((shape, index) => (
+              <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
+                <BoardShape shape={shape} />
+              </g>
+            ))}
+
+            {selected && (
+              <rect
+                x={selected.x - selected.w / 2 - 10}
+                y={selected.y - selected.h / 2 - 10}
+                width={selected.w + 20}
+                height={selected.h + 20}
+                rx={14}
+                fill="none"
+                stroke={theme.accent}
+                strokeWidth={3}
+                strokeDasharray="10 8"
+                opacity={0.9}
+              />
+            )}
+          </svg>
         </div>
-      )}
+
+        {!hasSteps && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
+            <div
+              className="flex h-14 w-14 items-center justify-center rounded-full border"
+              style={{ borderColor: theme.panelStroke, color: theme.accent }}
+            >
+              <PenTool size={22} className="animate-pulse" />
+            </div>
+
+            <p className="text-base font-semibold" style={{ color: theme.ink }}>
+              السبورة جاهزة
+            </p>
+
+            <p className="text-sm opacity-60" style={{ color: theme.ink }}>
+              المدرس هيكتب الدرس هنا خطوة بخطوة
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

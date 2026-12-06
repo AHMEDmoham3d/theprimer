@@ -352,7 +352,7 @@ export function layoutBoard(
       });
 
       const lastLine = row.lines[row.lines.length - 1] ?? '';
-      const ruleY = baseline - fontSize * 0.95;
+      const ruleY = baseline - fontSize * 0.5;
       pen.draw(titleRule(m.w / 2, ruleY, textWidth(lastLine, fontSize) * 0.9, theme, m), 70);
 
       pen.item({
