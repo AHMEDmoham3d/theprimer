@@ -70,6 +70,8 @@ import { playTutorAudio, stopTutorAudio } from '@/lib/tts';
 import { playTutorNarration, stopTutorNarration } from '@/lib/tutorNarration';
 import { LiveTutorStage } from '@/components/chat/LiveTutorStage';
 
+import type { BoardItem, BoardLook } from '@/lib/boardLayout';
+
 import { StudentVoiceListener } from '@/lib/studentVoice';
 
 import {
@@ -172,6 +174,17 @@ export function TeacherChat({
   const [liveSteps, setLiveSteps] = useState<StepAnimation[]>([]);
   const [liveStepIndex, setLiveStepIndex] = useState(0);
   const [boardView, setBoardView] = useState(true);
+
+  const [boardLook, setBoardLook] = useState<BoardLook>(() =>
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('board') === 'panel'
+      ? 'panel'
+      : 'grid'
+  );
+
+  const [boardSelection, setBoardSelection] = useState<BoardItem | null>(null);
+
+  const [recentreSignal, setRecentreSignal] = useState(0);
   const liveStepsRef = useRef<StepAnimation[]>([]);
 
   const [panelOpen, setPanelOpen] = useState(false);
@@ -1441,7 +1454,13 @@ export function TeacherChat({
 
       const messageId = `a-${Date.now()}-${currentRequestId}`;
 
-      await runTutorResponse(content, {
+      const scopedContent = boardSelection
+        ? `${content}\n\n(الطالب بيشاور على الجزء ده على السبورة: "${boardSelection.text}". خلّي إجابتك عن الجزء ده بالتحديد.)`
+        : content;
+
+      setBoardSelection(null);
+
+      await runTutorResponse(scopedContent, {
 
         isFirstMessage: false,
 
@@ -2182,6 +2201,18 @@ export function TeacherChat({
           }
 
           speechDraft={speechDraft}
+
+          look={boardLook}
+
+          onToggleLook={() =>
+            setBoardLook((current) => (current === 'grid' ? 'panel' : 'grid'))
+          }
+
+          selected={boardSelection}
+
+          onSelect={setBoardSelection}
+
+          onRecentre={() => setRecentreSignal((value) => value + 1)}
 
           className={cn('min-h-0 flex-1', !boardView && 'hidden')}
 
