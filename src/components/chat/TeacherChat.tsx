@@ -1215,7 +1215,8 @@ export function TeacherChat({
 
           setMicMuted(false);
 
-          await startVoiceInput(true);
+          // A blocked or slow microphone must never hold up the lesson.
+          void startVoiceInput(true).catch(() => undefined);
 
         }
 
@@ -1257,7 +1258,8 @@ export function TeacherChat({
 
         if (micEnabledRef.current && !studentVoiceRef.current) {
 
-          await startVoiceInput(true);
+          // A blocked or slow microphone must never hold up the lesson.
+          void startVoiceInput(true).catch(() => undefined);
 
         }
 
