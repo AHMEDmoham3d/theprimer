@@ -177,7 +177,43 @@ function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
   });
 
   texts.forEach((text) => {
-    if (!usedTexts.has(text)) laid.push(text);
+    if (usedTexts.has(text)) return;
+
+    const fontSize = text.fontSize ?? 22;
+    const value = (text.text || '').trim();
+    const isHeading = fontSize >= 26 || value.length > 20;
+
+    // Short words are the tutor's worked items, so they always get their own
+    // box even when the lesson plan forgot to draw one. A word alone in the
+    // middle of the board reads as a mistake.
+    if (isHeading) {
+      laid.push(text);
+      return;
+    }
+
+    const point = pointOf(text);
+    const width = textWidth(value, fontSize) + BOX_PADDING_X * 2;
+    const height = fontSize * 1.7 + BOX_PADDING_Y * 2;
+
+    placed.push({
+      kind: 'rect',
+      color: text.color,
+      strokeWidth: 3,
+      fill: text.color,
+      fillOpacity: 0.1,
+      radius: 10,
+      x1: point.x - width / 2,
+      y1: point.y - height / 2,
+      x2: point.x + width / 2,
+      y2: point.y + height / 2,
+    });
+
+    laid.push({
+      ...text,
+      textAnchor: 'middle',
+      x1: point.x,
+      y1: point.y + fontSize * 0.34,
+    });
   });
 
   laid.push(...placed);
