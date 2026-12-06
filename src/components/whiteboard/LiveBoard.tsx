@@ -23,14 +23,9 @@ function withHandwriting(shape: ShapeInstruction): ShapeInstruction {
       next.fontFamily = HANDWRITING_FONT;
     }
 
-    // Arabic runs read right to left, so a shape anchored at its start would
-    // run off the left edge of the board. Anchor it at its end instead: the
-    // words still begin at the x the lesson asked for and run to the right.
-    const isArabic = ARABIC_TEXT.test(next.text || '');
-
-    if (isArabic && (next.textAnchor ?? 'start') === 'start') {
-      next.textAnchor = 'end';
-    }
+    // Arabic runs read right to left. The wrapper below sets direction: rtl,
+    // which makes "start" the right edge, so the words begin where the lesson
+    // asked for and run leftwards across the board.
   }
 
   if (next.children && next.children.length > 0) {
@@ -69,13 +64,197 @@ function BoardShape({ shape }: { shape: ShapeInstruction }) {
   return <ShapeRenderer shape={prepared} />;
 }
 
+const BOX_PADDING_X = 14;
+const BOX_PADDING_Y = 9;
+
+function boxOf(shape: ShapeInstruction) {
+  return {
+    x: ((shape.x1 ?? 0) + (shape.x2 ?? 0)) / 2,
+    y: ((shape.y1 ?? 0) + (shape.y2 ?? 0)) / 2,
+    w: Math.abs((shape.x2 ?? 0) - (shape.x1 ?? 0)),
+    h: Math.abs((shape.y2 ?? 0) - (shape.y1 ?? 0)),
+  };
+}
+
+function pointOf(shape: ShapeInstruction) {
+  return { x: shape.x1 ?? 0, y: shape.y1 ?? 0 };
+}
+
+function textWidth(text: string, fontSize: number) {
+  return Math.max(1, text.trim().length) * fontSize * 0.5;
+}
+
+// Where a ray from the box centre towards a point leaves the box.
+function edgePoint(box: { x: number; y: number; w: number; h: number }, towards: { x: number; y: number }) {
+  const dx = towards.x - box.x;
+  const dy = towards.y - box.y;
+
+  if (dx === 0 && dy === 0) {
+    return { x: box.x, y: box.y };
+  }
+
+  const halfW = Math.max(box.w / 2, 1);
+  const halfH = Math.max(box.h / 2, 1);
+  const scale = Math.min(
+    dx === 0 ? Infinity : halfW / Math.abs(dx),
+    dy === 0 ? Infinity : halfH / Math.abs(dy)
+  );
+
+  return { x: box.x + dx * scale, y: box.y + dy * scale };
+}
+
+// The lesson plan comes from the model, so the board tidies it before drawing:
+// duplicate boxes collapse, every box fits the words it holds, words sit
+// centred inside their box, and connectors meet the box edge with a real head.
+function layoutStep(shapes: ShapeInstruction[]): ShapeInstruction[] {
+  const texts = shapes.filter(
+    (shape) => shape.kind === 'text' && (shape.text || '').trim().length > 0
+  );
+  const rects = shapes.filter((shape) => shape.kind === 'rect');
+  const rest = shapes.filter(
+    (shape) => shape.kind !== 'text' && shape.kind !== 'rect'
+  );
+
+  const boxes: ShapeInstruction[] = [];
+
+  rects.forEach((rect) => {
+    const centre = boxOf(rect);
+    const twin = boxes.some((other) => {
+      const otherCentre = boxOf(other);
+      return Math.hypot(otherCentre.x - centre.x, otherCentre.y - centre.y) < 26;
+    });
+
+    if (!twin) {
+      boxes.push({ ...rect });
+    }
+  });
+
+  const laid: ShapeInstruction[] = [...rest];
+  const placed: ShapeInstruction[] = [];
+  const usedTexts = new Set<ShapeInstruction>();
+
+  boxes.forEach((box) => {
+    const centre = boxOf(box);
+    let label: ShapeInstruction | null = null;
+    let closest = Infinity;
+
+    texts.forEach((text) => {
+      if (usedTexts.has(text)) return;
+
+      const point = pointOf(text);
+      const distance = Math.hypot(point.x - centre.x, point.y - centre.y);
+
+      if (distance < closest) {
+        closest = distance;
+        label = text;
+      }
+    });
+
+    if (!label || closest > 150) return;
+
+    const text = label as ShapeInstruction;
+    usedTexts.add(text);
+
+    const fontSize = text.fontSize ?? 22;
+    const width = textWidth(text.text || '', fontSize) + BOX_PADDING_X * 2;
+    const height = fontSize * 1.7 + BOX_PADDING_Y * 2;
+
+    placed.push({
+      ...box,
+      x1: centre.x - width / 2,
+      y1: centre.y - height / 2,
+      x2: centre.x + width / 2,
+      y2: centre.y + height / 2,
+      fillOpacity: box.fillOpacity ?? 0.1,
+    });
+
+    laid.push({
+      ...text,
+      textAnchor: 'middle',
+      x1: centre.x,
+      y1: centre.y + fontSize * 0.34,
+    });
+  });
+
+  texts.forEach((text) => {
+    if (!usedTexts.has(text)) laid.push(text);
+  });
+
+  laid.push(...placed);
+
+  // Connectors: start and end on the edge of the boxes they join, and carry a
+  // visible head so the direction of the idea is obvious.
+  const finished: ShapeInstruction[] = [];
+
+  laid.forEach((shape) => {
+    if (shape.kind !== 'line' || placed.length === 0) {
+      finished.push(shape);
+      return;
+    }
+
+    const start = { x: shape.x1 ?? 0, y: shape.y1 ?? 0 };
+    const end = { x: shape.x2 ?? 0, y: shape.y2 ?? 0 };
+
+    const nearest = (point: { x: number; y: number }) =>
+      placed.reduce<{ box: ShapeInstruction; distance: number } | null>((best, box) => {
+        const centre = boxOf(box);
+        const distance = Math.hypot(centre.x - point.x, centre.y - point.y);
+
+        if (distance > 150) return best;
+        if (!best || distance < best.distance) return { box, distance };
+        return best;
+      }, null);
+
+    const fromBox = nearest(start);
+    const toBox = nearest(end);
+
+    const from = fromBox ? edgePoint(boxOf(fromBox.box), end) : start;
+    const to = toBox ? edgePoint(boxOf(toBox.box), from) : end;
+
+    finished.push({ ...shape, x1: from.x, y1: from.y, x2: to.x, y2: to.y });
+
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+
+    if (length < 12) return;
+
+    const angle = Math.atan2(dy, dx);
+    const head = 12;
+
+    [angle + 2.6, angle - 2.6].forEach((wing) => {
+      finished.push({
+        kind: 'line',
+        color: shape.color,
+        strokeWidth: shape.strokeWidth ?? 3,
+        lineCap: 'round',
+        x1: to.x,
+        y1: to.y,
+        x2: to.x + Math.cos(wing) * head,
+        y2: to.y + Math.sin(wing) * head,
+      });
+    });
+  });
+
+  return finished;
+}
+
 export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
-  const hasSteps = steps.length > 0;
+  const laidOutSteps = useMemo(
+    () =>
+      steps.map((step) => ({
+        ...step,
+        shapes: layoutStep(step.shapes ?? []),
+      })),
+    [steps]
+  );
+
+  const hasSteps = laidOutSteps.length > 0;
   const activeIndex = hasSteps
-    ? Math.max(0, Math.min(stepIndex, steps.length - 1))
+    ? Math.max(0, Math.min(stepIndex, laidOutSteps.length - 1))
     : 0;
-  const visibleSteps = hasSteps ? steps.slice(0, activeIndex + 1) : [];
-  const currentStep = hasSteps ? steps[activeIndex] : null;
+  const visibleSteps = hasSteps ? laidOutSteps.slice(0, activeIndex + 1) : [];
+  const currentStep = hasSteps ? laidOutSteps[activeIndex] : null;
 
   return (
     <div
@@ -203,7 +382,7 @@ export function LiveBoard({ steps, stepIndex, className }: LiveBoardProps) {
 
         {hasSteps && (
           <div className="absolute left-3 top-3 flex gap-1.5 rounded-full bg-white/90 px-2 py-2 shadow-sm">
-            {steps.map((step, index) => (
+            {laidOutSteps.map((step, index) => (
               <div
                 key={step.id || index}
                 className={cn(
