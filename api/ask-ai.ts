@@ -697,28 +697,97 @@ ${lesson.content || 'لا يوجد محتوى نصي مسجل لهذا الدر�
     .join('\n\n');
 }
 
+// The provider tells us when it will have room again, and its answer is longer
+// than a token wait: the free tier reports 11-17s, so a 5s retry only burns the
+// one attempt we get. The hint is honoured up to the ceiling below, and a
+// Retry-After header wins over the message when it is present.
+const MAX_RETRY_WAIT_MS = 22000;
+
 function getRetryDelay(
   errorData: any,
-  attempt: number
+  attempt: number,
+  retryAfterHeader?: string | null
 ): number {
+  const header = Number(retryAfterHeader);
+
+  if (Number.isFinite(header) && header > 0) {
+    return Math.min(header * 1000 + 300, MAX_RETRY_WAIT_MS);
+  }
+
   const message = errorData?.error?.message || '';
 
   const match = String(message).match(
-    /try again in ([\d.]+)s/i
+    /try again in ([\d.]+)\s*(ms|s)/i
   );
 
   if (match) {
-    const seconds = Number(match[1]);
+    const value = Number(match[1]);
+    const milliseconds = match[2].toLowerCase() === 'ms' ? value : value * 1000;
 
-    if (Number.isFinite(seconds)) {
-      return Math.min(
-        Math.max(seconds * 1000 + 300, 1000),
-        5000
-      );
+    if (Number.isFinite(milliseconds)) {
+      return Math.min(Math.max(milliseconds + 500, 1000), MAX_RETRY_WAIT_MS);
     }
   }
 
-  return attempt === 0 ? 2000 : 4000;
+  // No hint: back off, but still inside the provider's window.
+  return Math.min(3000 * (attempt + 1), MAX_RETRY_WAIT_MS);
+}
+
+// One request at a time per warm instance, and never more than the plan's
+// tokens-per-minute budget in any rolling minute. Two students asking at once
+// used to arrive as one burst that tripped the limit for both of them; now the
+// second request waits its turn instead of being refused.
+const GROQ_TPM_LIMIT = Math.max(1000, Number(process.env.GROQ_TPM_LIMIT) || 8000);
+const TPM_WINDOW_MS = 60_000;
+const QUEUE_MAX_WAIT_MS = 25_000;
+
+type Spend = { at: number; tokens: number };
+
+const recentSpend: Spend[] = [];
+let queue: Promise<void> = Promise.resolve();
+
+// Arabic text runs close to three characters per token; rounding up here keeps
+// the budget on the safe side of the real count.
+function estimateTokens(messages: Array<{ role: string; content: string }>): number {
+  const characters = messages.reduce((sum, message) => sum + (message.content?.length || 0), 0);
+
+  return Math.ceil(characters / 3) + MAX_COMPLETION_TOKENS;
+}
+
+function spentInWindow(now: number): number {
+  while (recentSpend.length > 0 && now - recentSpend[0].at > TPM_WINDOW_MS) {
+    recentSpend.shift();
+  }
+
+  return recentSpend.reduce((sum, entry) => sum + entry.tokens, 0);
+}
+
+// Waits until this request fits in the minute's budget, or gives up waiting
+// after QUEUE_MAX_WAIT_MS and lets the provider decide.
+async function waitForRoom(tokens: number): Promise<void> {
+  const startedAt = Date.now();
+
+  for (;;) {
+    const now = Date.now();
+    const spent = spentInWindow(now);
+
+    if (spent + tokens <= GROQ_TPM_LIMIT) return;
+
+    const oldest = recentSpend[0];
+
+    if (!oldest) return;
+
+    const freeAt = oldest.at + TPM_WINDOW_MS;
+    const waitFor = Math.max(500, freeAt - now);
+
+    if (now - startedAt + waitFor > QUEUE_MAX_WAIT_MS) return;
+
+    await wait(waitFor);
+  }
+}
+
+function recordSpend(tokens: number): void {
+  recentSpend.push({ at: Date.now(), tokens });
 }
 
 function wait(milliseconds: number): Promise<void> {
@@ -734,9 +803,38 @@ async function requestGroq(
     content: string;
   }>
 ): Promise<any> {
-  const maxAttempts = 2;
+  const maxAttempts = 3;
+  const estimate = estimateTokens(messages);
 
+  // Join the queue: nothing leaves this instance until the request ahead of it
+  // has finished and the minute's budget has room for this one.
+  const previous = queue;
+  let release: () => void = () => undefined;
+
+  queue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+
+  try {
+    return await requestGroqWithRetry(apiKey, messages, maxAttempts, estimate);
+  } finally {
+    release();
+  }
+}
+
+async function requestGroqWithRetry(
+  apiKey: string,
+  messages: Array<{
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+  }>,
+  maxAttempts: number,
+  estimate: number
+): Promise<any> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    await waitForRoom(estimate);
     const response = await fetch(
       'https://api.groq.com/openai/v1/chat/completions',
       {
@@ -759,10 +857,12 @@ async function requestGroq(
     );
 
     if (response.ok) {
-      return {
-        success: true,
-        data: await response.json(),
-      };
+      const data = await response.json();
+      const used = Number(data?.usage?.total_tokens) || estimate;
+
+      recordSpend(used);
+
+      return { success: true, data };
     }
 
     const errorData = await response.json().catch(() => null);
@@ -774,7 +874,11 @@ async function requestGroq(
     );
 
     if (response.status === 429 && attempt < maxAttempts - 1) {
-      const delay = getRetryDelay(errorData, attempt);
+      const delay = getRetryDelay(errorData, attempt, response.headers.get('retry-after'));
+
+      // The refused request still occupies the provider's window; count it so
+      // the next attempt waits for real room instead of guessing.
+      recordSpend(estimate);
 
       console.log(
         `Groq rate limit reached. Retrying after ${delay}ms`
