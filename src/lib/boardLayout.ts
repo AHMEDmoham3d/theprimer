@@ -45,7 +45,8 @@ function buildRows(blocks: BoardBlock[]): Row[] {
     if (block.kind === 'arrow') return;
 
     if (block.kind === 'box') {
-      pending.push(block);
+      // A box with no words is never drawn.
+      if ((block.text || '').trim()) pending.push(block);
       return;
     }
 
@@ -107,9 +108,8 @@ export function blocksToShapes(blocks: BoardBlock[]): ShapeInstruction[] {
         color: INK,
         text: (block.text || '').trim(),
         fontSize,
-        // Arabic runs right to left, so "start" is the right edge.
-        textAnchor: 'start',
-        x1: BOARD_W - MARGIN,
+        textAnchor: 'middle',
+        x1: BOARD_W / 2,
         y1: cursor + height / 2 + fontSize * 0.35,
       });
     }
