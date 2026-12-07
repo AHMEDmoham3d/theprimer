@@ -114,6 +114,37 @@ function Preview() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<Preview />);
 
+// Export check: ?csv=1 clicks the page's own "تنزيل CSV" button and parks the
+// file it produces in the DOM, so the exported text can be read back verbatim.
+if (new URLSearchParams(window.location.search).get('csv') === '1') {
+  URL.createObjectURL = ((original) => (blob: Blob) => {
+    blob.arrayBuffer().then((buffer) => {
+      const bytes = Array.from(new Uint8Array(buffer).slice(0, 3))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      document.documentElement.dataset.firstBytes = bytes;
+    });
+    blob.text().then((text) => {
+      const pre = document.createElement('pre');
+      pre.id = 'csv-out';
+      pre.textContent = text;
+      pre.dataset.firstCode = String(text.charCodeAt(0));
+      document.body.appendChild(pre);
+      document.title = 'CSV_READY';
+    });
+    return original.call(URL, blob);
+  })(URL.createObjectURL);
+
+  URL.revokeObjectURL = () => undefined;
+
+  setTimeout(() => {
+    const button = Array.from(document.querySelectorAll('button')).find((b) =>
+      /تنزيل CSV/.test(b.innerText || '')
+    );
+    if (button) button.click();
+  }, 3500);
+}
+
 // Screenshot helper: ?y=<px> scrolls to that offset once the data has loaded.
 const targetY = Number(new URLSearchParams(window.location.search).get('y') || 0);
 if (targetY > 0) {

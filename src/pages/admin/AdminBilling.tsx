@@ -190,16 +190,38 @@ export function AdminBilling(_props: AdminPageProps) {
     <div className="billing-page space-y-5">
       <style>{`
         @media print {
-          body { background: #fff !important; }
+          /* The app around the page is dark; a printed invoice has to be white,
+             and the table has to fit the paper instead of running off it. */
+          html, body, body div, body main, body header, body nav, body aside {
+            background: #fff !important;
+          }
+          /* Chrome drops background paint in print by default, which emptied the
+             daily bars and flattened the verdict chips. */
+          .billing-page,
+          .billing-page * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
           .no-print { display: none !important; }
           .billing-page { color: #111 !important; }
           .billing-page .print-surface { background: #fff !important; border-color: #d4d4d4 !important; }
           .billing-page .print-ink { color: #111 !important; }
           .billing-page .print-muted { color: #555 !important; }
           .billing-page .print-accent { color: #1d4ed8 !important; }
-          .billing-page table { page-break-inside: auto; }
+          .billing-page .overflow-x-auto { overflow: visible !important; }
+          .billing-page table { min-width: 0 !important; width: 100% !important; font-size: 8px !important; }
+          .billing-page table th, .billing-page table td { padding: 2px 3px !important; }
+          .billing-page .truncate {
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+          }
+          /* A long unbreakable name overflowed its cell into the next column. */
+          .billing-page table th,
+          .billing-page table td { overflow-wrap: anywhere; word-break: break-word; }
+          .billing-page thead { display: table-header-group; }
           .billing-page tr { page-break-inside: avoid; }
-          @page { size: A4; margin: 12mm; }
+          @page { size: A4; margin: 10mm; }
         }
       `}</style>
 
@@ -482,11 +504,25 @@ export function AdminBilling(_props: AdminPageProps) {
               {days.map((day) => (
                 <div key={day.key} className="flex flex-1 flex-col items-center gap-1">
                   <div className="flex w-full items-end justify-center" style={{ height: '110px' }}>
-                    <div
-                      className="w-full max-w-[34px] rounded-t bg-gradient-to-t from-emerald-600 to-emerald-400"
-                      style={{ height: `${Math.max(peakDay > 0 ? (day.recorded / peakDay) * 100 : 0, 3)}%` }}
-                      title={`${day.label}: ${money(day.recorded)} — ${day.count} طلب`}
-                    />
+                    <svg
+                      width="34"
+                      height="110"
+                      viewBox="0 0 34 110"
+                      role="img"
+                      aria-label={`${day.label}: ${money(day.recorded)}`}
+                      className="w-full max-w-[34px]"
+                    >
+                      <rect
+                        x="0"
+                        y={110 - Math.max((peakDay > 0 ? day.recorded / peakDay : 0) * 110, 3)}
+                        width="34"
+                        height={Math.max((peakDay > 0 ? day.recorded / peakDay : 0) * 110, 3)}
+                        rx="3"
+                        fill="#10b981"
+                      >
+                        <title>{`${day.label}: ${money(day.recorded)} — ${day.count} طلب`}</title>
+                      </rect>
+                    </svg>
                   </div>
                   <span className="font-mono text-[9px] text-neutral-500">{day.key.slice(5)}</span>
                 </div>
