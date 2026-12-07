@@ -238,7 +238,7 @@ export function toCsv(rows: BillingRow[], rate: PublishedRate = CHAT_RATE): stri
     'student_name',
     'student_id',
     'interaction_type',
-    'lesson',
+    'subject',
     'model',
     'tokens_total',
     'cost_recorded_usd',
