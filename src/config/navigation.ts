@@ -42,7 +42,6 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
     { id: 'chat', label: 'مدرّسي الشخصي', icon: MessageSquare },
     { id: 'sessions', label: 'الجلسات', icon: Calendar },
     { id: 'exams', label: 'الامتحانات', icon: ClipboardCheck },
-    { id: 'paper-exams', label: 'تصحيح الورقي', icon: ScanLine },
     { id: 'progress', label: 'تقدمي', icon: TrendingUp },
   ],
   teacher: [
@@ -69,6 +68,7 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
     { id: 'teachers', label: 'المدرّسين', icon: GraduationCap },
     { id: 'content', label: 'المحتوى', icon: BookOpen },
     { id: 'exams', label: 'الامتحانات', icon: ClipboardCheck },
+    { id: 'paper-exams', label: 'تصحيح الورقي', icon: ScanLine },
     { id: 'whatsapp', label: 'واتساب', icon: MessageCircle },
     { id: 'ai-templates', label: 'ردود الذكاء', icon: Bot },
     { id: 'student-chats', label: 'محادثات الطلاب', icon: MessageSquare },
