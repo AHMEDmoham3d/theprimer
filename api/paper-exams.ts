@@ -813,6 +813,12 @@ export default async function handler(
 
       if (saveError) throw new Error('مش قادر أحفظ التصحيح المقترح.');
 
+      // One line per graded paper, so the runtime log names the model that
+      // actually answered instead of leaving us to guess the id.
+      console.log(
+        `[paper-exams] graded ${submission.id} with model ${usedModel}`
+      );
+
       return res.status(200).json({
         submission_id: submission.id,
         proposed,

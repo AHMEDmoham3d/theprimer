@@ -67,6 +67,7 @@ type ReviewState = {
     note: string;
   }[];
   locked: boolean;
+  model: string | null;
 };
 
 const emptyRow = (index: number): KeyRow => ({
@@ -100,16 +101,20 @@ export function AdminPaperExams(_props: AdminPageProps) {
   const [uploading, setUploading] = useState(false);
   const [review, setReview] = useState<ReviewState | null>(null);
 
-  const loadExams = async () => {
-    setLoading(true);
-    setError('');
+  // A silent refresh keeps the card counters honest after an upload, a delete
+  // or a confirm, without blanking the list while it reloads.
+  const loadExams = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const result = await listPaperExams();
       setExams(result.exams || []);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'تعذّر تحميل الامتحانات.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -248,6 +253,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       );
 
       await openExam(detail.exam.id);
+      await loadExams(true);
       const refreshed = await getPaperExam(detail.exam.id);
       const target = refreshed.submissions.find(
         row => row.id === created.submission_id
@@ -256,6 +262,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'تعذّر رفع الورقة.');
       await openExam(detail.exam.id);
+      await loadExams(true);
     } finally {
       setUploading(false);
     }
@@ -286,6 +293,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       pages: submission.pages,
       answers: source,
       locked: submission.status === 'confirmed',
+      model: submission.model ?? null,
     });
   };
 
@@ -334,6 +342,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       setNotice(`الدرجة اتعمدت: ${result.score} من ${result.max}.`);
       setReview(null);
       await openExam(detail.exam.id);
+      await loadExams(true);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'تعذّر اعتماد الدرجة.');
     } finally {
@@ -365,6 +374,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       await deletePaperSubmission(submissionId);
       if (review?.submissionId === submissionId) setReview(null);
       await openExam(detail.exam.id);
+      await loadExams(true);
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : 'تعذّر حذف الورقة.');
     }
@@ -844,8 +854,13 @@ export function AdminPaperExams(_props: AdminPageProps) {
                   <FileImage size={16} />
                   مراجعة ورقة {review.studentName || 'طالب بدون اسم'}
                 </div>
-                <div className="text-sm text-white/70">
+                <div className="text-right text-sm text-white/70">
                   المجموع: <span className="font-bold text-white">{reviewTotal}</span> من {reviewMax}
+                  {review.model && (
+                    <div className="mt-1 text-[11px] text-white/30">
+                      قُرئت بواسطة {review.model}
+                    </div>
+                  )}
                 </div>
               </div>
 
