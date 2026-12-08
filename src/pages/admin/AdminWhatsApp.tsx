@@ -64,7 +64,7 @@ export function AdminWhatsApp(_: AdminPageProps) {
       recipient_phone: phone,
       recipient_name: name,
       recipient_email: email,
-      content: `رسالة تجريبية من The Primer إلى ${name}`,
+      content: `رسالة تجريبية من Your prime إلى ${name}`,
       trigger_type: 'welcome',
       company_sending_number: companyNumber,
     });

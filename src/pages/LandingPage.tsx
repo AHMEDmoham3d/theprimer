@@ -148,6 +148,12 @@ export function LandingPage({ onEnter }: LandingPageProps) {
               <p className={cn('mt-6 max-w-lg text-lg leading-relaxed', subtleText)}>
                 {t.heroSubtitle}
               </p>
+              <div className="mt-4 flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span className={cn('text-sm font-semibold tracking-wide', isDark ? 'text-emerald-400' : 'text-emerald-700')}>
+                  {t.appTagline}
+                </span>
+              </div>
               <div className="mt-8 flex flex-wrap gap-3">
                 <button onClick={() => onEnter('student')} className="btn-primary">
                   <PlayCircle size={18} /> {t.tryTwoWeeks}
@@ -203,7 +209,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                 {/* AI proactive message bubble */}
                 <div className={cn('absolute -top-6 -right-4 hidden rounded-2xl border px-4 py-3 shadow-xl sm:block animate-fade-in-up max-w-[220px]', borderCard, cardBg)} style={{ animationDelay: '0.6s' }}>
                   <div className="flex items-start gap-2">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-black text-xs font-bold">P</div>
+                    <Logo size={28} className="shrink-0" />
                     <div>
                       <p className={cn('text-[11px] leading-relaxed', subtleText)}>
                         {isAr ? 'محتاج مساعدة في cos؟ خليني أرسمهولك الآن 📐' : 'Need help with cos? Let me draw it for you 📐'}
@@ -290,7 +296,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
           <div className="mb-14 text-center">
             <div className={cn('mb-4 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs', isDark ? 'border-emerald-500/20 bg-emerald-500/5 text-emerald-300' : 'border-emerald-600/20 bg-emerald-50 text-emerald-700')}>
               <Target size={14} />
-              {isAr ? 'ليه The Primer مش مدرّس تقليدي' : 'Why The Primer is not a traditional tutor'}
+              {isAr ? 'ليه Your prime مش مدرّس تقليدي' : 'Why Your prime is not a traditional tutor'}
             </div>
             <h2 className="text-3xl font-bold md:text-4xl">{isAr ? 'ليه تذاكر معانا؟' : 'Why study with us?'}</h2>
             <p className={cn('mt-4 max-w-2xl mx-auto leading-relaxed', subtleText)}>

@@ -43,7 +43,7 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
             <Card>
               <h3 className="mb-4 font-bold text-white">الإعدادات العامة</h3>
               <div className="space-y-4">
-                <Field label="اسم الشركة" value="The Primer" />
+                <Field label="اسم الشركة" value="Your prime" />
                 <Field label="البريد الرسمي" value="info@theprimer.edu" />
                 <Field label="رقم الهاتف" value="0100-123-4567" />
                 <Field label="العنوان" value="القاهرة، مصر" />

@@ -24,6 +24,7 @@ import { ParentReports } from '@/pages/parent/ParentReports';
 import { ParentBilling } from '@/pages/parent/ParentBilling';
 
 import { LegalPage } from '@/pages/LegalPage';
+import TrialSession from '@/pages/TrialSession';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
@@ -44,6 +45,7 @@ import { AdminSubscriptions } from '@/pages/admin/AdminSubscriptions';
 import { AdminApiUsage } from '@/pages/admin/AdminApiUsage';
 import { AdminExams } from '@/pages/admin/AdminExams';
 import { AdminPaperExams } from '@/pages/admin/AdminPaperExams';
+import AdminTrials from '@/pages/admin/AdminTrials';
 
 import { SchoolPortalDashboard } from '@/pages/school/SchoolPortalDashboard';
 import { SchoolPortalStudents } from '@/pages/school/SchoolPortalStudents';
@@ -183,6 +185,11 @@ function MainApp() {
   const goLanding = () => {
     setAppState('landing');
   };
+
+  // Public single-use trial lesson page (/trial?t=...). No shell, no auth.
+  if (window.location.pathname === '/trial' || window.location.pathname === '/trial/') {
+    return <TrialSession />;
+  }
 
   // Admin access verification screen.
   if (appState === 'admin-checking') {
@@ -402,6 +409,9 @@ function renderPage(
 
       case 'paper-exams':
         return <AdminPaperExams onNavigate={onNavigate} />;
+
+      case 'trial':
+        return <AdminTrials onNavigate={onNavigate} />;
 
       case 'whatsapp':
         return <AdminWhatsApp onNavigate={onNavigate} />;

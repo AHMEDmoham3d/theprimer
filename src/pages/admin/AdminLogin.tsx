@@ -90,7 +90,7 @@ export function AdminLogin({
         </div>
 
         <h1 className="text-2xl font-bold">
-          دخول إدارة The Primer
+          دخول إدارة Your prime
         </h1>
 
         <p className="mt-2 text-sm leading-6 text-neutral-400">

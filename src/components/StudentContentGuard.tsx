@@ -128,7 +128,7 @@ export function StudentContentGuard({
 
           <p className="text-sm leading-7 text-neutral-400">
             تم إيقاف صلاحية الوصول إلى المحتوى التعليمي
-            لهذا الحساب بواسطة إدارة The Primer.
+            لهذا الحساب بواسطة إدارة Your prime.
             برجاء التواصل مع الإدارة لمعرفة التفاصيل.
           </p>
 

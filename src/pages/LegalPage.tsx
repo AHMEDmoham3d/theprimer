@@ -19,7 +19,7 @@ const CONTENT: Record<Kind, { title: string; sections: { h: string; p: string }[
     title: 'الشروط والأحكام',
     sections: [
       { h: 'مسودة للمراجعة', p: 'هذه الصفحة مسودة تعريفية وليست استشارة قانونية. هتتراجع مع محامي قبل الإطلاق التجاري.' },
-      { h: 'طبيعة الخدمة', p: 'The Primer مدرّس ذكي مساعد للمذاكرة. بيستخدم الذكاء الاصطناعي، وممكن يغلط. الإجابات مش بديل عن المدرس أو الكتاب المدرسي.' },
+      { h: 'طبيعة الخدمة', p: 'Your prime مدرّس ذكي مساعد للمذاكرة. بيستخدم الذكاء الاصطناعي، وممكن يغلط. الإجابات مش بديل عن المدرس أو الكتاب المدرسي.' },
       { h: 'الاستخدام', p: 'الحساب للطالب المسجّل فقط. ممنوع مشاركة الحساب أو استخدام الخدمة بطريقة تضر بالمنصة أو بغيرك.' },
       { h: 'الاشتراك والدفع', p: 'تفاصيل الأسعار والتجربة المجانية بتتعرض قبل الاشتراك، ومفيش خصم بدون موافقة ولي الأمر.' },
       { h: 'التعديلات', p: 'ممكن نعدّل الشروط، وهنعرض التعديل قبل ما يسري.' },
@@ -34,7 +34,7 @@ export function LegalPage({ kind }: { kind: Kind }) {
       <div className="mx-auto max-w-3xl px-4 py-10">
         <a href="/" className="mb-8 flex items-center gap-2.5">
           <Logo size={32} />
-          <span className="font-bold">The Primer</span>
+          <span className="font-bold">Your prime</span>
         </a>
         <h1 className="mb-6 text-3xl font-bold">{c.title}</h1>
         {c.sections.map((s) => (

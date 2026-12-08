@@ -331,8 +331,8 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
               <div className="rounded-2xl rounded-tr-sm border border-[#2a2a2a] bg-[#141414] p-4">
                 <p className="text-sm text-neutral-200 leading-relaxed">
                   {lang === 'ar'
-                    ? 'أهلاً بيك! أنا The Primer — مدرّسك الشخصي الذكي. عشان أقدر أساعدك صح، محتاج أعرف إنت مين. اختار اللي يناسبك تحت.'
-                    : "Welcome! I'm The Primer — your personal AI tutor. To help you the right way, I need to know who you are. Choose what fits you below."}
+                    ? 'أهلاً بيك! أنا Your prime — مدرّسك الشخصي الذكي. عشان أقدر أساعدك صح، محتاج أعرف إنت مين. اختار اللي يناسبك تحت.'
+                    : "Welcome! I'm Your prime — your personal AI tutor. To help you the right way, I need to know who you are. Choose what fits you below."}
                 </p>
               </div>
             </div>

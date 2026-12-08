@@ -184,8 +184,8 @@ export interface Translations {
 }
 
 const ar: Translations = {
-  appName: 'The Primer',
-  appTagline: 'نظام التعليم الذكي',
+  appName: 'Your prime',
+  appTagline: 'من الفهم للدرجة',
   startNow: 'ابدأ الآن',
   tryFree: 'جرّب مجاناً',
   adminPanel: 'لوحة تحكم المدير',
@@ -204,7 +204,7 @@ const ar: Translations = {
   submit: 'إرسال',
 
   portalTitle: 'بوابة الدخول الذكية',
-  portalSubtitle: 'The Primer — نظام التعليم الذكي',
+  portalSubtitle: 'Your prime — من الفهم للدرجة',
   portalIdentify: 'إنت إيه؟ اختار عشان نوصلك لمكانك الصح',
   newStudent: 'طالب جديد',
   newStudentDesc: 'سجّل بياناتك وابدأ مذاكرة فوراً',
@@ -253,7 +253,7 @@ const ar: Translations = {
   activeStudents: 'طالب نشط',
   schools: 'مدارس',
   whyNotChatGPT: 'ليه مش مجرد ChatGPT؟',
-  whyNotChatGPTDesc: 'الفرق الجوهري: The Primer بيبادر هو، بيتذكر تاريخك، وبيشرح على سبورة تفاعلية خطوة بخطوة',
+  whyNotChatGPTDesc: 'الفرق الجوهري: Your prime بيبادر هو، بيتذكر تاريخك، وبيشرح على سبورة تفاعلية خطوة بخطوة',
   featureProactive: 'بيبادر هو',
   featureProactiveDesc: 'مش بننتظر الطالب يجيله. النظام بيرسل رسائل، بيقترح جلسات، ولاحظ التراجع والتقدم.',
   featureWhiteboard: 'سبورة تفاعلية',
@@ -358,8 +358,8 @@ const ar: Translations = {
 };
 
 const en: Translations = {
-  appName: 'The Primer',
-  appTagline: 'Smart Education System',
+  appName: 'Your prime',
+  appTagline: 'From understanding to the grade',
   startNow: 'Start Now',
   tryFree: 'Try Free',
   adminPanel: 'Admin Dashboard',
@@ -378,7 +378,7 @@ const en: Translations = {
   submit: 'Submit',
 
   portalTitle: 'Smart Login Portal',
-  portalSubtitle: 'The Primer — Smart Education System',
+  portalSubtitle: 'Your prime — From understanding to the grade',
   portalIdentify: 'Who are you? Choose to get to the right place',
   newStudent: 'New Student',
   newStudentDesc: 'Register your info and start studying instantly',
@@ -427,7 +427,7 @@ const en: Translations = {
   activeStudents: 'Active Students',
   schools: 'Schools',
   whyNotChatGPT: 'Why not just ChatGPT?',
-  whyNotChatGPTDesc: 'The core difference: The Primer proactively reaches out, remembers your history, and explains on an interactive whiteboard step by step',
+  whyNotChatGPTDesc: 'The core difference: Your prime proactively reaches out, remembers your history, and explains on an interactive whiteboard step by step',
   featureProactive: 'Proactive',
   featureProactiveDesc: 'We don\'t wait for the student to come. The system sends messages, suggests sessions, and notices progress and setbacks.',
   featureWhiteboard: 'Interactive Whiteboard',
