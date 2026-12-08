@@ -10,6 +10,7 @@ import {
   BarChart3,
   Wallet,
   Receipt,
+  ScanLine,
   Settings,
   FileText,
   Brain,
@@ -41,6 +42,7 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
     { id: 'chat', label: 'مدرّسي الشخصي', icon: MessageSquare },
     { id: 'sessions', label: 'الجلسات', icon: Calendar },
     { id: 'exams', label: 'الامتحانات', icon: ClipboardCheck },
+    { id: 'paper-exams', label: 'تصحيح الورقي', icon: ScanLine },
     { id: 'progress', label: 'تقدمي', icon: TrendingUp },
   ],
   teacher: [

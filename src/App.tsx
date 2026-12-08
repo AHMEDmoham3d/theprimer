@@ -43,6 +43,7 @@ import { AdminSummerCourses } from '@/pages/admin/AdminSummerCourses';
 import { AdminSubscriptions } from '@/pages/admin/AdminSubscriptions';
 import { AdminApiUsage } from '@/pages/admin/AdminApiUsage';
 import { AdminExams } from '@/pages/admin/AdminExams';
+import { AdminPaperExams } from '@/pages/admin/AdminPaperExams';
 
 import { SchoolPortalDashboard } from '@/pages/school/SchoolPortalDashboard';
 import { SchoolPortalStudents } from '@/pages/school/SchoolPortalStudents';
@@ -398,6 +399,9 @@ function renderPage(
 
       case 'exams':
         return <AdminExams onNavigate={onNavigate} />;
+
+      case 'paper-exams':
+        return <AdminPaperExams onNavigate={onNavigate} />;
 
       case 'whatsapp':
         return <AdminWhatsApp onNavigate={onNavigate} />;
