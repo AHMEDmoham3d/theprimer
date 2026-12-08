@@ -16,7 +16,12 @@ const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 // The vision model is read from the environment because model ids move; the
 // fallbacks are tried in order and the model that answered is stored on the
 // submission so a mark can always be traced back to what read the paper.
+// Ordered so the newest ids this project is most likely to have are tried
+// first. A 404 moves to the next id; the ids that were tried are kept in the
+// error so a first failed run says exactly what to set GEMINI_VISION_MODEL to.
 const VISION_MODEL_FALLBACKS = [
+  'gemini-3.8-flash',
+  'gemini-3-flash',
   'gemini-2.5-flash',
   'gemini-2.0-flash',
   'gemini-flash-latest',
@@ -288,8 +293,10 @@ async function callVision(
   const models = [preferred, ...VISION_MODEL_FALLBACKS].filter(Boolean);
 
   let lastError = '';
+  const tried: string[] = [];
 
   for (const model of models) {
+    tried.push(model);
     const body = {
       contents: [
         {
@@ -354,7 +361,9 @@ async function callVision(
     }
   }
 
-  throw new Error(lastError || 'فشل قراءة الورقة.');
+  throw new Error(
+    `${lastError || 'فشل قراءة الورقة.'} (جرّبت: ${tried.join('، ')})`
+  );
 }
 
 async function signedPages(
