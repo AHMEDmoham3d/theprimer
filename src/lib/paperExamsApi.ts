@@ -160,14 +160,16 @@ export function deletePaperExam(examId: string) {
   });
 }
 
-// Phone photos are 3-6MB each and the API body limit is well under that, so
-// every image is resized in the browser before it is uploaded. 1600px on the
-// long side keeps handwriting readable for the model.
-export async function prepareImage(file: File): Promise<{
+export type PreparedPage = {
   mime: string;
   data: string;
   preview: string;
-}> {
+};
+
+// Phone photos are 3-6MB each and the API body limit is well under that, so
+// every image is resized in the browser before it is uploaded. 1600px on the
+// long side keeps handwriting readable for the model.
+export async function prepareImage(file: File): Promise<PreparedPage> {
   const bitmap = await createImageBitmap(file);
   const maxSide = 1600;
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
@@ -190,4 +192,72 @@ export async function prepareImage(file: File): Promise<{
   if (!data) throw new Error('الصورة فاضية. صوّرها تاني.');
 
   return { mime: 'image/jpeg', data, preview: dataUrl };
+}
+
+// Scanners write PDF by default, so a PDF is rasterised page by page in the
+// browser and each page becomes an ordinary image the rest of the pipeline
+// already understands. pdfjs is loaded only when a PDF is actually chosen.
+async function rasterisePdf(
+  file: File,
+  budget: number
+): Promise<{ pages: PreparedPage[]; skipped: number }> {
+  const pdfjs = await import('pdfjs-dist');
+  const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const task = pdfjs.getDocument({ data: bytes });
+  const doc = await task.promise;
+
+  try {
+    const count = Math.min(doc.numPages, Math.max(1, budget));
+    const pages: PreparedPage[] = [];
+
+    for (let index = 1; index <= count; index += 1) {
+      const page = await doc.getPage(index);
+      const base = page.getViewport({ scale: 1 });
+      const scale = Math.min(3, 1600 / Math.max(base.width, base.height));
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('المتصفح مش قادر يرسم صفحة الـPDF.');
+
+      const render = page.render as unknown as (params: {
+        canvasContext: CanvasRenderingContext2D;
+        viewport: unknown;
+      }) => { promise: Promise<void> };
+
+      await render.call(page, { canvasContext: context, viewport }).promise;
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const data = dataUrl.split(',')[1] || '';
+      if (!data) throw new Error(`صفحة ${index} من الـPDF طلعت فاضية.`);
+
+      pages.push({ mime: 'image/jpeg', data, preview: dataUrl });
+    }
+
+    return { pages, skipped: Math.max(0, doc.numPages - count) };
+  } finally {
+    await task.destroy();
+  }
+}
+
+// One entry point for whatever the admin picks: image files, PDFs, or both.
+export async function preparePages(
+  file: File,
+  remaining: number
+): Promise<{ pages: PreparedPage[]; skipped: number }> {
+  const isPdf =
+    file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+  if (isPdf) {
+    return rasterisePdf(file, remaining);
+  }
+
+  return { pages: [await prepareImage(file)], skipped: 0 };
 }

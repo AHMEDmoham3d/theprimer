@@ -238,7 +238,54 @@ function Shell() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<Shell />);
 
-setTimeout(() => {
+setTimeout(async () => {
+  if (view === 'pdf') {
+    const cards = Array.from(document.querySelectorAll('.card-base'));
+    const examCard = cards.find(card =>
+      (card.textContent || '').includes('امتحان اللغة العربية')
+    );
+    examCard?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    setTimeout(async () => {
+      try {
+        document.title = 'pdf:fetching';
+        const response = await fetch('/sample-paper.pdf');
+        const blob = await response.blob();
+        document.title = `pdf:blob-${blob.size}`;
+        const file = new File([blob], 'scan.pdf', { type: 'application/pdf' });
+        const input = document.getElementById('paper-pages') as HTMLInputElement | null;
+        if (!input) {
+          document.title = 'pdf:no-input';
+          return;
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+
+        const started = Date.now();
+        const watch = window.setInterval(() => {
+          const label = document.getElementById('paper-pages')?.parentElement?.textContent || '';
+          const banner = document.body.textContent || '';
+
+          if (label.includes('صفحة جاهزة')) {
+            window.clearInterval(watch);
+            document.title = 'pdf:done';
+          } else if (banner.includes('مش مقروء') || banner.includes('مش قادر يرسم')) {
+            window.clearInterval(watch);
+            document.title = 'pdf:failed';
+          } else if (Date.now() - started > 45000) {
+            window.clearInterval(watch);
+            document.title = 'pdf:timeout';
+          }
+        }, 300);
+      } catch (error) {
+        document.title = `pdf:error-${String(error)}`;
+      }
+    }, 800);
+    return;
+  }
+
   if (view === 'create') {
     clickByText('امتحان جديد');
     return;

@@ -25,7 +25,7 @@ import {
   getPaperExam,
   gradePaperSubmission,
   listPaperExams,
-  prepareImage,
+  preparePages,
   type PaperAnswerKeyItem,
   type PaperExam,
   type PaperExamDetail,
@@ -188,16 +188,36 @@ export function AdminPaperExams(_props: AdminPageProps) {
     if (!list || list.length === 0) return;
     setError('');
     const prepared: { mime: string; data: string; preview: string }[] = [];
-    for (const file of Array.from(list).slice(0, 6)) {
+    let skipped = 0;
+    let unreadable = '';
+
+    for (const file of Array.from(list)) {
+      const remaining = 6 - prepared.length;
+      if (remaining <= 0) {
+        skipped += 1;
+        continue;
+      }
+
       try {
-        prepared.push(await prepareImage(file));
+        const result = await preparePages(file, remaining);
+        prepared.push(...result.pages);
+        skipped += result.skipped;
       } catch {
-        setError(
-          `الصورة "${file.name}" مش مقروءة. لو جاية من الآيفون حوّلها JPG من الإعدادات أو صوّرها تاني.`
-        );
+        unreadable = file.name;
       }
     }
+
     setFiles(prepared);
+
+    if (unreadable) {
+      setError(
+        `الملف "${unreadable}" مش مقروء. لو صورة من الآيفون حوّلها JPG، ولو PDF جرّب تصدّره من الاسكانر تاني.`
+      );
+    } else if (skipped > 0) {
+      setError(
+        `خدت أول 6 صفحات بس. فيه ${skipped} صفحة زيادة مش هتترفع، ارفعها في ورقة تانية لو محتاجها.`
+      );
+    }
   };
 
   const uploadAndGrade = async () => {
@@ -691,11 +711,11 @@ export function AdminPaperExams(_props: AdminPageProps) {
                 )}
               </div>
               <div className="block text-sm text-white/60">
-                صور الورقة (حتى 6 صفحات)
+                الورقة (صور أو PDF، حتى 6 صفحات)
                 <input
                   id="paper-pages"
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
                   multiple
                   onChange={event => void handleFiles(event.target.files)}
                   className="hidden"
@@ -706,15 +726,15 @@ export function AdminPaperExams(_props: AdminPageProps) {
                 >
                   <FileImage size={16} />
                   {files.length > 0
-                    ? `${files.length} صورة مختارة، دوس لتغييرها`
+                    ? `${files.length} صفحة جاهزة، دوس لتغييرها`
                     : 'اختار صور الورقة'}
                 </label>
               </div>
             </div>
 
             <p className="mt-2 text-xs text-white/40">
-              من الاسكانر اختار JPG أو PNG. من الموبايل صوّر الورقة على نور كافي وبخط واضح.
-              ملفات PDF لسه مش مدعومة، صدّرها صور الأول.
+              من الاسكانر اختار PDF أو JPG، والاتنين بيشتغلوا. من الموبايل صوّر الورقة على نور
+              كافي وبخط واضح. لو الـPDF فيه صفحات كتير، أول 6 صفحات هي اللي تترفع.
             </p>
 
             {files.length > 0 && (
