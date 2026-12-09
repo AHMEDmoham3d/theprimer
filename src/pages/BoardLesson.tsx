@@ -133,17 +133,14 @@ export default function BoardLesson() {
         const { data } = await supabase.auth.getSession();
         const token = data.session?.access_token;
 
-        if (!token) {
-          if (!cancelled) {
-            setError('سجّل دخول الإدارة الأول.');
-            setPhase('error');
-          }
-          return;
-        }
-
+        // The demo opens with no sign-in: without a session the server replays
+        // speech that was already spoken and never calls the provider.
         const response = await fetch('/api/board-lesson', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
           body: JSON.stringify({ topic: 'المثلث: الرؤوس والأضلاع ومجموع الزوايا' }),
         });
 
