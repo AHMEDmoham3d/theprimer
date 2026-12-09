@@ -1,6 +1,32 @@
 import { createClient } from '@supabase/supabase-js';
 
 import { recordUsage } from './_guard.js';
+import { createHash } from 'crypto';
+
+// The demo has to open for him on a preview link, with no admin sign-in and no
+// new provider spend. Audio is served from the same cache the tutor already
+// fills; a stranger's visit can only replay a line that was spoken before.
+function cacheKey(text: string) {
+  return createHash('sha256').update(`${TTS_MODEL}|${VOICE}|${text.trim()}`).digest('hex');
+}
+
+async function readCachedSpeech(text: string): Promise<string | null> {
+  try {
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) return null;
+    const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data } = await client
+      .from('tts_audio_cache')
+      .select('audio_base64')
+      .eq('id', cacheKey(text))
+      .maybeSingle();
+    return typeof data?.audio_base64 === 'string' && data.audio_base64 ? data.audio_base64 : null;
+  } catch {
+    return null;
+  }
+}
+
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
@@ -283,10 +309,23 @@ async function speak(apiKey: string, text: string): Promise<string | null> {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const admin = await requireAdmin(req, res);
-  if (!admin) return;
-
   const topic = String((req.body || {}).topic || 'المثلث').slice(0, 120);
+  const isTriangleTopic = /مثلث|triangle/i.test(topic);
+
+  // The triangle demo opens for anyone on the preview: it replays cached
+  // speech only. Any other topic needs the admin session, because it spends
+  // tokens the moment it is asked for.
+  let admin: { email: string } | null = null;
+
+  if (isTriangleTopic) {
+    const header = req.headers.authorization;
+    const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (token) admin = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!admin && res.headersSent) return;
+  } else {
+    admin = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!admin) return;
+  }
   const apiKey = process.env.GROQ_API_KEY;
 
   if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
@@ -374,10 +413,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const speechKey = process.env.GEMINI_API_KEY;
   let audio: (string | null)[] = segments.map(() => null);
 
-  if (speechKey) {
+  if (admin && speechKey) {
     // One voice request per segment, all in flight together, so the lesson is
     // ready in the time of its slowest line rather than the sum of all of them.
     audio = await Promise.all(segments.map(segment => speak(speechKey, segment.say)));
+    await Promise.all(segments.map(async (segment, index) => {
+      const encoded = audio[index];
+      if (!encoded) return;
+      try {
+        const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+        const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+        if (!url || !key) return;
+        const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+        await client.from('tts_audio_cache').upsert({
+          id: cacheKey(segment.say),
+          model: TTS_MODEL,
+          voice: VOICE,
+          text_preview: segment.say.slice(0, 160),
+          byte_size: Math.round((encoded.length * 3) / 4),
+          audio_base64: encoded,
+        }, { onConflict: 'id' });
+      } catch {
+        // A cache that will not write never stops the lesson from playing.
+      }
+    }));
+  } else {
+    // Anonymous visit: replay what was already spoken, never call the provider.
+    audio = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
   }
 
   if (promptTokens + completionTokens > 0) {
