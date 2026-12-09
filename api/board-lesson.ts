@@ -1,0 +1,400 @@
+import { createClient } from '@supabase/supabase-js';
+
+import { recordUsage } from './_guard.js';
+
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+const CHAT_MODEL = 'openai/gpt-oss-120b';
+
+type Stroke = {
+  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow';
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  x?: number;
+  y?: number;
+  r?: number;
+  w?: number;
+  h?: number;
+  text?: string;
+  size?: number;
+  color?: string;
+};
+
+type Segment = { say: string; shapes: Stroke[] };
+
+const ALLOWED: Stroke['kind'][] = ['line', 'text', 'circle', 'rect', 'arrow'];
+
+function sendError(res: VercelResponse, status: number, message: string) {
+  return res.status(status).json({ error: message });
+}
+
+function adminEmails(): string[] {
+  return (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map(email => email.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+async function requireAdmin(req: VercelRequest, res: VercelResponse) {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+
+  if (!url || !anonKey) {
+    sendError(res, 500, 'إعدادات الخادم ناقصة.');
+    return null;
+  }
+
+  const header = req.headers.authorization;
+  const token =
+    typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+
+  if (!token) {
+    sendError(res, 401, 'سجّل دخول الإدارة الأول.');
+    return null;
+  }
+
+  const client = createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data, error } = await client.auth.getUser(token);
+
+  if (error || !data.user) {
+    sendError(res, 401, 'الجلسة انتهت. سجّل دخول تاني.');
+    return null;
+  }
+
+  const email = String(data.user.email || '').toLowerCase();
+  const allowed = adminEmails();
+
+  if (!allowed.includes(email)) {
+    sendError(res, 403, 'الحساب ده مش من إدارة النظام.');
+    return null;
+  }
+
+  return { email };
+}
+
+// Every number the model sends is clamped into the board it will be drawn on,
+// so a wild coordinate can never push a stroke off the visible sheet.
+function clamp(value: unknown, min: number, max: number, fallback: number) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(Math.max(number, min), max);
+}
+
+function cleanStroke(raw: unknown): Stroke | null {
+  const item = (raw || {}) as Record<string, unknown>;
+  const kind = String(item.kind || '').toLowerCase() as Stroke['kind'];
+
+  if (!ALLOWED.includes(kind)) return null;
+
+  const color = typeof item.color === 'string' && item.color.startsWith('#') ? item.color : undefined;
+
+  if (kind === 'text') {
+    const text = String(item.text ?? '').trim().slice(0, 80);
+    if (!text) return null;
+    return {
+      kind,
+      text,
+      x: clamp(item.x, 0, 1000, 60),
+      y: clamp(item.y, 0, 1400, 60),
+      size: clamp(item.size, 16, 64, 34),
+      color,
+    };
+  }
+
+  if (kind === 'circle') {
+    return {
+      kind,
+      x: clamp(item.x, 0, 1000, 500),
+      y: clamp(item.y, 0, 1400, 500),
+      r: clamp(item.r, 4, 400, 30),
+      color,
+    };
+  }
+
+  if (kind === 'rect') {
+    return {
+      kind,
+      x: clamp(item.x, 0, 1000, 400),
+      y: clamp(item.y, 0, 1400, 400),
+      w: clamp(item.w, 20, 900, 200),
+      h: clamp(item.h, 20, 900, 120),
+      color,
+    };
+  }
+
+  return {
+    kind,
+    x1: clamp(item.x1, 0, 1000, 100),
+    y1: clamp(item.y1, 0, 1400, 100),
+    x2: clamp(item.x2, 0, 1000, 400),
+    y2: clamp(item.y2, 0, 1400, 400),
+    color,
+  };
+}
+
+function cleanSegments(raw: unknown): Segment[] {
+  if (!Array.isArray(raw)) return [];
+
+  return raw
+    .map(item => {
+      const segment = (item || {}) as Record<string, unknown>;
+      const say = String(segment.say ?? '').trim().slice(0, 400);
+      const shapes = Array.isArray(segment.shapes)
+        ? segment.shapes.map(cleanStroke).filter((shape): shape is Stroke => Boolean(shape)).slice(0, 8)
+        : [];
+
+      if (!say) return null;
+
+      return { say, shapes };
+    })
+    .filter((segment): segment is Segment => Boolean(segment))
+    .slice(0, 10);
+}
+
+// The fixed triangle the demo falls back to when the model returns something
+// the board cannot draw. Written as a teacher draws it: one stroke per breath.
+const TRIANGLE: { title: string; segments: Segment[] } = {
+  title: 'المثلث — من أول ضلع لآخر ضلع',
+  segments: [
+    { say: 'تعالى نرسم مثلث. أول حاجة بنحدد الرأس اللي فوق، ونسميه أ.', shapes: [
+      { kind: 'circle', x: 500, y: 210, r: 10, color: '#1f2937' },
+      { kind: 'text', x: 545, y: 222, text: 'أ', size: 40, color: '#1f2937' },
+    ] },
+    { say: 'من أ ننزل بضلع مايل على الشمال، لحد النقطة ب. ده أول ضلع.', shapes: [
+      { kind: 'line', x1: 500, y1: 210, x2: 250, y2: 720, color: '#1f2937' },
+      { kind: 'circle', x: 250, y: 720, r: 10, color: '#1f2937' },
+      { kind: 'text', x: 195, y: 780, text: 'ب', size: 40, color: '#1f2937' },
+    ] },
+    { say: 'ومن ب نمشي أفقي على اليمين، لحد النقطة ج. ده الضلع التاني.', shapes: [
+      { kind: 'line', x1: 250, y1: 720, x2: 760, y2: 720, color: '#1f2937' },
+      { kind: 'circle', x: 760, y: 720, r: 10, color: '#1f2937' },
+      { kind: 'text', x: 815, y: 780, text: 'ج', size: 40, color: '#1f2937' },
+    ] },
+    { say: 'ونقفل الشكل بضلع راجع من ج لفوق عند أ. كده المثلث اتقفل.', shapes: [
+      { kind: 'line', x1: 760, y1: 720, x2: 500, y2: 210, color: '#1f2937' },
+    ] },
+    { say: 'بقى عندنا تلات أضلاع: أ ب، و ب ج، و ج أ. وتلات رؤوس: أ و ب و ج.', shapes: [
+      { kind: 'text', x: 60, y: 880, text: 'أ ب', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 60, y: 940, text: 'ب ج', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 60, y: 1000, text: 'ج أ', size: 34, color: '#1a3f8f' },
+    ] },
+    { say: 'وكل مثلث مجموع زواياه الداخلية مية وتمانين درجة، مهما كان شكله.', shapes: [
+      { kind: 'text', x: 60, y: 1110, text: 'مجموع الزوايا = ١٨٠°', size: 34, color: '#8a6d00' },
+    ] },
+    { say: 'لو الضلعين أ ب و ب ج طلعوا متساويين في الطول، يبقى ده مثلث متساوي الساقين.', shapes: [
+      { kind: 'line', x1: 460, y1: 640, x2: 520, y2: 620, color: '#0f766e' },
+      { kind: 'line', x1: 545, y1: 640, x2: 605, y2: 620, color: '#0f766e' },
+    ] },
+  ],
+};
+
+
+const TTS_MODEL = 'gemini-3.8-flash-tts';
+const VOICE = 'Leda';
+const SAMPLE_RATE = 24000;
+const DELIVERY_STYLE =
+  'A warm, clear Egyptian teacher standing at a board: unhurried, plain words, a small pause before each point that matters, never a newsreader.';
+
+// The same voice the tutor already uses, asked for one segment at a time so the
+// board can start drawing the moment that segment's first word is spoken.
+async function speak(apiKey: string, text: string): Promise<string | null> {
+  try {
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
+      body: JSON.stringify({
+        model: TTS_MODEL,
+        input: [
+          {
+            type: 'user_input',
+            content: [
+              { type: 'text', text: text.trim(), annotations: [{ type: 'speech_metadata', style: DELIVERY_STYLE }] },
+            ],
+          },
+        ],
+        response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: SAMPLE_RATE },
+        generation_config: { speech_config: [{ voice: VOICE }] },
+        stream: true,
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      console.error('board tts failed', response.status);
+      return null;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const chunks: Buffer[] = [];
+    let pending = '';
+
+    const handle = (block: string) => {
+      const lines = block
+        .split(/\r?\n/)
+        .filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).trim());
+
+      if (lines.length === 0) return;
+
+      const payload = lines.join('\n');
+      if (!payload || payload === '[DONE]') return;
+
+      try {
+        const event = JSON.parse(payload);
+        const delta = event?.delta;
+        if (delta?.type === 'audio' && typeof delta.data === 'string') {
+          const bytes = Buffer.from(delta.data, 'base64');
+          if (bytes.length > 0) chunks.push(bytes);
+        }
+      } catch {
+        // A partial event is dropped, never fatal: the next block parses whole.
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      pending = pending.replace(/\r\n/g, '\n');
+      let separator = pending.indexOf('\n\n');
+      while (separator !== -1) {
+        handle(pending.slice(0, separator));
+        pending = pending.slice(separator + 2);
+        separator = pending.indexOf('\n\n');
+      }
+    }
+
+    if (pending.trim()) handle(pending);
+
+    if (chunks.length === 0) return null;
+
+    return Buffer.concat(chunks).toString('base64');
+  } catch (error) {
+    console.error('board tts error', error);
+    return null;
+  }
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
+
+  const admin = await requireAdmin(req, res);
+  if (!admin) return;
+
+  const topic = String((req.body || {}).topic || 'المثلث').slice(0, 120);
+  const apiKey = process.env.GROQ_API_KEY;
+
+  if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
+
+  const prompt = [
+    'أنت مدرس رياضيات مصري بيدرّس على سبورة، بيكتب ويرسم وهو بيتكلم.',
+    `الدرس المطلوب: ${topic}.`,
+    'رجّع JSON بالشكل ده بالظبط:',
+    '{"title":"عنوان قصير","segments":[{"say":"جملة أو جملتين بالعامية المصرية","shapes":[...]}]}',
+    'قواعد الرسم:',
+    '- لوحة إحداثيات عرضها ١٠٠٠ وارتفاعها ١٤٠٠، نقطة الأصل فوق على الشمال.',
+    '- الأنواع المسموحة بس: line (x1,y1,x2,y2) و text (x,y,text,size) و circle (x,y,r) و rect (x,y,w,h) و arrow (x1,y1,x2,y2).',
+    '- كل segment فيه ضربة أو اتنين بالكتير، بالترتيب اللي المدرس بيرسم بيه فعلاً: النقطة الأول، وبعدين الضلع، وبعدين اللي بعده.',
+    '- ممنوع ترسم الشكل النهائي مرة واحدة. ممنوع segment من غير shapes إلا لو بتتكلم بس.',
+    '- الكلام يتكلم عن اللي بيترسم في نفس اللحظة، ويقول اسم النقطة أو الضلع اللي بيرسمه.',
+    '- ٦ لـ ٨ segments، والأرقام في الكلام بالحروف أو بالعربي.',
+  ].join('\n');
+
+  let segments: Segment[] = [];
+  let title = TRIANGLE.title;
+  let source: 'model' | 'fallback' = 'fallback';
+  let model = CHAT_MODEL;
+  let promptTokens = 0;
+  let completionTokens = 0;
+
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: CHAT_MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        max_completion_tokens: 2000,
+        response_format: { type: 'json_object' },
+        stream: false,
+      }),
+    });
+
+    const data = (await response.json().catch(() => null)) as {
+      choices?: { message?: { content?: string } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      model?: string;
+      error?: { message?: string };
+    } | null;
+
+    if (!response.ok) throw new Error(data?.error?.message || 'الموديل مش راضي يرد.');
+
+    promptTokens = Number(data?.usage?.prompt_tokens) || 0;
+    completionTokens = Number(data?.usage?.completion_tokens) || 0;
+    model = String(data?.model || CHAT_MODEL);
+
+    const text = String(data?.choices?.[0]?.message?.content || '');
+    const parsed = JSON.parse(text) as { title?: string; segments?: unknown };
+    const cleaned = cleanSegments(parsed.segments);
+    const drawn = cleaned.filter(segment => segment.shapes.length > 0);
+
+    // A script that talks but never draws is not a board lesson: fall back.
+    if (drawn.length >= 4) {
+      segments = cleaned;
+      title = String(parsed.title || TRIANGLE.title).slice(0, 80);
+      source = 'model';
+    }
+  } catch (error) {
+    console.error('board-lesson generation failed', error);
+  }
+
+  // The fixed triangle is only a fallback for the triangle lesson itself. On
+  // any other topic the board says it cannot draw it yet instead of quietly
+  // teaching a triangle, which would be worse than saying no.
+  if (segments.length === 0) {
+    const isTriangle = /مثلث|triangle/i.test(topic);
+
+    if (!isTriangle) {
+      return res.status(422).json({
+        error: 'السبورة لسه مش بتعرف ترسم الموضوع ده. جرّب موضوع فيه أشكال هندسية أو خطوات.',
+        source: 'refused',
+      });
+    }
+
+    segments = TRIANGLE.segments;
+    title = TRIANGLE.title;
+  }
+
+  const speechKey = process.env.GEMINI_API_KEY;
+  let audio: (string | null)[] = segments.map(() => null);
+
+  if (speechKey) {
+    // One voice request per segment, all in flight together, so the lesson is
+    // ready in the time of its slowest line rather than the sum of all of them.
+    audio = await Promise.all(segments.map(segment => speak(speechKey, segment.say)));
+  }
+
+  if (promptTokens + completionTokens > 0) {
+    try {
+      await recordUsage({
+        studentId: null,
+        studentName: 'تجربة السبورة — مثلث',
+        type: 'board_lesson',
+        subject: 'الرياضيات',
+        promptTokens,
+        completionTokens,
+        model,
+      });
+    } catch (error) {
+      console.warn('board lesson usage logging skipped', error);
+    }
+  }
+
+  return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model });
+}

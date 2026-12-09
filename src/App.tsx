@@ -25,6 +25,7 @@ import { ParentBilling } from '@/pages/parent/ParentBilling';
 
 import { LegalPage } from '@/pages/LegalPage';
 import TrialSession from '@/pages/TrialSession';
+import BoardLesson from '@/pages/BoardLesson';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
@@ -185,6 +186,11 @@ function MainApp() {
   const goLanding = () => {
     setAppState('landing');
   };
+
+  // The board lesson: voice first, the writing drawn stroke by stroke with it.
+  if (window.location.pathname === '/board' || window.location.pathname === '/board/') {
+    return <BoardLesson />;
+  }
 
   // Public single-use trial lesson page (/trial?t=...). No shell, no auth.
   if (window.location.pathname === '/trial' || window.location.pathname === '/trial/') {
