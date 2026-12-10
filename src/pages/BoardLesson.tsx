@@ -314,7 +314,7 @@ export default function BoardLesson() {
 
         {lesson && phase !== 'error' && (
           <svg
-            viewBox="0 0 1000 1400"
+            viewBox="60 140 900 1020"
             className="h-full max-h-[calc(100vh-160px)] w-auto"
             style={{ direction: 'ltr' }}
           >

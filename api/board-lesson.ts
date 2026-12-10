@@ -205,12 +205,12 @@ const TRIANGLE: { title: string; segments: Segment[] } = {
       { kind: 'line', x1: 760, y1: 720, x2: 500, y2: 210, color: '#1f2937' },
     ] },
     { say: 'بقى عندنا تلات أضلاع: أ ب، و ب ج، و ج أ. وتلات رؤوس: أ و ب و ج.', shapes: [
-      { kind: 'text', x: 60, y: 880, text: 'أ ب', size: 34, color: '#1a3f8f' },
-      { kind: 'text', x: 60, y: 940, text: 'ب ج', size: 34, color: '#1a3f8f' },
-      { kind: 'text', x: 60, y: 1000, text: 'ج أ', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 235, y: 880, text: 'أ ب', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 235, y: 940, text: 'ب ج', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 235, y: 1000, text: 'ج أ', size: 34, color: '#1a3f8f' },
     ] },
     { say: 'وكل مثلث مجموع زواياه الداخلية مية وتمانين درجة، مهما كان شكله.', shapes: [
-      { kind: 'text', x: 60, y: 1110, text: 'مجموع الزوايا = ١٨٠°', size: 34, color: '#8a6d00' },
+      { kind: 'text', x: 300, y: 1110, text: 'مجموع الزوايا = ١٨٠°', size: 34, color: '#8a6d00' },
     ] },
     { say: 'لو الضلعين أ ب و ب ج طلعوا متساويين في الطول، يبقى ده مثلث متساوي الساقين.', shapes: [
       { kind: 'line', x1: 460, y1: 640, x2: 520, y2: 620, color: '#0f766e' },
