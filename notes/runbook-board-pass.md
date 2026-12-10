@@ -45,6 +45,14 @@ Merge feat/live-board-tutor -> main, push, confirm theprimer.vercel.app serves /
 
 ## Stored lessons, not runtime generation (asked 10 Dec, not built yet)
 
+Scope, corrected 10 Dec 16:04: this applies to the trial path only. The trial tab
+(طريقة التوصيل = سبورة, `/board?t=`) generates once, stores the lesson whole, and serves
+it as data; no model call when a student opens it. The registered-student path is
+separate and live: a student signs up, logs in, picks their curriculum and lesson and
+sees what the admin defined. The trial does not feed it, it is not generated from the
+trial, and nothing in the trial work may change how a registered student's lesson is
+stored or served, or make the admin page depend on the trial.
+
 The board must generate once and serve stored data: a lesson is created, saved whole
 (including its audio), and opening it later makes no model call at all. No regeneration
 on open, no provider call on refresh. The only runtime model call left is a student's
