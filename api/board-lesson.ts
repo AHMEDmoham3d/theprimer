@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import { recordUsage } from './_guard.js';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
 // new provider spend. Audio is served from the same cache the tutor already
@@ -306,10 +306,71 @@ async function speak(apiKey: string, text: string): Promise<string | null> {
   }
 }
 
+function serviceDb() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; deliver?: boolean };
+
+  // A student opening the single-use link: the lesson is consumed here, and a
+  // second open sends them to the main site instead of an error page.
+  if (body.entry) {
+    const entryToken = String(body.entry).trim();
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
+
+    const { data: row } = await db.from('trial_lessons').select('*').eq('entry_token', entryToken).maybeSingle();
+    const content = (row?.content || null) as {
+      kind?: string;
+      title?: string;
+      segments?: Segment[];
+      audio?: (string | null)[];
+      sampleRate?: number;
+      voice?: string;
+    } | null;
+
+    if (!row || content?.kind !== 'board' || !content.segments) {
+      return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
+    }
+
+    if (row.used_at || row.status === 'used' || row.status === 'active') {
+      return res.status(410).json({ error: 'اللينك اتفتح خلاص.', redirect: '/' });
+    }
+
+    const { data: claimed } = await db
+      .from('trial_lessons')
+      .update({ status: 'active', used_at: new Date().toISOString() })
+      .eq('id', row.id)
+      .is('used_at', null)
+      .select('id');
+
+    if (!claimed || claimed.length === 0) {
+      return res.status(410).json({ error: 'اللينك اتفتح خلاص.', redirect: '/' });
+    }
+
+    const audio = content.audio || [];
+    const silent = content.segments
+      .map((segment, index) => (audio[index] ? null : index + 1))
+      .filter((value): value is number => value !== null);
+
+    return res.status(200).json({
+      title: content.title || '',
+      segments: content.segments,
+      audio,
+      sampleRate: content.sampleRate || SAMPLE_RATE,
+      voice: content.voice || VOICE,
+      source: 'model',
+      model: String(row.model || CHAT_MODEL),
+      silent,
+      once: true,
+    });
+  }
 
   // The board asks who is asking before it decides what to show: an admin gets
   // the entry step, a stranger gets the fixed demo.
@@ -492,6 +553,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // instead of drawing along with no voice.
   if (admin && silent.length === audio.length) {
     return sendError(res, 502, 'الصوت مش راضي يتولد دلوقتي. السبورة مش هتشتغل من غير كلام.');
+  }
+
+  // The admin flow ends in a link he can send: one lesson, one open, then dead.
+  if (body.deliver && admin) {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أحفظ الدرس عشان اللينك.');
+
+    const entryToken = randomBytes(16).toString('hex');
+
+    const { error: insertError } = await db.from('trial_lessons').insert({
+      curriculum: null,
+      stage: null,
+      lesson_name: topic,
+      term: null,
+      language: 'ar',
+      students_count: students.length,
+      prerequisites: [],
+      content: { kind: 'board', title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, students },
+      entry_token: entryToken,
+      status: 'live',
+      model,
+      tokens_used: promptTokens + completionTokens,
+      cost_usd: 0,
+      created_by: admin.email,
+    });
+
+    if (insertError) return sendError(res, 500, 'مش قادر أحفظ الدرس عشان اللينك.');
+
+    return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent, link: `/board?t=${entryToken}` });
   }
 
   return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent });

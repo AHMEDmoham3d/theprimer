@@ -97,6 +97,7 @@ export default function BoardLesson() {
   const [newName, setNewName] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupNote, setSetupNote] = useState('');
+  const [link, setLink] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [error, setError] = useState('');
   const [visible, setVisible] = useState(0);
@@ -154,7 +155,7 @@ export default function BoardLesson() {
       throw new Error(payload?.error || 'مش قادر أحضّر الدرس.');
     }
 
-    return payload as Lesson;
+    return payload as Lesson & { link?: string };
   }, []);
 
   useEffect(() => {
@@ -162,6 +163,29 @@ export default function BoardLesson() {
 
     async function boot() {
       try {
+        const entryToken = new URLSearchParams(window.location.search).get('t');
+
+        // The single-use link a student was sent: one open, then it is dead.
+        if (entryToken) {
+          const response = await fetch('/api/board-lesson', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ entry: entryToken }),
+          });
+          const payload = await response.json().catch(() => null);
+
+          if (!response.ok) {
+            window.location.replace(payload?.redirect || '/');
+            return;
+          }
+
+          if (!cancelled) {
+            setLesson(payload as Lesson);
+            setPhase('idle');
+          }
+          return;
+        }
+
         const { data } = await supabase.auth.getSession();
         const token = data.session?.access_token;
 
@@ -324,14 +348,19 @@ export default function BoardLesson() {
     setSetupNote('');
   };
 
-  const buildLesson = async () => {
+  const buildLesson = async (deliver = false) => {
     setSetupBusy(true);
     setSetupNote('');
 
     try {
       const names = students.filter(student => picked.includes(student.id)).map(student => student.name);
-      const payload = await askLesson({ topic: topic.trim() || 'المثلث', students: names });
+      const payload = await askLesson({
+        topic: topic.trim() || 'المثلث',
+        students: names,
+        ...(deliver ? { deliver: true } : {}),
+      });
       setLesson(payload);
+      setLink(payload.link ? `${window.location.origin}${payload.link}` : '');
       setPhase('idle');
     } catch (lessonError) {
       setSetupNote(lessonError instanceof Error ? lessonError.message : 'حصل خطأ.');
@@ -384,6 +413,14 @@ export default function BoardLesson() {
           style={{ width: `${Math.round(progress * 100)}%` }}
         />
       </div>
+
+      {link && (
+        <div className="border-b border-neutral-200/80 bg-amber-50 px-5 py-2">
+          <p className="mx-auto max-w-3xl break-all text-center text-[11px] font-semibold text-neutral-800">
+            لينك الطالب (يتفتح مرة واحدة بس): <span className="font-mono">{link}</span>
+          </p>
+        </div>
+      )}
 
       {phase === 'setup' ? (
         <main className="mx-auto w-full max-w-xl flex-1 px-5 py-6">
@@ -438,11 +475,18 @@ export default function BoardLesson() {
           {setupNote && <p className="mt-2 text-[11px] font-semibold text-red-600">{setupNote}</p>}
 
           <button
-            onClick={() => void buildLesson()}
+            onClick={() => void buildLesson(true)}
             disabled={setupBusy}
             className="mt-5 w-full rounded-full bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
           >
-            {setupBusy ? 'بحضّر الدرس والصوت...' : 'حضّر السبورة'}
+            {setupBusy ? 'بحضّر الدرس والصوت...' : 'حضّر واعمل لينك للطالب'}
+          </button>
+          <button
+            onClick={() => void buildLesson(false)}
+            disabled={setupBusy}
+            className="mt-2 w-full rounded-full border border-neutral-300 bg-white px-4 py-2 text-[11px] font-semibold text-neutral-800 disabled:opacity-40"
+          >
+            حضّر للمعاينة بس (من غير لينك)
           </button>
         </main>
       ) : (
