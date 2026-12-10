@@ -112,8 +112,24 @@ function clamp(value: unknown, min: number, max: number, fallback: number) {
   return Math.min(Math.max(number, min), max);
 }
 
+// The model sometimes writes a stroke as a call string, "circle(200,1200,5)",
+// instead of an object. Same shape, different spelling: read it rather than
+// throw the whole segment away.
+function parseStrokeCall(raw: string): Record<string, unknown> | null {
+  const match = raw.trim().match(/^([a-z]+)\s*\(([^)]*)\)$/i);
+  if (!match) return null;
+  const kind = match[1].toLowerCase();
+  const args = match[2].match(/(?:[^,"']|"[^"]*"|'[^']*')+/g)?.map(value => value.trim().replace(/^["']|["']$/g, '')) ?? [];
+  const num = (index: number) => Number(args[index]);
+  if (kind === 'circle') return { kind, x: num(0), y: num(1), r: num(2) };
+  if (kind === 'line' || kind === 'arrow') return { kind, x1: num(0), y1: num(1), x2: num(2), y2: num(3) };
+  if (kind === 'rect') return { kind, x: num(0), y: num(1), w: num(2), h: num(3) };
+  if (kind === 'text') return { kind, x: num(0), y: num(1), text: args[2] ?? '', size: num(3) };
+  return null;
+}
+
 function cleanStroke(raw: unknown): Stroke | null {
-  const item = (raw || {}) as Record<string, unknown>;
+  const item = (typeof raw === 'string' ? parseStrokeCall(raw) : raw || {}) as Record<string, unknown>;
   const kind = String(item.kind || '').toLowerCase() as Stroke['kind'];
 
   if (!ALLOWED.includes(kind)) return null;
@@ -468,6 +484,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- لوحة إحداثيات عرضها ١٠٠٠ وارتفاعها ١٤٠٠، نقطة الأصل فوق على الشمال.',
     '- الأنواع المسموحة بس: line (x1,y1,x2,y2) و text (x,y,text,size) و circle (x,y,r) و rect (x,y,w,h) و arrow (x1,y1,x2,y2).',
     '- كل segment فيه ضربة أو اتنين بالكتير، بالترتيب اللي المدرس بيرسم بيه فعلاً: النقطة الأول، وبعدين الضلع، وبعدين اللي بعده.',
+    'مثال segment واحد صح (shapes جواه objects، مش نصوص):',
+    '{"say":"هبدأ بنقطة أ فوق","shapes":[{"kind":"circle","x":500,"y":200,"r":10},{"kind":"text","x":540,"y":212,"text":"أ","size":36}]}',
+    'ممنوع تكتب الشكل كنص زي "circle(200,1200,5)" أو "line(1,2,3,4)". كل شكل لازم يكون object فيه kind والمفاتيح بتاعته.',
     '- ممنوع ترسم الشكل النهائي مرة واحدة. ممنوع segment من غير shapes إلا لو بتتكلم بس.',
     '- الكلام يتكلم عن اللي بيترسم في نفس اللحظة، ويقول اسم النقطة أو الضلع اللي بيرسمه.',
     '- لو هتعلّم على ضلعين إنهم متساويين، زوّد في نفس الـ segment الحقل "equal" فيه اسم الضلعين بالظبط زي ما كتبتهم في السبورة، والكلام في نفس الـ segment يذكر نفس الضلعين دول. ممنوع تقول إن ضلعين متساويين وتعلّم على غيرهم.',
