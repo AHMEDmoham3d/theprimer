@@ -432,29 +432,39 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const maySpeak = Boolean(speechKey) && (Boolean(admin) || isTriangleTopic);
 
   if (maySpeak) {
-    // One voice request per segment, all in flight together, so the lesson is
-    // ready in the time of its slowest line rather than the sum of all of them.
-    audio = await Promise.all(segments.map(segment => speak(speechKey, segment.say)));
-    await Promise.all(segments.map(async (segment, index) => {
-      const encoded = audio[index];
-      if (!encoded) return;
-      try {
-        const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-        if (!url || !key) return;
-        const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-        await client.from('tts_audio_cache').upsert({
-          id: cacheKey(segment.say),
-          model: TTS_MODEL,
-          voice: VOICE,
-          text_preview: segment.say.slice(0, 160),
-          byte_size: Math.round((encoded.length * 3) / 4),
-          audio_base64: encoded,
-        }, { onConflict: 'id' });
-      } catch {
-        // A cache that will not write never stops the lesson from playing.
-      }
-    }));
+    // What was already spoken is reused before anything is asked of the provider:
+    // a stranger's visit replays the cache and never spends a synthesis call.
+    const cached = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
+
+    if (admin) {
+      const fresh = await Promise.all(
+        segments.map((segment, index) => (cached[index] ? Promise.resolve(cached[index]) : speak(speechKey, segment.say)))
+      );
+      audio = fresh;
+
+      await Promise.all(segments.map(async (segment, index) => {
+        const encoded = fresh[index];
+        if (!encoded || cached[index]) return;
+        try {
+          const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          if (!url || !key) return;
+          const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+          await client.from('tts_audio_cache').upsert({
+            id: cacheKey(segment.say),
+            model: TTS_MODEL,
+            voice: VOICE,
+            text_preview: segment.say.slice(0, 160),
+            byte_size: Math.round((encoded.length * 3) / 4),
+            audio_base64: encoded,
+          }, { onConflict: 'id' });
+        } catch {
+          // A cache that will not write never stops the lesson from playing.
+        }
+      }));
+    } else {
+      audio = cached;
+    }
   } else {
     // Anonymous visit: replay what was already spoken, never call the provider.
     audio = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
