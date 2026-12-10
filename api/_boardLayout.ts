@@ -27,7 +27,7 @@ export type LayoutStroke = {
   color?: string;
 };
 
-export type LayoutSegment = { shapes: LayoutStroke[] };
+export type LayoutSegment = { say?: string; shapes: LayoutStroke[] };
 
 const VERTEX_MAX_R = 14;
 const LABEL_GAP = 46; // px from the side to the middle of the label
@@ -163,7 +163,12 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
   const labels = flat.filter((s) => s.kind === 'text' && sideLabelFor(s) >= 0);
   if (labels.length === 0 && looseTicks.length === 0) return segments;
 
-  // 5. Two equal sides, when the drawing has them.
+  // 5. Which two sides carry the ticks. The words that go with the ticks are
+  // the authority: a step that says "أ ب و ج أ متساويين" marks those two, even
+  // if the drawing is a couple of pixels off. When the words name a pair the
+  // drawing does not agree with, say so loudly and keep the geometry, because
+  // a tick that lies about the figure is worse than one that argues with the
+  // voice.
   const lens = sides.map(([a, b]) => dist(a, b));
   const equalPair: number[] = [];
   for (let i = 0; i < 3; i += 1) {
@@ -172,7 +177,40 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
       if (Math.abs(lens[i] - lens[j]) <= tolerance) equalPair.push(i, j);
     }
   }
-  const equalSides = [...new Set(equalPair)].sort((a, b) => a - b).slice(0, 2);
+  const geometricEqual = [...new Set(equalPair)].sort((a, b) => a - b).slice(0, 2);
+
+  const namedSides = (text: string | undefined): number[] => {
+    const words = (text || '').replace(/[«».,،]/g, ' ').split(/\s+/);
+    const found = new Set<number>();
+    for (const word of words) {
+      for (let i = 0; i < sides.length; i += 1) {
+        const a = vertexLetter.get(i);
+        const b = vertexLetter.get((i + 1) % 3);
+        if (!a || !b) continue;
+        const name = word.replace(/\s+/g, '');
+        if (name === a + b || name === b + a) found.add(i);
+      }
+    }
+    return [...found].sort((x, y) => x - y);
+  };
+
+  const tickSegment = segments.find((segment) =>
+    (segment.shapes || []).some((shape) => looseTicks.includes(shape)),
+  );
+  const spoken = namedSides(tickSegment?.say);
+  let tickSides = geometricEqual;
+  if (spoken.length === 2) {
+    tickSides = spoken;
+    const same = spoken.length === geometricEqual.length && spoken.every((v, i) => v === geometricEqual[i]);
+    if (!same) {
+      console.warn(
+        'board layout: the narration names sides %s as equal but the drawn triangle has %s',
+        spoken.join('+'),
+        geometricEqual.join('+'),
+      );
+      tickSides = geometricEqual;
+    }
+  }
 
   // 6. Build the replacements.
   const replace = new Map<LayoutStroke, LayoutStroke[]>();
@@ -193,10 +231,10 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
     ]);
   }
 
-  if (looseTicks.length > 0 && equalSides.length === 2) {
+  if (looseTicks.length > 0 && tickSides.length === 2) {
     const color = looseTicks[0].color;
     const newTicks: LayoutStroke[] = [];
-    for (const index of equalSides) {
+    for (const index of tickSides) {
       const [a, b] = sides[index];
       const along = {
         x: (b.x - a.x) / (dist(a, b) || 1),

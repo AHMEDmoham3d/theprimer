@@ -35,7 +35,7 @@ const FIXTURE: LayoutSegment[] = [
   { shapes: [
     { kind: 'text', x: 500, y: 1110, text: 'مجموع الزوايا = ١٨٠°', size: 34, color: '#8a6d00' },
   ] },
-  { shapes: [
+  { say: 'لو الضلعين أ ب و ج أ طلعوا متساويين في الطول، يبقى ده مثلث متساوي الساقين.', shapes: [
     { kind: 'line', x1: 460, y1: 640, x2: 520, y2: 620, color: '#0f766e' },
     { kind: 'line', x1: 545, y1: 640, x2: 605, y2: 620, color: '#0f766e' },
   ] },

@@ -213,7 +213,7 @@ const TRIANGLE: { title: string; segments: Segment[] } = {
     { say: 'وكل مثلث مجموع زواياه الداخلية مية وتمانين درجة، مهما كان شكله.', shapes: [
       { kind: 'text', x: 300, y: 1110, text: 'مجموع الزوايا = ١٨٠°', size: 34, color: '#8a6d00' },
     ] },
-    { say: 'لو الضلعين أ ب و ب ج طلعوا متساويين في الطول، يبقى ده مثلث متساوي الساقين.', shapes: [
+    { say: 'لو الضلعين أ ب و ج أ طلعوا متساويين في الطول، يبقى ده مثلث متساوي الساقين.', shapes: [
       { kind: 'line', x1: 460, y1: 640, x2: 520, y2: 620, color: '#0f766e' },
       { kind: 'line', x1: 545, y1: 640, x2: 605, y2: 620, color: '#0f766e' },
     ] },
@@ -470,12 +470,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- كل segment فيه ضربة أو اتنين بالكتير، بالترتيب اللي المدرس بيرسم بيه فعلاً: النقطة الأول، وبعدين الضلع، وبعدين اللي بعده.',
     '- ممنوع ترسم الشكل النهائي مرة واحدة. ممنوع segment من غير shapes إلا لو بتتكلم بس.',
     '- الكلام يتكلم عن اللي بيترسم في نفس اللحظة، ويقول اسم النقطة أو الضلع اللي بيرسمه.',
+    '- لو هتعلّم على ضلعين إنهم متساويين، زوّد في نفس الـ segment الحقل "equal" فيه اسم الضلعين بالظبط زي ما كتبتهم في السبورة، والكلام في نفس الـ segment يذكر نفس الضلعين دول. ممنوع تقول إن ضلعين متساويين وتعلّم على غيرهم.',
     '- ٦ لـ ٨ segments، والأرقام في الكلام بالحروف أو بالعربي.',
   ].join('\n');
 
   let segments: Segment[] = [];
   let title = TRIANGLE.title;
   let source: 'model' | 'fallback' = 'fallback';
+  let generationError = '';
   let model = CHAT_MODEL;
   let promptTokens = 0;
   let completionTokens = 0;
@@ -519,14 +521,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       source = 'model';
     }
   } catch (error) {
+    generationError = error instanceof Error ? error.message : String(error);
     console.error('board-lesson generation failed', error);
   }
 
-  // The fixed triangle is only a fallback for the triangle lesson itself. On
-  // any other topic the board says it cannot draw it yet instead of quietly
-  // teaching a triangle, which would be worse than saying no.
+  // The fixed triangle is only for the demo that opens on a preview link with
+  // no admin and no delivery: it replays cached speech and is never saved as a
+  // lesson. Anything an admin asked for has to be really generated: a fallback
+  // lesson that looks generated is worse than an error, because it is filed,
+  // invoiced and sent to a student as if the model had written it.
   if (segments.length === 0) {
     const isTriangle = /مثلث|triangle/i.test(topic);
+    const wantsRealLesson = Boolean(body.deliver) || Boolean(admin);
+
+    if (wantsRealLesson) {
+      return res.status(502).json({
+        error: 'الموديل مرجّعش درس صالح، فمفيش درس اتسجل ومفيش لينك. جرّب تولّد تاني.',
+        detail: generationError || 'empty response',
+        source: 'failed',
+      });
+    }
 
     if (!isTriangle) {
       return res.status(422).json({
