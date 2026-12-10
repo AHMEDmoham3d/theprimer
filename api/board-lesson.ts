@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import { recordUsage } from './_guard.js';
+import { layoutTriangleFurniture } from './_boardLayout.js';
 import { createHash, randomBytes } from 'crypto';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
@@ -349,7 +350,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const resumeAudio = content.audio || [];
         return res.status(200).json({
           title: content.title || '',
-          segments: content.segments,
+          segments: layoutTriangleFurniture(content.segments),
           audio: resumeAudio,
           sampleRate: content.sampleRate || SAMPLE_RATE,
           voice: content.voice || VOICE,
@@ -389,7 +390,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     return res.status(200).json({
       title: content.title || '',
-      segments: content.segments,
+      segments: layoutTriangleFurniture(content.segments),
       audio,
       sampleRate: content.sampleRate || SAMPLE_RATE,
       voice: content.voice || VOICE,
@@ -537,6 +538,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     segments = TRIANGLE.segments;
     title = TRIANGLE.title;
   }
+
+  // Ticks and side labels are placed from the triangle that was drawn, not from
+  // the coordinates the model guessed for them.
+  segments = layoutTriangleFurniture(segments);
 
   const speechKey = process.env.GEMINI_API_KEY;
   let audio: (string | null)[] = segments.map(() => null);
