@@ -197,17 +197,18 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
   }
   const geometricEqual = [...new Set(equalPair)].sort((a, b) => a - b).slice(0, 2);
 
+  // Arabic writes a side as "أ ب", with a space between the two letters, so
+  // the words are compared with every space taken out first. Splitting on
+  // spaces found nothing, and the ticks then followed the drawing instead of
+  // the sentence.
   const namedSides = (text: string | undefined): number[] => {
-    const words = (text || '').replace(/[«».,،]/g, ' ').split(/\s+/);
+    const flatText = norm((text || '').replace(/[«».,،]/g, ' '));
     const found = new Set<number>();
-    for (const word of words) {
-      for (let i = 0; i < sides.length; i += 1) {
-        const a = vertexLetter.get(i);
-        const b = vertexLetter.get((i + 1) % 3);
-        if (!a || !b) continue;
-        const name = word.replace(/\s+/g, '');
-        if (name === a + b || name === b + a) found.add(i);
-      }
+    for (let i = 0; i < sides.length; i += 1) {
+      const a = vertexLetter.get(i);
+      const b = vertexLetter.get((i + 1) % 3);
+      if (!a || !b) continue;
+      if (flatText.includes(a + b) || flatText.includes(b + a)) found.add(i);
     }
     return [...found].sort((x, y) => x - y);
   };
@@ -218,15 +219,17 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
   const spoken = namedSides(tickSegment?.say);
   let tickSides = geometricEqual;
   if (spoken.length === 2) {
+    // The sentence is what the student hears, so the marks follow it: a caption
+    // that names two sides and ticks that mark two other sides is the defect
+    // this whole pass is about. When the drawing disagrees, say so loudly.
     tickSides = spoken;
     const same = spoken.length === geometricEqual.length && spoken.every((v, i) => v === geometricEqual[i]);
     if (!same) {
       console.warn(
-        'board layout: the narration names sides %s as equal but the drawn triangle has %s',
+        'board layout: the narration names sides %s as equal but the drawn triangle has %s; the marks follow the narration',
         spoken.join('+'),
         geometricEqual.join('+'),
       );
-      tickSides = geometricEqual;
     }
   }
 
