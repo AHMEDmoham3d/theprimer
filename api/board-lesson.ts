@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import { estimateCostUsd, recordUsage } from './_guard.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
-import { checkArithmetic, cleanMathBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
+import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
@@ -712,7 +712,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Ticks and side labels are placed from the triangle that was drawn, not from
   // the coordinates the model guessed for them. Maths blocks are placed in a
   // column by the layout, never by a coordinate the model chose.
-  segments = layoutMathFlow(layoutTriangleFurniture(segments));
+  segments = applyBoardHygiene(layoutMathFlow(layoutTriangleFurniture(segments)));
 
   // A dry run answers the drawing question without spending a speech request:
   // the admin gets the segments the model wrote, laid out exactly as the board

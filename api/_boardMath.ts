@@ -155,7 +155,7 @@ export function mathHeight(block: MathBlock): number {
 export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segments: T[]): T[] {
   let cursor = MATH_TOP;
 
-  return segments.map(segment => {
+  const placedSegments = segments.map(segment => {
     let touched = false;
 
     // A segment that puts an equation on the board is a maths step: any loose
@@ -178,6 +178,60 @@ export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segmen
 
     return touched ? { ...segment, shapes } : segment;
   });
+
+  // The column is one band down the sheet. Ink the model hand-placed in a step
+  // of its own, a dot here and an arrow there, can land inside that band and
+  // cover an equation. The band belongs to the layout, so that ink goes.
+  const bandBottom = cursor - MATH_GAP;
+  if (bandBottom <= MATH_TOP) return placedSegments;
+
+  const band = { x1: MATH_LEFT - 24, y1: MATH_TOP - 12, x2: MATH_LEFT + MATH_WIDTH + 24, y2: bandBottom + 12 };
+
+  return placedSegments.map(segment => {
+    const shapes = segment.shapes.filter(shape => {
+      if (isMathBlock(shape)) return true;
+      const box = shapeBox(shape as Record<string, unknown>);
+      if (!box) return true;
+      const overlaps = box.x2 > band.x1 && box.x1 < band.x2 && box.y2 > band.y1 && box.y1 < band.y2;
+      return !overlaps;
+    });
+    return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
+  });
+}
+
+// A rough box for a hand-placed shape, only ever used to keep ink off the
+// maths column. Generous on purpose: a shape that might touch the column is
+// treated as if it does.
+function shapeBox(shape: Record<string, unknown>): { x1: number; y1: number; x2: number; y2: number } | null {
+  const num = (value: unknown, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+  const kind = String(shape.kind || '');
+
+  if (kind === 'line' || kind === 'arrow') {
+    const x1 = num(shape.x1);
+    const y1 = num(shape.y1);
+    const x2 = num(shape.x2);
+    const y2 = num(shape.y2);
+    return { x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2) };
+  }
+  if (kind === 'circle') {
+    const x = num(shape.x, 500);
+    const y = num(shape.y, 500);
+    const r = num(shape.r, 30);
+    return { x1: x - r, y1: y - r, x2: x + r, y2: y + r };
+  }
+  if (kind === 'rect') {
+    const x = num(shape.x, 400);
+    const y = num(shape.y, 400);
+    return { x1: x, y1: y, x2: x + num(shape.w, 200), y2: y + num(shape.h, 120) };
+  }
+  if (kind === 'text') {
+    const x = num(shape.x, 60);
+    const y = num(shape.y, 60);
+    const size = num(shape.size, 34);
+    const width = Array.from(String(shape.text || '')).length * size * 0.7;
+    return { x1: x - size, y1: y - size, x2: x + width, y2: y + size * 0.5 };
+  }
+  return null;
 }
 
 /* ---------------------------------------------------------------
@@ -364,4 +418,63 @@ export function checkArithmetic(segments: { shapes: { kind?: string; nodes?: Mat
 
   if (checked === 0) return { ok: true };
   return { ok: true };
+}
+
+/* ---------------------------------------------------------------
+   Board hygiene.
+
+   One rule, applied to every lesson before it is accepted: a stroke
+   either belongs to a maths block, or it is a legible annotation
+   that does not run over another stroke. In a lesson that carries a
+   maths block the layout owns the sheet, so hand-placed ink goes.
+   In a drawing lesson, ink on ink is drawing, but a word on a word
+   is unreadable, a word too small to read is noise, and anything
+   off the sheet is a mistake.
+----------------------------------------------------------------- */
+
+const MIN_TEXT_SIZE = 30;
+const SHEET = { w: 1000, h: 1400 };
+
+function intersects(a: { x1: number; y1: number; x2: number; y2: number }, b: { x1: number; y1: number; x2: number; y2: number }): boolean {
+  return a.x2 > b.x1 && a.x1 < b.x2 && a.y2 > b.y1 && a.y1 < b.y2;
+}
+
+function offSheet(box: { x1: number; y1: number; x2: number; y2: number }): boolean {
+  return box.x1 < -20 || box.y1 < -20 || box.x2 > SHEET.w + 20 || box.y2 > SHEET.h + 20;
+}
+
+export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] }>(segments: T[]): T[] {
+  const hasMath = segments.some(segment => segment.shapes.some(shape => isMathBlock(shape as { kind?: string })));
+
+  if (hasMath) {
+    return segments.map(segment => {
+      const shapes = segment.shapes.filter(shape => isMathBlock(shape as { kind?: string }));
+      return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
+    });
+  }
+
+  const boxes = segments.map(segment => segment.shapes.map(shape => shapeBox(shape)));
+
+  return segments.map((segment, si) => {
+    const shapes = segment.shapes.filter((shape, i) => {
+      const box = boxes[si][i];
+      if (!box) return true;
+      if (offSheet(box)) return false;
+      const isText = String(shape.kind || '') === 'text';
+      if (!isText) return true;
+      if (Number(shape.size) < MIN_TEXT_SIZE) return false;
+      // A word over another word cannot be read. A line or a circle under a
+      // word is how a drawing labels itself, so that is left alone.
+      for (let sj = 0; sj < segments.length; sj += 1) {
+        for (let j = 0; j < segments[sj].shapes.length; j += 1) {
+          if (sj === si && j === i) continue;
+          if (String(segments[sj].shapes[j].kind || '') !== 'text') continue;
+          const other = boxes[sj][j];
+          if (other && intersects(box, other)) return false;
+        }
+      }
+      return true;
+    });
+    return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
+  });
 }

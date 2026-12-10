@@ -1,7 +1,7 @@
 // Checks the maths pipeline without the model or the browser: what the model
 // sends goes through the sanitizer and the column layout, and the placement is
 // the renderer's, never a coordinate the model chose.
-import { checkArithmetic, cleanMathBlock, layoutMathFlow, mathHeight, MATH_LEFT, MATH_TOP, MATH_GAP } from '../api/_boardMath.js';
+import { applyBoardHygiene, checkArithmetic, cleanMathBlock, layoutMathFlow, mathHeight, MATH_LEFT, MATH_TOP, MATH_GAP } from '../api/_boardMath.js';
 
 let failures = 0;
 function check(name: string, condition: boolean, detail = '') {
@@ -121,6 +121,28 @@ const powers = checkArithmetic([
   { shapes: [{ kind: 'math', nodes: [t('٢'), { t: 'sup', v: '٣' }, o('×'), t('٢'), { t: 'sup', v: '٢' }, o('='), t('٢'), { t: 'sup', v: '٥' }] }] },
 ]);
 check('a power line is left alone rather than guessed at', powers.ok === true);
+
+
+/* Board hygiene: the general rule the board applies to every lesson. */
+{
+  const maths = applyBoardHygiene([
+    { shapes: [{ kind: 'math', nodes: [{ t: 'text', v: '٢س' }] }, { kind: 'circle', x: 200, y: 200, r: 10 }] },
+    { shapes: [{ kind: 'text', text: 'أ', x: 160, y: 212, size: 36 }] },
+  ]);
+  check('a maths lesson keeps only its maths blocks', maths[0].shapes.length === 1 && maths[1].shapes.length === 0);
+
+  const words = applyBoardHygiene([
+    { shapes: [{ kind: 'text', text: 'نضيف ٧', x: 310, y: 290, size: 30 }] },
+    { shapes: [{ kind: 'text', text: 'س = ١٢', x: 320, y: 292, size: 30 }] },
+  ]);
+  check('a word over another word is dropped', words[0].shapes.length === 0 || words[1].shapes.length === 0);
+
+  const tiny = applyBoardHygiene([{ shapes: [{ kind: 'text', text: 'أ', x: 300, y: 300, size: 18 }] }]);
+  check('a word too small to read is dropped', tiny[0].shapes.length === 0);
+
+  const drawing = applyBoardHygiene([{ shapes: [{ kind: 'circle', x: 500, y: 210, r: 10 }, { kind: 'text', text: 'أ', x: 545, y: 222, size: 40 }] }]);
+  check('a labelled point in a drawing lesson survives', drawing[0].shapes.length === 2);
+}
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);
 process.exit(failures === 0 ? 0 : 1);
