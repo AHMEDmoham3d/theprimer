@@ -158,7 +158,14 @@ export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segmen
   return segments.map(segment => {
     let touched = false;
 
-    const shapes = segment.shapes.map(shape => {
+    // A segment that puts an equation on the board is a maths step: any loose
+    // circle, dash or word the model also placed in that step would land on top
+    // of the equation. The block is the step; the hand-placed ink is dropped.
+    const hasMath = segment.shapes.some(shape => isMathBlock(shape));
+    const kept = hasMath ? segment.shapes.filter(shape => isMathBlock(shape)) : segment.shapes;
+    if (hasMath && kept.length !== segment.shapes.length) touched = true;
+
+    const shapes = kept.map(shape => {
       if (!isMathBlock(shape)) return shape;
 
       touched = true;

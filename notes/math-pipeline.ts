@@ -75,5 +75,13 @@ check(
 check('block height comes from the layout', first.h === mathHeight(raw) && third.h === mathHeight(line));
 check('a two-line block is taller than a one-line block', (third.h ?? 0) > (first.h ?? 0));
 
+// 6. a maths step drops the loose ink the model also placed in it
+const mixed = layoutMathFlow([
+  { say: 'x', shapes: [{ ...raw }, { kind: 'circle', x: 500, y: 300, r: 20 } as never, { kind: 'text', text: 'س', x: 500, y: 340 } as never] },
+  { say: 'y', shapes: [{ kind: 'line', x1: 1, y1: 2, x2: 3, y2: 4 } as never] },
+] as never) as { shapes: { kind: string }[] }[];
+check('a maths step keeps only its blocks', mixed[0].shapes.length === 1 && mixed[0].shapes[0].kind === 'math');
+check('a step with no maths keeps its geometry', mixed[1].shapes.length === 1 && mixed[1].shapes[0].kind === 'line');
+
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);
 process.exit(failures === 0 ? 0 : 1);
