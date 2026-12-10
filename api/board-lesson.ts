@@ -269,6 +269,38 @@ const TRIANGLE: { title: string; segments: Segment[] } = {
 };
 
 
+
+// Fractions and powers are cases the schema can express only one way, so the
+// answer has to use them: a circle-and-arrow sketch of a fraction is not a
+// fraction, and it is refused rather than rendered.
+function missingNotation(topic: string, segments: Segment[]): string {
+  const wantsFraction = /كسر|كسور|fraction/i.test(topic);
+  const wantsPower = /أس|اسس|قوى|power|exponent/i.test(topic);
+  if (!wantsFraction && !wantsPower) return '';
+
+  const nodes: { t?: string }[] = [];
+  for (const segment of segments) {
+    for (const shape of segment.shapes) {
+      const anyShape = shape as unknown as {
+        nodes?: { t?: string }[];
+        lines?: { left?: { t?: string }[]; right?: { t?: string }[] }[];
+      };
+      if (Array.isArray(anyShape.nodes)) nodes.push(...anyShape.nodes);
+      for (const line of anyShape.lines ?? []) {
+        nodes.push(...(line.left ?? []), ...(line.right ?? []));
+      }
+    }
+  }
+
+  if (wantsFraction && !nodes.some(node => node.t === 'frac')) {
+    return 'the topic is fractions and the answer drew none';
+  }
+  if (wantsPower && !nodes.some(node => node.t === 'sup')) {
+    return 'the topic is powers and the answer drew no power';
+  }
+  return '';
+}
+
 const TTS_MODEL = 'gemini-3.8-flash-tts';
 const VOICE = 'Leda';
 const SAMPLE_RATE = 24000;
@@ -596,13 +628,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const cleaned = cleanSegments(parsed.segments);
     const drawn = cleaned.filter(segment => segment.shapes.length > 0);
 
-    // A script that talks but never draws is not a board lesson.
-    if (drawn.length >= 4) {
+    // A script that talks but never draws is not a board lesson, and neither is
+    // a fractions or powers answer that avoided the one node it had to use.
+    const notationGap = missingNotation(topic, cleaned);
+
+    if (drawn.length >= 4 && !notationGap) {
       segments = cleaned;
       title = String(parsed.title || TRIANGLE.title).slice(0, 80);
       source = 'model';
     } else {
-      generationError = `attempt ${attempt}: the model answered ${cleaned.length} segments, ${drawn.length} of them drawing`;
+      generationError = notationGap
+        ? `attempt ${attempt}: ${notationGap}`
+        : `attempt ${attempt}: the model answered ${cleaned.length} segments, ${drawn.length} of them drawing`;
       shapeSample = text.slice(0, 160);
     }
   } catch (error) {

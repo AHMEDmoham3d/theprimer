@@ -123,10 +123,15 @@ function MathNodeView({ node }: { node: MathNode }) {
 }
 
 function MathExpression({ nodes }: { nodes: MathNode[] }) {
+  // Egyptian maths notation runs left to right even though the board is RTL.
+  // Each token is its own isolated LTR run, so the bidi algorithm cannot
+  // reorder ٢س + ٥ = ١٣ into its mirror image.
   return (
-    <span style={{ whiteSpace: 'nowrap' }}>
+    <span dir="ltr" style={{ whiteSpace: 'nowrap', unicodeBidi: 'isolate' }}>
       {nodes.map((node, index) => (
-        <MathNodeView key={index} node={node} />
+        <span key={index} dir="ltr" style={{ unicodeBidi: 'isolate' }}>
+          <MathNodeView node={node} />
+        </span>
       ))}
     </span>
   );
@@ -144,6 +149,68 @@ function termStyle(changed: boolean): CSSProperties {
   };
 }
 
+
+// One table for every equals sign on the sheet: the same fixed columns in every
+// block, so the derivation reads down one vertical line instead of hopping.
+const EQ_COLS = ['46%', '8%', '46%'];
+
+function hasEquals(nodes: MathNode[] | undefined): boolean {
+  return (nodes ?? []).some(node => node.t === 'op' && node.v.trim() === '=');
+}
+
+function splitOnEquals(nodes: MathNode[]): { left: MathNode[]; right?: MathNode[] } {
+  const at = nodes.findIndex(node => node.t === 'op' && node.v.trim() === '=');
+  if (at < 0) return { left: nodes };
+  return { left: nodes.slice(0, at), right: nodes.slice(at + 1) };
+}
+
+function EqualsTable({
+  dir,
+  rows,
+}: {
+  dir: 'ltr' | 'rtl';
+  rows: { left: MathNode[]; right?: MathNode[]; changed?: boolean }[];
+}) {
+  return (
+    <table
+      dir={dir}
+      style={{ borderCollapse: 'collapse', borderSpacing: 0, font: 'inherit', tableLayout: 'fixed', width: '100%' }}
+    >
+      <colgroup>
+        <col style={{ width: EQ_COLS[0] }} />
+        <col style={{ width: EQ_COLS[1] }} />
+        <col style={{ width: EQ_COLS[2] }} />
+      </colgroup>
+      <tbody>
+        {rows.map((line, index) => {
+          const changed = line.changed === true;
+          const hasRight = Boolean(line.right && line.right.length > 0);
+
+          return (
+            <tr key={index}>
+              <td style={{ textAlign: 'right', padding: '0.06em 0.18em', whiteSpace: 'nowrap' }}>
+                <span style={termStyle(changed)}>
+                  <MathExpression nodes={line.left ?? []} />
+                </span>
+              </td>
+              <td style={{ textAlign: 'center', padding: '0.06em 0.1em', fontWeight: 700, color: changed ? CHANGED : undefined }}>
+                {hasRight ? '=' : ''}
+              </td>
+              <td style={{ textAlign: 'left', padding: '0.06em 0.18em', whiteSpace: 'nowrap' }}>
+                {hasRight ? (
+                  <span style={termStyle(changed)}>
+                    <MathExpression nodes={line.right ?? []} />
+                  </span>
+                ) : null}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 function MathBlockView({ stroke }: { stroke: BoardStroke }) {
   const size = stroke.size ?? 50;
   const color = stroke.emphasis === 'changed' ? CHANGED : stroke.color || INK;
@@ -153,7 +220,8 @@ function MathBlockView({ stroke }: { stroke: BoardStroke }) {
   const width = stroke.w ?? 820;
   const height =
     stroke.h ?? (stroke.kind === 'mathline' ? (stroke.lines?.length ?? 1) * size * 1.95 + 18 : size * 1.9);
-  const dir = stroke.dir ?? 'rtl';
+  // Maths is LTR inside an RTL board, always, unless a lesson says otherwise.
+  const dir = stroke.dir ?? 'ltr';
 
   const box: CSSProperties = {
     fontFamily: MATH_FONT,
@@ -172,55 +240,17 @@ function MathBlockView({ stroke }: { stroke: BoardStroke }) {
   return (
     <foreignObject x={x} y={y} width={width} height={height} style={{ overflow: 'visible' }}>
       <div className="mbFade" dir={dir} style={box}>
-        {stroke.kind === 'mathline' ? (
-          // A table, not a grid: the browser aligns a table's columns across
-          // every row by construction, so the equals signs cannot drift apart.
-          <table
+        {stroke.kind === 'math' && hasEquals(stroke.nodes) ? (
+          <EqualsTable dir={dir} rows={[splitOnEquals(stroke.nodes ?? [])]} />
+        ) : stroke.kind === 'mathline' ? (
+          <EqualsTable
             dir={dir}
-            style={{ borderCollapse: 'collapse', borderSpacing: 0, font: 'inherit', tableLayout: 'fixed', width: '100%' }}
-          >
-            {/* Fixed columns so the equals sign sits at the same place on every
-                line of every block: the eye follows one vertical line down the
-                derivation instead of a column that hops about. */}
-            <colgroup>
-              <col style={{ width: '46%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '46%' }} />
-            </colgroup>
-            <tbody>
-              {(stroke.lines ?? []).map((line, index) => {
-                const changed = line.changed === true || stroke.emphasis === 'changed';
-                const hasRight = Boolean(line.right && line.right.length > 0);
-
-                return (
-                  <tr key={index}>
-                    <td style={{ textAlign: 'left', padding: '0.06em 0.18em', whiteSpace: 'nowrap' }}>
-                      <span style={termStyle(changed)}>
-                        <MathExpression nodes={line.left ?? []} />
-                      </span>
-                    </td>
-                    <td
-                      style={{
-                        textAlign: 'center',
-                        padding: '0.06em 0.1em',
-                        fontWeight: 700,
-                        color: changed ? CHANGED : undefined,
-                      }}
-                    >
-                      {hasRight ? '=' : ''}
-                    </td>
-                    <td style={{ textAlign: 'right', padding: '0.06em 0.18em', whiteSpace: 'nowrap' }}>
-                      {hasRight ? (
-                        <span style={termStyle(changed)}>
-                          <MathExpression nodes={line.right ?? []} />
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+            rows={(stroke.lines ?? []).map(line => ({
+              left: line.left ?? [],
+              right: line.right,
+              changed: line.changed === true || stroke.emphasis === 'changed',
+            }))}
+          />
         ) : (
           <MathExpression nodes={stroke.nodes ?? []} />
         )}
