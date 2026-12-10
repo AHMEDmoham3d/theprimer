@@ -413,7 +413,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const speechKey = process.env.GEMINI_API_KEY;
   let audio: (string | null)[] = segments.map(() => null);
 
-  if (admin && speechKey) {
+  // Tonight the demo has to speak for him on a phone with no account, so the
+  // triangle path may voice a line the first time and replay it after that.
+  const maySpeak = Boolean(speechKey) && (Boolean(admin) || isTriangleTopic);
+
+  if (maySpeak) {
     // One voice request per segment, all in flight together, so the lesson is
     // ready in the time of its slowest line rather than the sum of all of them.
     audio = await Promise.all(segments.map(segment => speak(speechKey, segment.say)));
