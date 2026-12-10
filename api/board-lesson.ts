@@ -478,10 +478,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let title = TRIANGLE.title;
   let source: 'model' | 'fallback' = 'fallback';
   let generationError = '';
+  let shapeSample = '';
   let model = CHAT_MODEL;
   let promptTokens = 0;
   let completionTokens = 0;
 
+  // One retry: the model occasionally answers with a script that never draws.
+  // A second attempt costs a chat call, and a board lesson that is really
+  // generated is worth that. It is not a loop that hammers the provider.
+  for (let attempt = 1; attempt <= 2 && segments.length === 0; attempt += 1) {
   try {
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -514,15 +519,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const cleaned = cleanSegments(parsed.segments);
     const drawn = cleaned.filter(segment => segment.shapes.length > 0);
 
-    // A script that talks but never draws is not a board lesson: fall back.
+    // A script that talks but never draws is not a board lesson.
     if (drawn.length >= 4) {
       segments = cleaned;
       title = String(parsed.title || TRIANGLE.title).slice(0, 80);
       source = 'model';
+    } else {
+      generationError = `attempt ${attempt}: the model answered ${cleaned.length} segments, ${drawn.length} of them drawing`;
+      shapeSample = text.slice(0, 160);
     }
   } catch (error) {
-    generationError = error instanceof Error ? error.message : String(error);
+    generationError = `attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}`;
     console.error('board-lesson generation failed', error);
+  }
   }
 
   // The fixed triangle is only for the demo that opens on a preview link with
@@ -538,6 +547,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(502).json({
         error: 'الموديل مرجّعش درس صالح، فمفيش درس اتسجل ومفيش لينك. جرّب تولّد تاني.',
         detail: generationError || 'empty response',
+        sample: shapeSample || undefined,
         source: 'failed',
       });
     }
