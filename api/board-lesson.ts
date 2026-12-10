@@ -276,6 +276,15 @@ const TRIANGLE: { title: string; segments: Segment[] } = {
 function missingNotation(topic: string, segments: Segment[]): string {
   const wantsFraction = /كسر|كسور|fraction/i.test(topic);
   const wantsPower = /أس|اسس|قوى|power|exponent/i.test(topic);
+  const wantsEquation = /معادل|equation/i.test(topic);
+
+  // An equation is not four dots with letters next to them. If the topic asks
+  // for one to be solved, the answer has to carry a maths block the layout can
+  // place; a hand-drawn sketch of the steps is refused.
+  if (wantsEquation && !segments.some(segment => segment.shapes.some(shape => shape.kind === 'math' || shape.kind === 'mathline'))) {
+    return 'the topic is an equation and the answer drew no maths block';
+  }
+
   if (!wantsFraction && !wantsPower) return '';
 
   const nodes: { t?: string }[] = [];
@@ -564,6 +573,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '{"kind":"math","nodes":[{"t":"text","v":"٢س"},{"t":"op","v":"+"},{"t":"text","v":"٥"},{"t":"op","v":"="},{"t":"text","v":"١٣"}]}',
     '{"kind":"mathline","lines":[{"left":"٢س + ٥","right":"١٣"},{"left":"٢س","right":"٨","changed":true},{"left":"س","right":"٤","changed":true}]}',
     '- الكسر: {"t":"frac","n":"٥","d":"٢"} — الأس: {"t":"sup","v":"٢"} — الدليل تحت: {"t":"sub","v":"١"}.',
+    '- الكسر ممنوع يتكتب كنص زي «١/٢»، والأس ممنوع يتكتب زي «٢^٣»: الكسر frac node والأس sup node، ومفيش طريقة تانية.',
+    '- مثال كسر كامل: {"kind":"mathline","lines":[{"left":[{"t":"frac","n":"١","d":"٢"},{"t":"op","v":"+"},{"t":"frac","n":"١","d":"٣"}],"right":[{"t":"frac","n":"٥","d":"٦"}],"changed":true}]}',
+    '- مثال أسس: {"kind":"math","nodes":[{"t":"text","v":"٢"},{"t":"sup","v":"٣"},{"t":"op","v":"×"},{"t":"text","v":"٢"},{"t":"sup","v":"٢"},{"t":"op","v":"="},{"t":"text","v":"٢"},{"t":"sup","v":"٥"}]}',
+    '- ممنوع ترسم خطوات المعادلة نقط وحروف أو شرطات: كل خطوة بلوك math أو mathline، والشرطات القصيرة للحكاية الهندسية بس.',
     '- السطر اللي اتغير بيتعلم changed:true، والمحرك بيحطه تحت اللي قبله ومتحاذي معاه على =. ممنوع تحسب إحداثياته.',
     '- لو حد بيتشال من الطرفين، علّمه strike:true جوه text node في السطر، وممنوع ترسم خط بنفسك عليه.',
     '- كل عنصر ممكن ياخد delayMs (من أول الجملة، بالميلي ثانية) و durationMs، و emphasis: "changed" أو "faded".',
