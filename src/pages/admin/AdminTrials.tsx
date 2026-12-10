@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Badge, Card, EmptyState } from '@/components/ui';
+import { supabase } from '@/lib/supabase';
 import type { AdminPageProps } from './types';
 import {
   createTrialLesson,
@@ -71,6 +72,7 @@ export default function AdminTrials(_props: AdminPageProps) {
   const [term, setTerm] = useState<TrialLesson['term']>('term1');
   const [language, setLanguage] = useState<TrialLesson['language']>('ar');
   const [studentsCount, setStudentsCount] = useState(1);
+  const [mode, setMode] = useState<'trial' | 'board'>('trial');
   const [generating, setGenerating] = useState(false);
   const [createdLink, setCreatedLink] = useState('');
 
@@ -114,6 +116,38 @@ export default function AdminTrials(_props: AdminPageProps) {
     setCreatedLink('');
 
     try {
+      // The board is a delivery mode of the same trial: same single-use link,
+      // same spend metering, but the lesson arrives drawn and spoken.
+      if (mode === 'board') {
+        const { data } = await supabase.auth.getSession();
+        const token = data.session?.access_token;
+
+        const response = await fetch('/api/board-lesson', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            topic: lessonName.trim(),
+            students_count: studentsCount,
+            audience: `${curriculum} — ${stage} — ${term} — ${language === 'en' ? 'إنجليزي' : 'عربي'}`,
+            deliver: true,
+          }),
+        });
+
+        const payload = await response.json().catch(() => null);
+
+        if (!response.ok || !payload?.link) {
+          throw new Error(payload?.error || 'مش قادر أحضّر السبورة.');
+        }
+
+        setCreatedLink(`${window.location.origin}${payload.link}`);
+        setNotice('السبورة اتولّدت واللينك جاهز. اللينك بيفتح مرة واحدة بس — انسخه وابعته للطالب.');
+        setLessonName('');
+        return;
+      }
+
       const result = await createTrialLesson({
         lesson_name: lessonName.trim(),
         curriculum,
@@ -209,6 +243,18 @@ export default function AdminTrials(_props: AdminPageProps) {
         </div>
 
         <div className="grid gap-4 md:grid-cols-2">
+          <label className="block text-sm text-white/60">
+            طريقة التوصيل
+            <select
+              className={`mt-1 ${INPUT_CLASS}`}
+              value={mode}
+              onChange={event => setMode(event.target.value as 'trial' | 'board')}
+            >
+              <option value="trial">درس تفاعلي (أسئلة وتقرير)</option>
+              <option value="board">سبورة بصوت ورسم</option>
+            </select>
+          </label>
+
           <label className="block text-sm text-white/60">
             اسم الدرس
             <input

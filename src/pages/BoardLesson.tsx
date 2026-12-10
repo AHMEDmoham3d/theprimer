@@ -32,7 +32,6 @@ type Lesson = {
   silent?: number[];
 };
 
-type Student = { id: string; name: string };
 
 const INK = '#1f2937';
 const ACCENT = '#1a3f8f';
@@ -90,15 +89,7 @@ function spokenSeconds(text: string) {
 
 export default function BoardLesson() {
   const [lesson, setLesson] = useState<Lesson | null>(null);
-  const [phase, setPhase] = useState<'loading' | 'setup' | 'idle' | 'playing' | 'done' | 'error'>('loading');
-  const [students, setStudents] = useState<Student[]>([]);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [topic, setTopic] = useState('المثلث: الرؤوس والأضلاع ومجموع الزوايا');
-  const [newName, setNewName] = useState('');
-  const [setupBusy, setSetupBusy] = useState(false);
-  const [setupNote, setSetupNote] = useState('');
-  const [link, setLink] = useState('');
-  const [adminEmail, setAdminEmail] = useState('');
+  const [phase, setPhase] = useState<'loading' | 'idle' | 'playing' | 'done' | 'error'>('loading');
   const [error, setError] = useState('');
   const [visible, setVisible] = useState(0);
   const [caption, setCaption] = useState('');
@@ -186,29 +177,8 @@ export default function BoardLesson() {
           return;
         }
 
-        const { data } = await supabase.auth.getSession();
-        const token = data.session?.access_token;
-
-        // An admin gets the entry step: what to teach, and who it is for.
-        // Anyone else gets the fixed triangle, replayed from cache.
-        if (token) {
-          const probe = await fetch('/api/board-lesson', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ probe: true }),
-          });
-          const who = await probe.json().catch(() => null);
-
-          if (probe.ok && who?.admin) {
-            const { data: rows } = await supabase.from('students').select('id,name').order('name');
-            if (cancelled) return;
-            setAdminEmail(String(who.email || ''));
-            setStudents((rows || []) as Student[]);
-            setPhase('setup');
-            return;
-          }
-        }
-
+        // A lesson link is the only way in with content; without one the board
+        // shows the fixed triangle demo, replayed from cache.
         const payload = await askLesson({ topic: 'المثلث: الرؤوس والأضلاع ومجموع الزوايا' });
 
         if (!cancelled) {
@@ -322,53 +292,6 @@ export default function BoardLesson() {
     setSpoken(0);
   }, [clearTimers]);
 
-  const toggleStudent = (id: string) => {
-    setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]));
-  };
-
-  const addStudent = async () => {
-    const name = newName.trim();
-    if (!name) return;
-
-    const { data, error: insertError } = await supabase
-      .from('students')
-      .insert({ name })
-      .select('id,name')
-      .single();
-
-    if (insertError || !data) {
-      setSetupNote(insertError?.message || 'مش قادر أضيف الطالب.');
-      return;
-    }
-
-    const added = data as Student;
-    setStudents(current => [...current, added].sort((a, b) => a.name.localeCompare(b.name)));
-    setPicked(current => [...current, added.id]);
-    setNewName('');
-    setSetupNote('');
-  };
-
-  const buildLesson = async (deliver = false) => {
-    setSetupBusy(true);
-    setSetupNote('');
-
-    try {
-      const names = students.filter(student => picked.includes(student.id)).map(student => student.name);
-      const payload = await askLesson({
-        topic: topic.trim() || 'المثلث',
-        students: names,
-        ...(deliver ? { deliver: true } : {}),
-      });
-      setLesson(payload);
-      setLink(payload.link ? `${window.location.origin}${payload.link}` : '');
-      setPhase('idle');
-    } catch (lessonError) {
-      setSetupNote(lessonError instanceof Error ? lessonError.message : 'حصل خطأ.');
-    } finally {
-      setSetupBusy(false);
-    }
-  };
-
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);
 
@@ -380,14 +303,12 @@ export default function BoardLesson() {
         <div className="min-w-0">
           <p className="text-[10px] font-medium tracking-wide text-neutral-500">Your prime · سبورة</p>
           <h1 className="truncate text-sm font-bold text-neutral-900">
-            {phase === 'setup' ? 'سبورة الأدمن' : lesson?.title || 'بحضّر السبورة...'}
+            {lesson?.title || 'بحضّر السبورة...'}
           </h1>
         </div>
 
         <div className="flex items-center gap-2">
-          {phase === 'setup' ? (
-            <span className="max-w-[180px] truncate text-[10px] text-neutral-500">{adminEmail}</span>
-          ) : phase === 'playing' ? (
+          {phase === 'playing' ? (
             <button
               onClick={stop}
               className="flex items-center gap-1.5 rounded-full bg-neutral-900 px-3.5 py-2 text-[11px] font-semibold text-white"
@@ -414,83 +335,6 @@ export default function BoardLesson() {
         />
       </div>
 
-      {link && (
-        <div className="border-b border-neutral-200/80 bg-amber-50 px-5 py-2">
-          <p className="mx-auto max-w-3xl break-all text-center text-[11px] font-semibold text-neutral-800">
-            لينك الطالب (يتفتح مرة واحدة بس): <span className="font-mono">{link}</span>
-          </p>
-        </div>
-      )}
-
-      {phase === 'setup' ? (
-        <main className="mx-auto w-full max-w-xl flex-1 px-5 py-6">
-          <h2 className="text-base font-bold text-neutral-900">إيه اللي نعمله على السبورة النهاردة؟</h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-neutral-500">
-            اكتب الموضوع، واختار الطالب أو الطلبة. السبورة بتترسم مع الكلام، خطوة خطوة.
-          </p>
-
-          <label className="mt-5 block text-[11px] font-semibold text-neutral-600">الموضوع</label>
-          <input
-            value={topic}
-            onChange={event => setTopic(event.target.value)}
-            className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-500"
-          />
-
-          <label className="mt-5 block text-[11px] font-semibold text-neutral-600">لمين؟</label>
-          <div className="mt-1 max-h-52 divide-y divide-neutral-100 overflow-auto rounded-xl border border-neutral-300 bg-white">
-            {students.length === 0 && (
-              <p className="px-3 py-2 text-xs text-neutral-500">مفيش طلبة في النظام لسه. ضيف واحد من تحت.</p>
-            )}
-            {students.map(student => (
-              <label key={student.id} className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-800">
-                <input
-                  type="checkbox"
-                  checked={picked.includes(student.id)}
-                  onChange={() => toggleStudent(student.id)}
-                />
-                <span className="truncate">{student.name}</span>
-              </label>
-            ))}
-          </div>
-
-          <div className="mt-2 flex gap-2">
-            <input
-              value={newName}
-              onChange={event => setNewName(event.target.value)}
-              placeholder="اسم طالب جديد"
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-500"
-            />
-            <button
-              onClick={() => void addStudent()}
-              className="shrink-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-[11px] font-semibold text-neutral-800"
-            >
-              ضيف
-            </button>
-          </div>
-
-          <p className="mt-3 text-[11px] text-neutral-500">
-            {picked.length === 0 ? 'من غير اختيار، الدرس هيتسجل من غير اسم طالب.' : `${picked.length} مختار`}
-          </p>
-
-          {setupNote && <p className="mt-2 text-[11px] font-semibold text-red-600">{setupNote}</p>}
-
-          <button
-            onClick={() => void buildLesson(true)}
-            disabled={setupBusy}
-            className="mt-5 w-full rounded-full bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
-          >
-            {setupBusy ? 'بحضّر الدرس والصوت...' : 'حضّر واعمل لينك للطالب'}
-          </button>
-          <button
-            onClick={() => void buildLesson(false)}
-            disabled={setupBusy}
-            className="mt-2 w-full rounded-full border border-neutral-300 bg-white px-4 py-2 text-[11px] font-semibold text-neutral-800 disabled:opacity-40"
-          >
-            حضّر للمعاينة بس (من غير لينك)
-          </button>
-        </main>
-      ) : (
-      <>
       <main className="relative flex min-h-0 flex-1 items-center justify-center px-3 py-4">
         {phase === 'loading' && (
           <div className="flex items-center gap-2 text-sm text-neutral-500">
@@ -576,8 +420,6 @@ export default function BoardLesson() {
           <span>{phase === 'playing' ? `${spoken + 1} / ${lesson?.segments.length ?? 0}` : ' '}</span>
         </div>
       </footer>
-      </>
-      )}
     </div>
   );
 }

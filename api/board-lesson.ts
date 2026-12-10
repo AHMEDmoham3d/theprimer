@@ -316,7 +316,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; deliver?: boolean };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; deliver?: boolean; students_count?: unknown; audience?: string };
 
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
@@ -384,6 +384,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     ? body.students.map(value => String(value)).filter(Boolean).slice(0, 12)
     : [];
 
+  const audienceCount = Math.min(40, Math.max(1, Math.round(Number(body.students_count) || students.length || 1)));
+  const audienceNote = String(body.audience || '').slice(0, 200);
+
   const topic = String(body.topic || 'المثلث').slice(0, 120);
   const isTriangleTopic = /مثلث|triangle/i.test(topic);
 
@@ -408,6 +411,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const prompt = [
     'أنت مدرس رياضيات مصري بيدرّس على سبورة، بيكتب ويرسم وهو بيتكلم.',
     `الدرس المطلوب: ${topic}.`,
+    audienceCount > 5
+      ? `الجمهور: ${audienceCount} طالب — إنت واقف قدام فصل وأولياء أمور. ابدأ بنظرة عامة سريعة، وبعدين ادخل في التفاصيل، وخلّي كل جملة مفهومة من آخر الصف.`
+      : audienceCount > 1
+        ? `الجمهور: ${audienceCount} طلاب في مجموعة. خاطبهم بصيغة الجمع، وخلّي السبورة مفهومة لكل واحد فيهم.`
+        : 'الجمهور: طالب واحد. خاطبه بصيغة المفرد.',
+    audienceNote ? `المنهج والسياق: ${audienceNote}.` : '',
     'رجّع JSON بالشكل ده بالظبط:',
     '{"title":"عنوان قصير","segments":[{"say":"جملة أو جملتين بالعامية المصرية","shapes":[...]}]}',
     'قواعد الرسم:',
@@ -568,7 +577,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       lesson_name: topic,
       term: null,
       language: 'ar',
-      students_count: students.length,
+      students_count: audienceCount,
       prerequisites: [],
       content: { kind: 'board', title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, students },
       entry_token: entryToken,
