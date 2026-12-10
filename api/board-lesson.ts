@@ -316,7 +316,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string };
 
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
@@ -399,6 +399,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       once: true,
       session: sessionKey,
     });
+  }
+
+  // Deleting a synthetic test lesson is an admin action, done through the app
+  // so nobody has to open the shared database by hand.
+  if (body.cleanup) {
+    const who = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!who) return;
+
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أمسح الدرس.');
+
+    const token = String(body.cleanup).trim();
+    const { data: removed } = await db.from('trial_lessons').delete().eq('entry_token', token).select('id');
+
+    return res.status(200).json({ deleted: (removed || []).length });
   }
 
   // The board asks who is asking before it decides what to show: an admin gets
