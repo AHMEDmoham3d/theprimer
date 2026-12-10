@@ -12,7 +12,9 @@
 export type Point = { x: number; y: number };
 
 export type LayoutStroke = {
-  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow';
+  // Maths blocks pass through this module untouched: their placement is the
+  // maths column's job, not the triangle furniture's.
+  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline';
   x1?: number;
   y1?: number;
   x2?: number;

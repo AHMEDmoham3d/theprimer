@@ -26,6 +26,7 @@ import { ParentBilling } from '@/pages/parent/ParentBilling';
 import { LegalPage } from '@/pages/LegalPage';
 import TrialSession from '@/pages/TrialSession';
 import BoardLesson from '@/pages/BoardLesson';
+import BoardPreview from '@/dev/board-preview';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
@@ -190,6 +191,11 @@ function MainApp() {
   // The board lesson: voice first, the writing drawn stroke by stroke with it.
   if (window.location.pathname === '/board' || window.location.pathname === '/board/') {
     return <BoardLesson />;
+  }
+
+  // Local drawing check for the board's blocks: a real dry run, no audio.
+  if (window.location.pathname === '/dev/board-preview') {
+    return <BoardPreview />;
   }
 
   // Public single-use trial lesson page (/trial?t=...). No shell, no auth.

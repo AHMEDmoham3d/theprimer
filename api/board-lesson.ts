@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import { estimateCostUsd, recordUsage } from './_guard.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
+import { cleanMathBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
@@ -34,7 +35,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 const CHAT_MODEL = 'openai/gpt-oss-120b';
 
 type Stroke = {
-  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow';
+  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline';
+  id?: string;
   x1?: number;
   y1?: number;
   x2?: number;
@@ -47,11 +49,17 @@ type Stroke = {
   text?: string;
   size?: number;
   color?: string;
+  // Maths blocks: the model supplies the expression, the layout supplies x/y/w/h.
+  nodes?: unknown;
+  lines?: unknown;
+  emphasis?: 'new' | 'changed' | 'faded';
+  delayMs?: number;
+  durationMs?: number;
 };
 
 type Segment = { say: string; shapes: Stroke[] };
 
-const ALLOWED: Stroke['kind'][] = ['line', 'text', 'circle', 'rect', 'arrow'];
+const ALLOWED: Stroke['kind'][] = ['line', 'text', 'circle', 'rect', 'arrow', 'math', 'mathline'];
 
 function sendError(res: VercelResponse, status: number, message: string) {
   return res.status(status).json({ error: message });
@@ -136,6 +144,26 @@ function cleanStroke(raw: unknown): Stroke | null {
 
   const color = typeof item.color === 'string' && item.color.startsWith('#') ? item.color : undefined;
 
+  // Maths goes through its own sanitizer: no coordinate the model chose for a
+  // maths block ever reaches the board, only the expression and what changed.
+  if (isMathBlock(item)) {
+    const block = cleanMathBlock(item);
+    return block ? (block as unknown as Stroke) : null;
+  }
+
+  // Timing and emphasis belong to every drawn stroke: they are what turns a
+  // redrawn board into a derivation the eye can follow.
+  const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 40) : undefined;
+  const emphasis =
+    item.emphasis === 'changed' || item.emphasis === 'faded' || item.emphasis === 'new'
+      ? (item.emphasis as Stroke['emphasis'])
+      : undefined;
+  const delayMs = Number.isFinite(Number(item.delayMs)) ? Math.max(0, Number(item.delayMs)) : undefined;
+  const durationMs = Number.isFinite(Number(item.durationMs))
+    ? Math.min(Math.max(Number(item.durationMs), 120), 4000)
+    : undefined;
+  const timing = { id, emphasis, delayMs, durationMs };
+
   if (kind === 'text') {
     const text = String(item.text ?? '').trim().slice(0, 80);
     if (!text) return null;
@@ -146,6 +174,7 @@ function cleanStroke(raw: unknown): Stroke | null {
       y: clamp(item.y, 0, 1400, 60),
       size: clamp(item.size, 16, 64, 34),
       color,
+      ...timing,
     };
   }
 
@@ -156,6 +185,7 @@ function cleanStroke(raw: unknown): Stroke | null {
       y: clamp(item.y, 0, 1400, 500),
       r: clamp(item.r, 4, 400, 30),
       color,
+      ...timing,
     };
   }
 
@@ -167,6 +197,7 @@ function cleanStroke(raw: unknown): Stroke | null {
       w: clamp(item.w, 20, 900, 200),
       h: clamp(item.h, 20, 900, 120),
       color,
+      ...timing,
     };
   }
 
@@ -177,6 +208,7 @@ function cleanStroke(raw: unknown): Stroke | null {
     x2: clamp(item.x2, 0, 1000, 400),
     y2: clamp(item.y2, 0, 1400, 400),
     color,
+    ...timing,
   };
 }
 
@@ -494,6 +526,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '{"say":"هبدأ بنقطة أ فوق","shapes":[{"kind":"circle","x":500,"y":200,"r":10},{"kind":"text","x":540,"y":212,"text":"أ","size":36}]}',
     'ممنوع تكتب الشكل كنص زي "circle(200,1200,5)" أو "line(1,2,3,4)". كل شكل لازم يكون object فيه kind والمفاتيح بتاعته.',
     '- ممنوع ترسم الشكل النهائي مرة واحدة. ممنوع segment من غير shapes إلا لو بتتكلم بس.',
+    'قواعد الرياضيات (المعادلات والكسور والأسس):',
+    '- ممنوع تكتب معادلة كشكل text، وممنوع تحسب مكان المعادلة بإحداثيات. المعادلة بتتكتب بلوك math أو mathline والمحرك هو اللي بيحطها في عمود تحت بعض.',
+    '- math: تعبير واحد. mathline: أكتر من سطر متحاذي على علامة يساوي.',
+    '{"kind":"math","nodes":[{"t":"text","v":"٢س"},{"t":"op","v":"+"},{"t":"text","v":"٥"},{"t":"op","v":"="},{"t":"text","v":"١٣"}]}',
+    '{"kind":"mathline","lines":[{"left":"٢س + ٥","right":"١٣"},{"left":"٢س","right":"٨","changed":true},{"left":"س","right":"٤","changed":true}]}',
+    '- الكسر: {"t":"frac","n":"٥","d":"٢"} — الأس: {"t":"sup","v":"٢"} — الدليل تحت: {"t":"sub","v":"١"}.',
+    '- السطر اللي اتغير بيتعلم changed:true، والمحرك بيحطه تحت اللي قبله ومتحاذي معاه على =. ممنوع تحسب إحداثياته.',
+    '- لو حد بيتشال من الطرفين، علّمه strike:true جوه text node في السطر، وممنوع ترسم خط بنفسك عليه.',
+    '- كل عنصر ممكن ياخد delayMs (من أول الجملة، بالميلي ثانية) و durationMs، و emphasis: "changed" أو "faded".',
+    '- مثال لحل ٢س + ٥ = ١٣ في ٤ جمل: جملة ١ math فيها المعادلة، جملة ٢ mathline فيها سطر المعادلة وسطر بعد طرح ٥، جملة ٣ mathline فيها القسمة على ٢، جملة ٤ math فيها س = ٤ مع emphasis "changed".',
     '- الكلام يتكلم عن اللي بيترسم في نفس اللحظة، ويقول اسم النقطة أو الضلع اللي بيرسمه.',
     '- لو هتعلّم على ضلعين إنهم متساويين: ارسم في نفس الـ segment شرطة قصيرة (خط طوله بين ١٥ و ٣٠) على كل ضلع من الضلعين، والكلام في نفس الـ segment يذكر نفس الضلعين بنفس الحروف اللي كتبتها عند النقط (زي «أ ب» و«أ ج»).',
     '- ممنوع تكتب أسماء النقط أو الضلعين بحروف لاتينية زي AB أو AC. الحروف اللي فوق النقط هي نفسها اللي في الكلام.',
@@ -529,10 +571,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     const data = (await response.json().catch(() => null)) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
       model?: string;
-      choices?: { message?: { content?: string }; finish_reason?: string }[];
       error?: { message?: string };
     } | null;
 
@@ -600,8 +641,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   // Ticks and side labels are placed from the triangle that was drawn, not from
-  // the coordinates the model guessed for them.
-  segments = layoutTriangleFurniture(segments);
+  // the coordinates the model guessed for them. Maths blocks are placed in a
+  // column by the layout, never by a coordinate the model chose.
+  segments = layoutMathFlow(layoutTriangleFurniture(segments));
 
   // A dry run answers the drawing question without spending a speech request:
   // the admin gets the segments the model wrote, laid out exactly as the board
@@ -627,7 +669,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // triangle path may voice a line the first time and replay it after that.
   const maySpeak = Boolean(speechKey) && (Boolean(admin) || isTriangleTopic);
 
-  if (maySpeak) {
+  if (maySpeak && speechKey) {
     // What was already spoken is reused before anything is asked of the provider:
     // a stranger's visit replays the cache and never spends a synthesis call.
     const cached = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));

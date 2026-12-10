@@ -2,23 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Pause, Play, RotateCcw } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
+import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
 
-type Stroke = {
-  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow';
-  x1?: number;
-  y1?: number;
-  x2?: number;
-  y2?: number;
-  x?: number;
-  y?: number;
-  r?: number;
-  w?: number;
-  h?: number;
-  text?: string;
-  size?: number;
-  color?: string;
-};
-
+type Stroke = BoardStroke;
 type Segment = { say: string; shapes: Stroke[] };
 
 type Lesson = {
@@ -33,33 +19,11 @@ type Lesson = {
 };
 
 
-const INK = '#1f2937';
-const ACCENT = '#1a3f8f';
 const BOARD = '#fbfaf6';
 
 // Every stroke of the lesson, in the order a teacher would put them on the
 // board, each remembering which spoken line it belongs to.
-type Flat = { stroke: Stroke; segment: number; offset: number; total: number };
-
-function toPath(stroke: Stroke): string {
-  if (stroke.kind === 'line' || stroke.kind === 'arrow') {
-    return `M ${stroke.x1 ?? 0} ${stroke.y1 ?? 0} L ${stroke.x2 ?? 0} ${stroke.y2 ?? 0}`;
-  }
-  if (stroke.kind === 'circle') {
-    const r = stroke.r ?? 20;
-    const cx = stroke.x ?? 0;
-    const cy = stroke.y ?? 0;
-    return `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${r * 2} 0 a ${r} ${r} 0 1 0 ${-r * 2} 0`;
-  }
-  if (stroke.kind === 'rect') {
-    const x = stroke.x ?? 0;
-    const y = stroke.y ?? 0;
-    const w = stroke.w ?? 100;
-    const h = stroke.h ?? 60;
-    return `M ${x} ${y} L ${x + w} ${y} L ${x + w} ${y + h} L ${x} ${y + h} Z`;
-  }
-  return '';
-}
+type Flat = BoardItem;
 
 function decodeAudio(base64: string, sampleRate: number, context: AudioContext) {
   const binary = atob(base64);
@@ -91,7 +55,7 @@ export default function BoardLesson() {
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [phase, setPhase] = useState<'loading' | 'idle' | 'playing' | 'done' | 'error'>('loading');
   const [error, setError] = useState('');
-  const [visible, setVisible] = useState(0);
+  const [visible, setVisible] = useState<Set<number>>(() => new Set());
   const [caption, setCaption] = useState('');
   const [spoken, setSpoken] = useState(0);
 
@@ -106,7 +70,7 @@ export default function BoardLesson() {
 
     lesson.segments.forEach((segment, segmentIndex) => {
       segment.shapes.forEach((stroke, offset) => {
-        rows.push({ stroke, segment: segmentIndex, offset, total: segment.shapes.length });
+        rows.push({ stroke, segment: segmentIndex, offset, index: rows.length });
       });
     });
 
@@ -222,7 +186,7 @@ export default function BoardLesson() {
 
     stopRef.current = false;
     clearTimers();
-    setVisible(0);
+    setVisible(new Set());
     setCaption('');
     setSpoken(0);
     setPhase('playing');
@@ -254,16 +218,31 @@ export default function BoardLesson() {
       setCaption(segment.say);
       setSpoken(segmentIndex);
 
-      // The first stroke of a line lands with the first word, then the rest of
-      // the line's strokes are spread across the time the line takes to say.
-      if (count > 0) setVisible(base + 1);
+      // A stroke with its own delayMs lands on the clause that talks about it;
+      // without one, the line's strokes are spread across the time it takes to
+      // say. Nothing is ever drawn ahead of the sentence that explains it.
+      const reveal = (index: number) => {
+        setVisible(current => {
+          if (current.has(index)) return current;
+          const next = new Set(current);
+          next.add(index);
+          return next;
+        });
+      };
 
-      for (let step = 1; step < count; step += 1) {
-        timers.current.push(
-          window.setTimeout(() => {
-            setVisible(base + step + 1);
-          }, (durationMs * step) / count)
-        );
+      for (let step = 0; step < count; step += 1) {
+        const stroke = segment.shapes[step];
+        const scheduled =
+          typeof stroke.delayMs === 'number'
+            ? Math.min(stroke.delayMs, Math.max(durationMs - 220, 0))
+            : (durationMs * step) / count;
+
+        if (scheduled <= 0) {
+          reveal(base + step);
+          continue;
+        }
+
+        timers.current.push(window.setTimeout(() => reveal(base + step), scheduled));
       }
 
       await new Promise<void>(resolve => {
@@ -282,7 +261,7 @@ export default function BoardLesson() {
     }
 
     if (!stopRef.current) {
-      setVisible(flat.length);
+      setVisible(new Set(flat.map(item => item.index)));
       setPhase('done');
     }
   }, [clearTimers, flat.length, lesson, offsets]);
@@ -293,7 +272,7 @@ export default function BoardLesson() {
     contextRef.current?.close().catch(() => undefined);
     contextRef.current = null;
     setPhase('idle');
-    setVisible(0);
+    setVisible(new Set());
     setCaption('');
     setSpoken(0);
   }, [clearTimers]);
@@ -301,7 +280,7 @@ export default function BoardLesson() {
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);
 
-  const progress = flat.length > 0 ? Math.min(visible / flat.length, 1) : 0;
+  const progress = flat.length > 0 ? Math.min(visible.size / flat.length, 1) : 0;
 
   return (
     <div className="flex min-h-screen flex-col" style={{ background: BOARD }}>
@@ -353,57 +332,7 @@ export default function BoardLesson() {
         )}
 
         {lesson && phase !== 'error' && (
-          <svg
-            viewBox="60 140 900 1020"
-            className="h-full max-h-[calc(100vh-160px)] w-auto"
-            style={{ direction: 'ltr' }}
-          >
-            <style>{`
-              .ink { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 620ms cubic-bezier(.4,.1,.3,1) forwards; }
-              .inkText { opacity: 0; animation: fadeIn 420ms ease-out forwards; }
-              @keyframes draw { to { stroke-dashoffset: 0; } }
-              @keyframes fadeIn { to { opacity: 1; } }
-            `}</style>
-
-            {flat.map((row, index) => {
-              if (index >= visible) return null;
-
-              const { stroke } = row;
-              const color = stroke.color || INK;
-
-              if (stroke.kind === 'text') {
-                return (
-                  <text
-                    key={`${row.segment}-${row.offset}`}
-                    className="inkText"
-                    x={stroke.x ?? 0}
-                    y={stroke.y ?? 0}
-                    fill={color}
-                    fontSize={stroke.size ?? 34}
-                    fontWeight={700}
-                    fontFamily="'Noto Naskh Arabic', 'Segoe UI', sans-serif"
-                    textAnchor="middle"
-                  >
-                    {stroke.text}
-                  </text>
-                );
-              }
-
-              return (
-                <path
-                  key={`${row.segment}-${row.offset}`}
-                  className="ink"
-                  d={toPath(stroke)}
-                  pathLength={1}
-                  fill="none"
-                  stroke={color}
-                  strokeWidth={stroke.kind === 'circle' ? 2.5 : 5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              );
-            })}
-          </svg>
+          <BoardCanvas items={flat} visible={visible} />
         )}
       </main>
 
