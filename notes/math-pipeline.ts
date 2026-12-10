@@ -1,0 +1,79 @@
+// Checks the maths pipeline without the model or the browser: what the model
+// sends goes through the sanitizer and the column layout, and the placement is
+// the renderer's, never a coordinate the model chose.
+import { cleanMathBlock, layoutMathFlow, mathHeight, MATH_LEFT, MATH_TOP, MATH_GAP } from '../api/_boardMath.js';
+
+let failures = 0;
+function check(name: string, condition: boolean, detail = '') {
+  if (!condition) {
+    failures += 1;
+    console.log('FAIL', name, detail);
+  } else {
+    console.log('ok  ', name);
+  }
+}
+
+// 1. a maths block that arrives with coordinates is re-placed by the layout
+const raw = cleanMathBlock({
+  kind: 'math',
+  x: 900,
+  y: 40,
+  nodes: [{ t: 'text', v: '٢س' }, { t: 'op', v: '+' }, { t: 'text', v: '٥' }, { t: 'op', v: '=' }, { t: 'text', v: '١٣' }],
+})!;
+check('math block accepted', Boolean(raw));
+check('math block has no model coordinates yet', raw.x === undefined && raw.y === undefined);
+
+// 2. a line written as a plain string is turned into nodes
+const line = cleanMathBlock({
+  kind: 'mathline',
+  lines: [
+    { left: '٢س + ٥', right: '١٣' },
+    { left: '٢س', right: '٨', changed: true },
+  ],
+})!;
+check('string lines become nodes', line.lines?.[0]?.left?.[0]?.t === 'text');
+check('changed flag survives', line.lines?.[1]?.changed === true);
+
+// 3. a struck-out term survives, and a fraction and a power survive
+const rich = cleanMathBlock({
+  kind: 'math',
+  nodes: [{ t: 'text', v: '٥', strike: true }, { t: 'op', v: '=' }, { t: 'frac', n: '١', d: '٢' }, { t: 'sup', v: '٣' }],
+})!;
+check('strike survives', (rich.nodes?.[0] as { strike?: boolean }).strike === true);
+check('fraction survives', rich.nodes?.[2]?.t === 'frac');
+check('power survives', rich.nodes?.[3]?.t === 'sup');
+
+// 4. junk is refused rather than drawn
+check('empty math refused', cleanMathBlock({ kind: 'math', nodes: [] }) === null);
+check('empty mathline refused', cleanMathBlock({ kind: 'mathline', lines: [] }) === null);
+check('unknown node refused', cleanMathBlock({ kind: 'math', nodes: [{ t: 'video', v: 'x' }] }) === null);
+
+// 5. the column: two maths blocks stack, in order, with no overlap
+const segments = [
+  { say: 'a', shapes: [{ kind: 'math' } as { kind: string }] },
+  { say: 'b', shapes: [{ kind: 'text' } as { kind: string }] },
+  { say: 'c', shapes: [{ kind: 'mathline' } as { kind: string }] },
+];
+const placed = layoutMathFlow([
+  { say: 'a', shapes: [{ ...raw }] },
+  { say: 'b', shapes: [{ kind: 'text', x: 500, y: 200 }] },
+  { say: 'c', shapes: [{ ...line }] },
+] as never) as { shapes: { kind: string; x?: number; y?: number; h?: number }[] }[];
+
+const first = placed[0].shapes[0];
+const second = placed[1].shapes[0];
+const third = placed[2].shapes[0];
+
+check('first block at the top of the column', first.y === MATH_TOP, String(first.y));
+check('every maths block shares the left edge', first.x === MATH_LEFT && third.x === MATH_LEFT);
+check('a plain text stroke keeps the coordinate the model chose', second.x === 500 && second.y === 200);
+check(
+  'second block clears the first',
+  (third.y ?? 0) >= (first.y ?? 0) + (first.h ?? 0) + MATH_GAP - 1,
+  `${third.y} vs ${(first.y ?? 0) + (first.h ?? 0) + MATH_GAP}`,
+);
+check('block height comes from the layout', first.h === mathHeight(raw) && third.h === mathHeight(line));
+check('a two-line block is taller than a one-line block', (third.h ?? 0) > (first.h ?? 0));
+
+console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);
+process.exit(failures === 0 ? 0 : 1);

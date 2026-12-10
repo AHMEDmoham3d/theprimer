@@ -564,7 +564,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         model: CHAT_MODEL,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.4,
-        max_completion_tokens: 3000,
+        max_completion_tokens: 6000,
         response_format: { type: 'json_object' },
         stream: false,
       }),
