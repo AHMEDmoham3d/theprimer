@@ -267,7 +267,10 @@ async function speak(apiKey: string, text: string): Promise<string | null> {
     });
 
     if (!response.ok || !response.body) {
-      console.error('board tts failed', response.status);
+      // The provider's own words, not just its status: a quota stop and a
+      // rejected line look identical from the outside otherwise.
+      const detail = await response.text().catch(() => '');
+      console.error('board tts failed', response.status, detail.slice(0, 500));
       return null;
     }
 
@@ -314,7 +317,10 @@ async function speak(apiKey: string, text: string): Promise<string | null> {
 
     if (pending.trim()) handle(pending);
 
-    if (chunks.length === 0) return null;
+    if (chunks.length === 0) {
+      console.error('board tts returned no audio', text.slice(0, 80));
+      return null;
+    }
 
     return Buffer.concat(chunks).toString('base64');
   } catch (error) {
