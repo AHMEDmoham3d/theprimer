@@ -619,7 +619,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       curriculum: null,
       stage: null,
       lesson_name: topic,
-      term: null,
+      // term is NOT NULL on trial_lessons (check: term1|term2|full); a board lesson is not term-bound.
+      term: 'full',
       language: 'ar',
       students_count: audienceCount,
       prerequisites: [],
