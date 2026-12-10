@@ -42,3 +42,16 @@ Merge feat/live-board-tutor -> main, push, confirm theprimer.vercel.app serves /
 ## Known gaps (do not present as done)
 - No tap-to-ask on the board: no panning, no tapping a part to ask, no drift/understanding detection from input. Lecture only.
 - Board delivery mode has no end-of-lesson report (the interactive trial has it).
+
+## Stored lessons, not runtime generation (asked 10 Dec, not built yet)
+
+The board must generate once and serve stored data: a lesson is created, saved whole
+(including its audio), and opening it later makes no model call at all. No regeneration
+on open, no provider call on refresh. The only runtime model call left is a student's
+question, and that one uses the cheapest model that answers it, not the frontier model.
+
+Where it stands today: `api/board-lesson.ts` generates at request time for the admin
+flow, and the `/board?t=` entry reads a stored row from `trial_lessons` (audio included),
+so the student path is already stored-data only. What is missing is the generation side:
+one generate, one stored lesson, no second call, plus a cost/latency check that the
+stored lesson renders identically on every open.
