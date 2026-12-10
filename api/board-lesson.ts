@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import { estimateCostUsd, recordUsage } from './_guard.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
-import { cleanMathBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
+import { checkArithmetic, cleanMathBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
@@ -50,8 +50,8 @@ type Stroke = {
   size?: number;
   color?: string;
   // Maths blocks: the model supplies the expression, the layout supplies x/y/w/h.
-  nodes?: unknown;
-  lines?: unknown;
+  nodes?: import('./_boardMath.js').MathNode[];
+  lines?: import('./_boardMath.js').MathLine[];
   emphasis?: 'new' | 'changed' | 'faded';
   delayMs?: number;
   durationMs?: number;
@@ -628,18 +628,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const cleaned = cleanSegments(parsed.segments);
     const drawn = cleaned.filter(segment => segment.shapes.length > 0);
 
-    // A script that talks but never draws is not a board lesson, and neither is
-    // a fractions or powers answer that avoided the one node it had to use.
+    // A script that talks but never draws is not a board lesson, neither is a
+    // fractions or powers answer that avoided the one node it had to use, and
+    // nothing that adds up wrong is allowed onto a board at all.
     const notationGap = missingNotation(topic, cleaned);
+    const arithmetic = notationGap ? { ok: true as const } : checkArithmetic(cleaned);
+    const arithmeticGap = arithmetic.ok ? '' : `the arithmetic is wrong: ${arithmetic.reason}`;
 
-    if (drawn.length >= 4 && !notationGap) {
+    if (drawn.length >= 4 && !notationGap && !arithmeticGap) {
       segments = cleaned;
       title = String(parsed.title || TRIANGLE.title).slice(0, 80);
       source = 'model';
     } else {
       generationError = notationGap
         ? `attempt ${attempt}: ${notationGap}`
-        : `attempt ${attempt}: the model answered ${cleaned.length} segments, ${drawn.length} of them drawing`;
+        : arithmeticGap
+          ? `attempt ${attempt}: ${arithmeticGap}`
+          : `attempt ${attempt}: the model answered ${cleaned.length} segments, ${drawn.length} of them drawing`;
       shapeSample = text.slice(0, 160);
     }
   } catch (error) {

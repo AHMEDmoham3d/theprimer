@@ -1,7 +1,7 @@
 // Checks the maths pipeline without the model or the browser: what the model
 // sends goes through the sanitizer and the column layout, and the placement is
 // the renderer's, never a coordinate the model chose.
-import { cleanMathBlock, layoutMathFlow, mathHeight, MATH_LEFT, MATH_TOP, MATH_GAP } from '../api/_boardMath.js';
+import { checkArithmetic, cleanMathBlock, layoutMathFlow, mathHeight, MATH_LEFT, MATH_TOP, MATH_GAP } from '../api/_boardMath.js';
 
 let failures = 0;
 function check(name: string, condition: boolean, detail = '') {
@@ -82,6 +82,45 @@ const mixed = layoutMathFlow([
 ] as never) as { shapes: { kind: string }[] }[];
 check('a maths step keeps only its blocks', mixed[0].shapes.length === 1 && mixed[0].shapes[0].kind === 'math');
 check('a step with no maths keeps its geometry', mixed[1].shapes.length === 1 && mixed[1].shapes[0].kind === 'line');
+
+// 7. the arithmetic gate: a right derivation passes, a wrong one is refused
+const t = (v: string) => ({ t: 'text' as const, v });
+const o = (v: string) => ({ t: 'op' as const, v });
+const good = checkArithmetic([
+  { shapes: [{ kind: 'mathline', lines: [
+    { left: [t('٢س'), o('+'), t('٥')], right: [t('١٣')] },
+    { left: [t('٢س')], right: [t('٨')] },
+    { left: [t('س')], right: [t('٤')] },
+  ] }] },
+]);
+check('a correct derivation passes the gate', good.ok === true, JSON.stringify(good));
+
+const wrong = checkArithmetic([
+  { shapes: [{ kind: 'mathline', lines: [
+    { left: [t('٢س'), o('+'), t('٥')], right: [t('١٣')] },
+    { left: [t('٢س')], right: [t('٩')] },
+  ] }] },
+]);
+check('a step that solves to a different answer is refused', wrong.ok === false, JSON.stringify(wrong));
+
+const fractions = checkArithmetic([
+  { shapes: [{ kind: 'math', nodes: [
+    { t: 'frac', n: '١', d: '٢' }, o('+'), { t: 'frac', n: '١', d: '٣' }, o('='), { t: 'frac', n: '٥', d: '٦' },
+  ] }] },
+]);
+check('a correct fraction sum passes', fractions.ok === true, JSON.stringify(fractions));
+
+const badFractions = checkArithmetic([
+  { shapes: [{ kind: 'math', nodes: [
+    { t: 'frac', n: '١', d: '٢' }, o('+'), { t: 'frac', n: '١', d: '٣' }, o('='), { t: 'frac', n: '١', d: '٦' },
+  ] }] },
+]);
+check('a wrong fraction sum is refused', badFractions.ok === false, JSON.stringify(badFractions));
+
+const powers = checkArithmetic([
+  { shapes: [{ kind: 'math', nodes: [t('٢'), { t: 'sup', v: '٣' }, o('×'), t('٢'), { t: 'sup', v: '٢' }, o('='), t('٢'), { t: 'sup', v: '٥' }] }] },
+]);
+check('a power line is left alone rather than guessed at', powers.ok === true);
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);
 process.exit(failures === 0 ? 0 : 1);
