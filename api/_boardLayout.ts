@@ -32,6 +32,7 @@ export type LayoutSegment = { say?: string; shapes: LayoutStroke[] };
 const VERTEX_MAX_R = 14;
 const LABEL_GAP = 46; // px from the side to the middle of the label
 const TICK_HALF = 13; // half length of one tick mark
+const VERTEX_GAP = 40; // px from a vertex to the middle of its letter
 const TICK_AT = [0.42, 0.58]; // where along the side the two ticks sit
 const EPS = 1e-6;
 
@@ -124,6 +125,7 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
   // 2. Which letter names which vertex: the single-letter texts nearest a vertex.
   const letters = flat.filter((s) => s.kind === 'text' && norm(s.text).length === 1 && typeof s.x === 'number');
   const vertexLetter = new Map<number, string>();
+  const vertexLabelStroke = new Map<number, LayoutStroke>();
   for (const t of letters) {
     let best = -1;
     let bestD = Infinity;
@@ -134,7 +136,10 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
         best = i;
       }
     });
-    if (best >= 0 && bestD < 160 && !vertexLetter.has(best)) vertexLetter.set(best, norm(t.text));
+    if (best >= 0 && bestD < 160 && !vertexLetter.has(best)) {
+      vertexLetter.set(best, norm(t.text));
+      vertexLabelStroke.set(best, t);
+    }
   }
 
   // 3. Side labels: a text that names two vertices, e.g. "أب" or "ب ج".
@@ -161,7 +166,20 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
 
   // Only touch a figure that actually has furniture to place.
   const labels = flat.filter((s) => s.kind === 'text' && sideLabelFor(s) >= 0);
-  if (labels.length === 0 && looseTicks.length === 0) return segments;
+
+  // A tick the model drew a few pixels off its side is still a tick: short
+  // strokes near any side are re-placed from the geometry, exactly like the
+  // floating ones. A short stroke far from every side is left alone.
+  const tickStrokes = flat.filter((s) => {
+    if (s.kind !== 'line') return false;
+    const len = lineLength(s);
+    if (len < 12 || len > 90) return false;
+    const mid = lineMid(s);
+    const minD = Math.min(...sides.map(([a, b]) => sidePointDistance(mid, a, b).distance));
+    return minD <= 30 || looseTicks.includes(s);
+  });
+
+  if (labels.length === 0 && tickStrokes.length === 0 && vertexLabelStroke.size === 0) return segments;
 
   // 5. Which two sides carry the ticks. The words that go with the ticks are
   // the authority: a step that says "أ ب و ج أ متساويين" marks those two, even
@@ -194,9 +212,9 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
     return [...found].sort((x, y) => x - y);
   };
 
-  const tickSegment = segments.find((segment) =>
-    (segment.shapes || []).some((shape) => looseTicks.includes(shape)),
-  );
+  const tickSegment =
+    segments.find((segment) => namedSides(segment.say).length === 2) ||
+    segments.find((segment) => (segment.shapes || []).some((shape) => tickStrokes.includes(shape)));
   const spoken = namedSides(tickSegment?.say);
   let tickSides = geometricEqual;
   if (spoken.length === 2) {
@@ -215,6 +233,25 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
   // 6. Build the replacements.
   const replace = new Map<LayoutStroke, LayoutStroke[]>();
 
+  // A vertex letter sits on the point the model drew it next to, because the
+  // model puts it a few pixels from the dot and the dot then covers it. Push it
+  // out along the line from the centroid, so it lands outside the figure and
+  // clear of the dot, wherever the model happened to type it.
+  for (const [index, stroke] of vertexLabelStroke) {
+    const v = vertices[index];
+    const dx = v.x - centroid.x;
+    const dy = v.y - centroid.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const size = typeof stroke.size === 'number' ? stroke.size : 34;
+    replace.set(stroke, [
+      {
+        ...stroke,
+        x: Math.round(v.x + (dx / len) * VERTEX_GAP),
+        y: Math.round(v.y + (dy / len) * VERTEX_GAP + size * 0.34),
+      },
+    ]);
+  }
+
   for (const label of labels) {
     const index = sideLabelFor(label);
     const [a, b] = sides[index];
@@ -231,9 +268,10 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
     ]);
   }
 
-  if (looseTicks.length > 0 && tickSides.length === 2) {
-    const color = looseTicks[0].color;
-    const newTicks: LayoutStroke[] = [];
+  const drawTicks = tickSides.length === 2 && (tickStrokes.length > 0 || spoken.length === 2);
+  const newTicks: LayoutStroke[] = [];
+  if (drawTicks) {
+    const color = (tickStrokes[0] || {}).color || '#0f766e';
     for (const index of tickSides) {
       const [a, b] = sides[index];
       const along = {
@@ -247,9 +285,13 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
         newTicks.push(tickStroke(at, across, color));
       }
     }
-    // The first loose tick carries the replacements; the rest are dropped.
-    replace.set(looseTicks[0], newTicks);
-    for (const extra of looseTicks.slice(1)) replace.set(extra, []);
+    // The first tick carries the replacements; the rest are dropped. When the
+    // model drew none, the ticks are added to the segment that names the sides:
+    // a sentence that says two sides are equal has to show it on the board.
+    if (tickStrokes.length > 0) {
+      replace.set(tickStrokes[0], newTicks);
+      for (const extra of tickStrokes.slice(1)) replace.set(extra, []);
+    }
   }
 
   return segments.map((segment) => {
@@ -259,6 +301,7 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
       if (replacement) shapes.push(...replacement);
       else shapes.push(shape);
     }
+    if (tickStrokes.length === 0 && segment === tickSegment) shapes.push(...newTicks);
     return { ...segment, shapes };
   }) as T[];
 }
