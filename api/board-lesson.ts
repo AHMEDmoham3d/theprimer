@@ -309,7 +309,21 @@ async function speak(apiKey: string, text: string): Promise<string | null> {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const topic = String((req.body || {}).topic || 'المثلث').slice(0, 120);
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown };
+
+  // The board asks who is asking before it decides what to show: an admin gets
+  // the entry step, a stranger gets the fixed demo.
+  if (body.probe) {
+    const who = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!who) return;
+    return res.status(200).json({ admin: true, email: who.email });
+  }
+
+  const students = Array.isArray(body.students)
+    ? body.students.map(value => String(value)).filter(Boolean).slice(0, 12)
+    : [];
+
+  const topic = String(body.topic || 'المثلث').slice(0, 120);
   const isTriangleTopic = /مثلث|triangle/i.test(topic);
 
   // The triangle demo opens for anyone on the preview: it replays cached
@@ -450,7 +464,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try {
       await recordUsage({
         studentId: null,
-        studentName: 'تجربة السبورة — مثلث',
+        studentName: students.length > 0 ? students.join('، ') : 'تجربة السبورة — مثلث',
         type: 'board_lesson',
         subject: 'الرياضيات',
         promptTokens,
@@ -462,5 +476,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model });
+  const silent = audio.map((clip, index) => (clip ? null : index + 1)).filter((value): value is number => value !== null);
+
+  // An admin lesson that cannot speak is a failure, not a quiet board: say so
+  // instead of drawing along with no voice.
+  if (admin && silent.length === audio.length) {
+    return sendError(res, 502, 'الصوت مش راضي يتولد دلوقتي. السبورة مش هتشتغل من غير كلام.');
+  }
+
+  return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent });
 }
