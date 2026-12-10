@@ -316,7 +316,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; deliver?: boolean; students_count?: unknown; audience?: string };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string };
 
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
@@ -333,19 +333,47 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       audio?: (string | null)[];
       sampleRate?: number;
       voice?: string;
+      session_key?: string;
     } | null;
 
     if (!row || content?.kind !== 'board' || !content.segments) {
       return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
     }
 
+    // A refresh in the same browser must not kill the lesson: the first open
+    // hands out a resume key, and only that key can read the lesson again.
     if (row.used_at || row.status === 'used' || row.status === 'active') {
+      const resumeKey = String(body.session || '');
+
+      if (resumeKey && content.session_key && resumeKey === content.session_key) {
+        const resumeAudio = content.audio || [];
+        return res.status(200).json({
+          title: content.title || '',
+          segments: content.segments,
+          audio: resumeAudio,
+          sampleRate: content.sampleRate || SAMPLE_RATE,
+          voice: content.voice || VOICE,
+          source: 'model',
+          model: String(row.model || CHAT_MODEL),
+          silent: content.segments
+            .map((segment, index) => (resumeAudio[index] ? null : index + 1))
+            .filter((value): value is number => value !== null),
+          resumed: true,
+        });
+      }
+
       return res.status(410).json({ error: 'اللينك اتفتح خلاص.', redirect: '/' });
     }
 
+    const sessionKey = randomBytes(16).toString('hex');
+
     const { data: claimed } = await db
       .from('trial_lessons')
-      .update({ status: 'active', used_at: new Date().toISOString() })
+      .update({
+        status: 'active',
+        used_at: new Date().toISOString(),
+        content: { ...content, session_key: sessionKey },
+      })
       .eq('id', row.id)
       .is('used_at', null)
       .select('id');
@@ -369,6 +397,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       model: String(row.model || CHAT_MODEL),
       silent,
       once: true,
+      session: sessionKey,
     });
   }
 

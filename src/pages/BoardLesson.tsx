@@ -158,10 +158,12 @@ export default function BoardLesson() {
 
         // The single-use link a student was sent: one open, then it is dead.
         if (entryToken) {
+          const resumeKey = window.localStorage.getItem(`board:${entryToken}`) || '';
+
           const response = await fetch('/api/board-lesson', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ entry: entryToken }),
+            body: JSON.stringify({ entry: entryToken, ...(resumeKey ? { session: resumeKey } : {}) }),
           });
           const payload = await response.json().catch(() => null);
 
@@ -169,6 +171,10 @@ export default function BoardLesson() {
             window.location.replace(payload?.redirect || '/');
             return;
           }
+
+          // The first open hands out the resume key; a refresh in this browser
+          // uses it, a different browser does not have it and is turned away.
+          if (payload?.session) window.localStorage.setItem(`board:${entryToken}`, String(payload.session));
 
           if (!cancelled) {
             setLesson(payload as Lesson);
