@@ -297,6 +297,24 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
     }
   }
 
+  // Which side a drawn line is: its two ends are two of the three vertices.
+  const sideOfLine = (s: LayoutStroke): number => {
+    if (s.kind !== 'line') return -1;
+    const a = { x: s.x1 ?? 0, y: s.y1 ?? 0 };
+    const b = { x: s.x2 ?? 0, y: s.y2 ?? 0 };
+    for (let i = 0; i < 3; i += 1) {
+      const j = (i + 1) % 3;
+      const ends =
+        (dist(a, vertices[i]) < 12 && dist(b, vertices[j]) < 12) ||
+        (dist(a, vertices[j]) < 12 && dist(b, vertices[i]) < 12);
+      if (ends) return i;
+    }
+    return -1;
+  };
+
+  // The side a model label already names, so a side is never named twice.
+  const namedSide = new Set<number>(labels.map((label) => sideLabelFor(label)).filter((i) => i >= 0));
+
   return segments.map((segment) => {
     const shapes: LayoutStroke[] = [];
     for (const shape of segment.shapes || []) {
@@ -305,6 +323,30 @@ export function layoutTriangleFurniture<T extends LayoutSegment>(segments: T[]):
       else shapes.push(shape);
     }
     if (tickStrokes.length === 0 && segment === tickSegment) shapes.push(...newTicks);
+
+    // A side gets its name on the segment that draws it, so the label appears
+    // exactly when that side does, and never twice for the same side.
+    for (const shape of segment.shapes || []) {
+      const index = sideOfLine(shape);
+      if (index < 0 || namedSide.has(index)) continue;
+      const a = vertexLetter.get(index);
+      const b = vertexLetter.get((index + 1) % 3);
+      if (!a || !b) continue;
+      const [p1, p2] = sides[index];
+      const mid = midpoint(p1, p2);
+      const n = outwardNormal(p1, p2, centroid);
+      const size = 34;
+      namedSide.add(index);
+      shapes.push({
+        kind: 'text',
+        text: `${a} ${b}`,
+        x: Math.round(mid.x + n.x * LABEL_GAP),
+        y: Math.round(mid.y + n.y * LABEL_GAP + size * 0.34),
+        size,
+        color: '#1a3f8f',
+      });
+    }
+
     return { ...segment, shapes };
   }) as T[];
 }

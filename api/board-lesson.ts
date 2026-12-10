@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-import { recordUsage } from './_guard.js';
+import { estimateCostUsd, recordUsage } from './_guard.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { createHash, randomBytes } from 'crypto';
 
@@ -339,7 +339,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean };
 
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
@@ -522,7 +522,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         model: CHAT_MODEL,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.4,
-        max_completion_tokens: 2000,
+        max_completion_tokens: 3000,
         response_format: { type: 'json_object' },
         stream: false,
       }),
@@ -532,6 +532,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       choices?: { message?: { content?: string } }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
       model?: string;
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
       error?: { message?: string };
     } | null;
 
@@ -542,6 +543,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     model = String(data?.model || CHAT_MODEL);
 
     const text = String(data?.choices?.[0]?.message?.content || '');
+    const finishReason = String(data?.choices?.[0]?.finish_reason || '');
+    if (finishReason && finishReason !== 'stop') {
+      // A cut-off answer is not a bad schema: it is a budget that ran out, and
+      // the provider's own validator reports it as invalid JSON.
+      generationError = `attempt ${attempt}: the model stopped at ${finishReason} after ${text.length} characters`;
+      shapeSample = text.slice(-160);
+      continue;
+    }
     const parsed = JSON.parse(text) as { title?: string; segments?: unknown };
     const cleaned = cleanSegments(parsed.segments);
     const drawn = cleaned.filter(segment => segment.shapes.length > 0);
@@ -593,6 +602,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Ticks and side labels are placed from the triangle that was drawn, not from
   // the coordinates the model guessed for them.
   segments = layoutTriangleFurniture(segments);
+
+  // A dry run answers the drawing question without spending a speech request:
+  // the admin gets the segments the model wrote, laid out exactly as the board
+  // would draw them, and nothing is saved.
+  if (body.dry && admin) {
+    return res.status(200).json({
+      title,
+      segments,
+      source,
+      model,
+      dry: true,
+      promptTokens,
+      completionTokens,
+      cost_usd: estimateCostUsd(promptTokens, completionTokens),
+      detail: generationError || undefined,
+    });
+  }
 
   const speechKey = process.env.GEMINI_API_KEY;
   let audio: (string | null)[] = segments.map(() => null);
@@ -685,7 +711,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       status: 'live',
       model,
       tokens_used: promptTokens + completionTokens,
-      cost_usd: 0,
+      // The invoice line is the tokens that were really spent at the model's
+      // published rate, not a zero placeholder.
+      cost_usd: estimateCostUsd(promptTokens, completionTokens),
       created_by: admin.email,
     });
 
