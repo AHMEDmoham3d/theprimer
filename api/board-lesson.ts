@@ -219,9 +219,22 @@ function cleanSegments(raw: unknown): Segment[] {
     .map(item => {
       const segment = (item || {}) as Record<string, unknown>;
       const say = String(segment.say ?? '').trim().slice(0, 400);
-      const shapes = Array.isArray(segment.shapes)
-        ? segment.shapes.map(cleanStroke).filter((shape): shape is Stroke => Boolean(shape)).slice(0, 8)
-        : [];
+      const rawShapes: unknown[] = Array.isArray(segment.shapes) ? [...segment.shapes] : [];
+
+      // The model sometimes hangs the maths block off the segment itself,
+      // "math": {...}, instead of putting it in shapes. It is the same
+      // structured block, so it is read from there rather than lost.
+      for (const key of ['math', 'mathline'] as const) {
+        const loose = segment[key];
+        if (loose && typeof loose === 'object' && !rawShapes.some(shape => {
+          const s = shape as Record<string, unknown> | null;
+          return s && s.kind === key;
+        })) {
+          rawShapes.push({ ...(loose as Record<string, unknown>), kind: key });
+        }
+      }
+
+      const shapes = rawShapes.map(cleanStroke).filter((shape): shape is Stroke => Boolean(shape)).slice(0, 8);
 
       if (!say) return null;
 
@@ -581,6 +594,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- لو حد بيتشال من الطرفين، علّمه strike:true جوه text node في السطر، وممنوع ترسم خط بنفسك عليه.',
     '- كل عنصر ممكن ياخد delayMs (من أول الجملة، بالميلي ثانية) و durationMs، و emphasis: "changed" أو "faded".',
     '- مثال لحل ٢س + ٥ = ١٣ في ٤ جمل: جملة ١ math فيها المعادلة، جملة ٢ mathline فيها سطر المعادلة وسطر بعد طرح ٥، جملة ٣ mathline فيها القسمة على ٢، جملة ٤ math فيها س = ٤ مع emphasis "changed".',
+    '- البلوك بيتحط جوه shapes زي أي شكل تاني، مش مفتاح لوحده في الـ segment. مثال segment كامل: {"say":"نكتب المعادلة","shapes":[{"kind":"math","nodes":[{"t":"text","v":"٢س"},{"t":"op","v":"+"},{"t":"text","v":"٥"},{"t":"op","v":"="},{"t":"text","v":"١٣"}]}]}',
     '- الكلام يتكلم عن اللي بيترسم في نفس اللحظة، ويقول اسم النقطة أو الضلع اللي بيرسمه.',
     '- لو هتعلّم على ضلعين إنهم متساويين: ارسم في نفس الـ segment شرطة قصيرة (خط طوله بين ١٥ و ٣٠) على كل ضلع من الضلعين، والكلام في نفس الـ segment يذكر نفس الضلعين بنفس الحروف اللي كتبتها عند النقط (زي «أ ب» و«أ ج»).',
     '- ممنوع تكتب أسماء النقط أو الضلعين بحروف لاتينية زي AB أو AC. الحروف اللي فوق النقط هي نفسها اللي في الكلام.',
