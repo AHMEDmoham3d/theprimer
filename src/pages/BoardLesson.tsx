@@ -289,6 +289,12 @@ export default function BoardLesson() {
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);
 
+  useEffect(() => {
+    if (silentLines.length > 0) {
+      console.warn('board: segments without audio', silentLines);
+    }
+  }, [silentLines.join(',')]);
+
   const progress = flat.length > 0 ? Math.min(visible.size / flat.length, 1) : 0;
 
   return (
@@ -346,15 +352,11 @@ export default function BoardLesson() {
       </main>
 
       <footer className="border-t border-neutral-200/80 px-5 py-4">
-        {silentLines.length > 0 && (
-          <p className="mx-auto mb-1 max-w-3xl text-center text-[11px] font-semibold text-red-600">
-            الصوت مش جاهز في السطور: {silentLines.join('، ')} — السبورة بتترسم فيها من غير كلام.
-          </p>
-        )}
+        {/* A segment without audio is the board's business, not the student's.
+            It is reported in the API response and logged below, never drawn. */}
         <p
           className={`mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed ${currentSilent ? 'text-red-600' : 'text-neutral-800'}`}
         >
-          {currentSilent && <span className="font-semibold">(السطر ده من غير صوت) </span>}
           {caption || (lesson ? 'دوس «ابدأ الدرس» والسبورة هتترسم مع الكلام.' : ' ')}
         </p>
         <div className="mx-auto mt-1 flex max-w-3xl items-center justify-between text-[10px] text-neutral-400">

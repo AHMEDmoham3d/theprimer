@@ -140,6 +140,18 @@ check('a power line is left alone rather than guessed at', powers.ok === true);
   const tiny = applyBoardHygiene([{ shapes: [{ kind: 'text', text: 'أ', x: 300, y: 300, size: 18 }] }]);
   check('a word too small to read is dropped', tiny[0].shapes.length === 0);
 
+  const doodle = applyBoardHygiene([
+    { shapes: [{ kind: 'math', nodes: [{ t: 'text', v: 'س' }], x: 110, y: 250, w: 820, h: 95 }] },
+    { shapes: [{ kind: 'circle', x: 200, y: 200, r: 10 }, { kind: 'text', text: 'س', x: 220, y: 212, size: 36 }, { kind: 'arrow', x1: 210, y1: 200, x2: 310, y2: 200 }] },
+  ]);
+  check('a lone dot with an arrow in a maths lesson is dropped', doodle[1].shapes.length === 0);
+
+  const figureInMaths = applyBoardHygiene([
+    { shapes: [{ kind: 'math', nodes: [{ t: 'text', v: 'س' }], x: 110, y: 900, w: 820, h: 95 }] },
+    { shapes: [{ kind: 'rect', x: 200, y: 300, w: 400, h: 200 }] },
+  ]);
+  check('a rectangle in a maths lesson stays', figureInMaths[1].shapes.length === 1);
+
   const drawing = applyBoardHygiene([{ shapes: [{ kind: 'circle', x: 500, y: 210, r: 10 }, { kind: 'text', text: 'أ', x: 545, y: 222, size: 40 }, { kind: 'line', x1: 500, y1: 210, x2: 250, y2: 720 }] }]);
   check('a labelled point on a drawn side survives', drawing[0].shapes.length === 3);
 

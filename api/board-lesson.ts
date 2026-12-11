@@ -479,7 +479,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const adminAudio = content.audio || [];
       return res.status(200).json({
         title: content.title || '',
-        segments: layoutTriangleFurniture(content.segments),
+        segments: applyBoardHygiene(layoutTriangleFurniture(content.segments)),
         audio: adminAudio,
         sampleRate: content.sampleRate || SAMPLE_RATE,
         voice: content.voice || VOICE,
@@ -501,7 +501,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const resumeAudio = content.audio || [];
         return res.status(200).json({
           title: content.title || '',
-          segments: layoutTriangleFurniture(content.segments),
+          segments: applyBoardHygiene(layoutTriangleFurniture(content.segments)),
           audio: resumeAudio,
           sampleRate: content.sampleRate || SAMPLE_RATE,
           voice: content.voice || VOICE,
@@ -541,7 +541,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     return res.status(200).json({
       title: content.title || '',
-      segments: layoutTriangleFurniture(content.segments),
+      segments: applyBoardHygiene(layoutTriangleFurniture(content.segments)),
       audio,
       sampleRate: content.sampleRate || SAMPLE_RATE,
       voice: content.voice || VOICE,

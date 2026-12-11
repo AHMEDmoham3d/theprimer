@@ -445,6 +445,35 @@ function offSheet(box: { x1: number; y1: number; x2: number; y2: number }): bool
 }
 
 export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] }>(segments: T[]): T[] {
+  const hasMath = segments.some(segment => segment.shapes.some(shape => isMathBlock(shape as { kind?: string })));
+
+  // In a lesson that already has maths blocks, hand-drawn ink has to be a
+  // figure to earn its place: a rectangle, or two lines or more. A lone dot
+  // with an arrow next to it is the model doodling, and it goes.
+  if (hasMath) {
+    const figure = segments.some(segment =>
+      segment.shapes.some(shape => {
+        const kind = String(shape.kind || '');
+        if (kind === 'rect') return true;
+        if (kind !== 'line' && kind !== 'arrow') return false;
+        return true;
+      }),
+    );
+    const lineCount = segments.reduce(
+      (total, segment) => total + segment.shapes.filter(shape => ['line', 'arrow'].includes(String(shape.kind || ''))).length,
+      0,
+    );
+    const hasRect = segments.some(segment => segment.shapes.some(shape => String(shape.kind || '') === 'rect'));
+
+    if (!hasRect && lineCount < 2) {
+      return segments.map(segment => {
+        const shapes = segment.shapes.filter(shape => isMathBlock(shape as { kind?: string }));
+        return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
+      });
+    }
+    void figure;
+  }
+
   // The boxes of the maths blocks: the column owns that band, so ink that
   // lands in it is dropped. Everything else the model drew stays, because a
   // rectangle or a triangle is a legible drawing, not noise.
