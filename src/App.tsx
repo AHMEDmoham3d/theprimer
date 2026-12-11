@@ -201,10 +201,11 @@ function MainApp() {
   }
 
   // The teacher's door has its own address so it can be sent as a link.
-  if (window.location.pathname === '/teacher' || window.location.pathname === '/teacher/') {
+  if ((window.location.pathname === '/teacher' || window.location.pathname === '/teacher/') && appState !== 'app') {
     return (
       <TeacherLogin
         onSuccess={() => {
+          window.history.replaceState(null, '', '/');
           setRole('teacher');
           setSchoolId(undefined);
           setStudentId(undefined);

@@ -70,7 +70,14 @@ export function TeacherLogin({ onSuccess, onBack }: TeacherLoginProps) {
 
       onSuccess();
     } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : 'تعذّر تسجيل الدخول.');
+      const raw = loginError instanceof Error ? loginError.message : '';
+      const arabic =
+        /email not confirmed/i.test(raw) ? 'الإيميل لسه مش متفعل. فعّله من الرسالة اللي جتلك وبعدين ادخل.'
+        : /invalid login credentials/i.test(raw) ? 'الإيميل أو كلمة المرور غلط.'
+        : /password should be at least/i.test(raw) ? 'كلمة المرور قصيرة، ٦ حروف على الأقل.'
+        : /user already registered/i.test(raw) ? 'الإيميل ده له حساب بالفعل. ادخل من تاب «دخول».'
+        : '';
+      setError(arabic || raw || 'تعذّر تسجيل الدخول.');
     } finally {
       setLoading(false);
     }
