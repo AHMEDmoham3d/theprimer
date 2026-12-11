@@ -62,15 +62,15 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
     if (unit?.subject_id) {
       const { data: subjectRow } = await db
         .from('curriculum_grade_subjects')
-        .select('name_ar, grade_id')
+        .select('subject_name_ar, grade')
         .eq('id', unit.subject_id)
         .maybeSingle();
-      subject = String(subjectRow?.name_ar || '');
-      if (subjectRow?.grade_id) {
+      subject = String(subjectRow?.subject_name_ar || '');
+      if (subjectRow?.grade) {
         const { data: gradeRow } = await db
           .from('curriculum_grades')
           .select('grade_name_ar')
-          .eq('id', subjectRow.grade_id)
+          .eq('grade_code', subjectRow.grade)
           .maybeSingle();
         grade = String(gradeRow?.grade_name_ar || '');
       }
@@ -251,7 +251,9 @@ function cleanStroke(raw: unknown): Stroke | null {
   const durationMs = Number.isFinite(Number(item.durationMs))
     ? Math.min(Math.max(Number(item.durationMs), 120), 4000)
     : undefined;
-  const timing = { id, emphasis, delayMs, durationMs };
+  const part = Number((item as Record<string, unknown>).part);
+  const partTitle = String((item as Record<string, unknown>).partTitle ?? '').slice(0, 80);
+  const timing = { id, emphasis, delayMs, durationMs, ...(Number.isFinite(part) && part > 0 ? { part } : {}), ...(partTitle ? { partTitle } : {}) };
 
   if (kind === 'text') {
     const text = String(item.text ?? '').trim().slice(0, 80);
@@ -744,8 +746,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     'رجّع JSON بالشكل ده بالظبط:',
     '{"title":"عنوان الدرس","segments":[{"say":"فقرة كاملة بالعامية المصرية","shapes":[...]}]}',
     'شكل الدرس — ده الأهم:',
-    '- الدرس حصة كاملة، مش عنوان. من ١٤ لـ ١٨ segment بالترتيب.',
-    '- كل segment فقرة شرح كاملة: من ٣ لـ ٥ جمل (٦٠ لـ ١٠٠ كلمة)، عن محتوى الدرس نفسه من المنهج والمرحلة اللي فوق.',
+    '- الدرس حصة كاملة، مش عنوان. من ١٦ لـ ٢٠ segment بالترتيب، مقسومة ٣ أجزاء.',
+    '- كل جزء ٦ لـ ٧ segments وكل segment فيه "part" (١ أو ٢ أو ٣) و"partTitle" (عنوان الجزء بالعربي). كل جزء بيغطي فكرة كاملة من الدرس في ٥ لـ ٧ دقايق كلام.',
+    '- آخر segment في كل جزء يلخّص الجزء في سطرين قبل ما تبدأ اللي بعده.',
+    '- كل segment فقرة شرح كاملة: من ٦ لـ ٨ جمل (١٠٠ لـ ١٤٠ كلمة)، عن محتوى الدرس نفسه من المنهج والمرحلة اللي فوق.',
     '- كل segment لازم يكتب على السبورة حاجة مفيدة من محتوى الفقرة: بلوك notes من ٤ لـ ٦ سطور في الدرس اللي مش رياضيات، أو math/mathline في الرياضيات. ممنوع segment من غير بلوك على السبورة.',
     '- الترتيب: أول segment يفتح الدرس ويقول إحنا هنفهم إيه النهاردة من غير ما يسأل الطالب حاجة. بعده فقرات الشرح واحد ورا التاني، كل فقرة تبني على اللي قبلها. آخر segment أو اتنين تلخيص وأسئلة تقييم.',
     '- ممنوع أي segment في وسط الشرح يبدأ بسؤال للطالب أو يقول «عايز تبقى مميز في إيه؟» أو أي سؤال افتتاحي. الأسئلة في الآخر بس، كتقييم.',
@@ -783,7 +787,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- لو هتعلّم على ضلعين إنهم متساويين: ارسم في نفس الـ segment شرطة قصيرة (خط طوله بين ١٥ و ٣٠) على كل ضلع من الضلعين، والكلام في نفس الـ segment يذكر نفس الضلعين بنفس الحروف اللي كتبتها عند النقط (زي «أ ب» و«أ ج»).',
     '- ممنوع تكتب أسماء النقط أو الضلعين بحروف لاتينية زي AB أو AC. الحروف اللي فوق النقط هي نفسها اللي في الكلام.',
     '- ممنوع تكتب علامة يساوي «=» كشكل text في وسط الشكل. التساوي بيبان من الشرطة اللي على الضلعين.',
-    '- ١٤ لـ ١٨ segment، والأرقام في الكلام بالحروف أو بالعربي.',
+    '- ١٦ لـ ٢٠ segment في ٣ أجزاء، والأرقام في الكلام بالحروف أو بالعربي.',
   ].join('\n');
 
   let segments: Segment[] = [];
@@ -847,8 +851,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const arithmeticGap = arithmetic.ok ? '' : `the arithmetic is wrong: ${arithmetic.reason}`;
 
     const spoken = cleaned.reduce((total, segment) => total + segment.say.length, 0);
-    const longEnough = cleaned.length >= 12 && spoken >= 2500;
-    if (drawn.length >= 12 && longEnough && !notationGap && !arithmeticGap) {
+    const parts = new Set(cleaned.map(segment => (segment as Record<string, unknown>).part).filter(Boolean));
+    const longEnough = cleaned.length >= 14 && spoken >= 9000 && parts.size >= 3;
+    if (drawn.length >= 14 && longEnough && !notationGap && !arithmeticGap) {
       segments = cleaned;
       title = String(parsed.title || TRIANGLE.title).slice(0, 80);
       source = 'model';
@@ -857,7 +862,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? `attempt ${attempt}: ${notationGap}`
         : arithmeticGap
           ? `attempt ${attempt}: ${arithmeticGap}`
-          : `attempt ${attempt}: the model answered ${cleaned.length} segments (${drawn.length} drawing, ${spoken} characters of speech), which is not a full lesson`;
+          : `attempt ${attempt}: the model answered ${cleaned.length} segments in ${parts.size} parts (${drawn.length} drawing, ${spoken} characters of speech), which is not a full lesson`;
       shapeSample = text.slice(0, 160);
     }
   } catch (error) {
