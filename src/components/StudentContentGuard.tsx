@@ -104,7 +104,7 @@ export function StudentContentGuard({
           />
 
           <p className="text-sm text-neutral-400">
-            جاري التحقق من صلاحية الوصول...
+            جارٍ التحقق من صلاحية الوصول...
           </p>
         </div>
       </div>

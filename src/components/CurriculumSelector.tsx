@@ -72,7 +72,7 @@ export function CurriculumSelector({ studentId, currentCurriculumId, onCurriculu
     return (
       <div className="flex items-center justify-center p-8 bg-[#141414] rounded-2xl border border-[#2a2a2a]">
         <Loader2 className="animate-spin text-neutral-400" size={24} />
-        <span className="mr-2 text-xs text-neutral-400">جاري تحميل المناهج الدراسية...</span>
+        <span className="mr-2 text-xs text-neutral-400">جارٍ تحميل المناهج الدراسية...</span>
       </div>
     );
   }
@@ -130,7 +130,7 @@ export function CurriculumSelector({ studentId, currentCurriculumId, onCurriculu
 
         {curricula.length === 0 && (
           <p className="col-span-2 text-xs text-amber-400 text-center py-4">
-            لا توجد مناهج مضافة في قاعدة البيانات حالياً. تأكد من إضافة بيانات في جدول (curricula).
+            مفيش مناهج متاحة دلوقتي. جرّب تاني بعد شوية أو كلّم الدعم.
           </p>
         )}
       </div>

@@ -11,6 +11,7 @@ import {
 import { randomBytes } from 'node:crypto';
 
 import { recordUsage } from './_guard.js';
+import { arabicServerError } from './_arabic-error';
 
 // The trial is the product demo: one generated lesson, one single-use link.
 // The link is consumed on entry, the session carries its own token so a refresh
@@ -903,7 +904,7 @@ export default async function handler(
     return sendError(
       res,
       500,
-      error instanceof Error ? error.message : 'حصل خطأ غير متوقع.'
+      arabicServerError(error)
     );
   }
 }

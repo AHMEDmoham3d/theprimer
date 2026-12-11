@@ -233,7 +233,7 @@ function AddSchoolModal({ onClose, onCreated }: { onClose: () => void; onCreated
 
         <button onClick={submit} disabled={submitting} className="btn-primary w-full mt-5 disabled:opacity-50">
           {submitting ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-          {submitting ? 'جاري الإضافة...' : 'إضافة المدرسة'}
+          {submitting ? 'جارٍ الإضافة...' : 'إضافة المدرسة'}
         </button>
       </div>
     </div>

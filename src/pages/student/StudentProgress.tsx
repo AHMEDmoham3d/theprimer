@@ -390,7 +390,7 @@ export function StudentProgress({
                         ))
                       ) : (
                         <span className="text-[10px] text-neutral-500">
-                          جاري التقييم...
+                          جارٍ التقييم...
                         </span>
                       )}
                     </div>

@@ -80,7 +80,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
             <p className="text-sm text-neutral-400 mt-1">اقتراحات مبنية على بيانات الطالب الفعلية (إتقان الدروس والامتحانات) — مع شرح السبب والأدلة</p>
           </div>
           <button onClick={handleGenerate} disabled={generating} className="btn-secondary text-xs mr-auto">
-            <RefreshCw size={16} className={generating ? 'animate-spin' : ''} /> {generating ? 'جاري التوليد...' : 'توليد التوصيات'}
+            <RefreshCw size={16} className={generating ? 'animate-spin' : ''} /> {generating ? 'جارٍ التوليد...' : 'توليد التوصيات'}
           </button>
         </div>
       </Card>
@@ -102,7 +102,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
 
       {message && <Card className="text-sm text-neutral-300">{message}</Card>}
 
-      {loading && <p className="text-center text-neutral-500 py-8">جاري تحليل بيانات الطلاب...</p>}
+      {loading && <p className="text-center text-neutral-500 py-8">جارٍ تحليل بيانات الطلاب...</p>}
 
       {!loading && recommendations.length === 0 && (
         <Card className="text-center py-12">

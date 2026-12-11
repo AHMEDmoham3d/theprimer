@@ -203,7 +203,7 @@ export function AdminSubscriptions({}: AdminPageProps) {
             <div>
               <h3 className="text-sm font-bold text-white">نمط التجديد</h3>
               <p className="text-xs text-neutral-500 mt-0.5">
-                {loading ? 'جاري التحميل...' :
+                {loading ? 'جارٍ التحميل...' :
                   settings?.renewal_mode === 'auto'
                     ? 'أوتوماتيك — الاشتراكات بتتجدد لوحدها'
                     : 'يدوي — لازم تجدّد كل اشتراك بنفسك'}

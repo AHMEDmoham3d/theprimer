@@ -68,7 +68,7 @@ export function AdminFinance(_props: AdminPageProps) {
       <Card>
         <h3 className="mb-4 font-bold text-white">الاشتراكات</h3>
         {loading ? (
-          <p className="py-6 text-center text-sm text-neutral-500">جاري التحميل...</p>
+          <p className="py-6 text-center text-sm text-neutral-500">جارٍ التحميل...</p>
         ) : students.length === 0 ? (
           <p className="py-6 text-center text-sm text-neutral-500">لا توجد اشتراكات بعد.</p>
         ) : (

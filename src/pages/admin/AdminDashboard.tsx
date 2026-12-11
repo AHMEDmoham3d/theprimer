@@ -45,7 +45,7 @@ export function AdminDashboard({ onNavigate }: AdminPageProps) {
             <h2 className="text-xl font-bold text-white">لوحة تحكم المدير</h2>
             <p className="text-sm text-neutral-400 mt-1">نظرة شاملة على Your prime — {monthLabel}</p>
           </div>
-          <Badge variant="success">{loading ? 'جاري التحميل...' : 'النظام يعمل'}</Badge>
+          <Badge variant="success">{loading ? 'جارٍ التحميل...' : 'النظام يعمل'}</Badge>
         </div>
       </Card>
 

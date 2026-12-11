@@ -47,7 +47,7 @@ const STATUS_META: Record<
   { label: string; variant: 'default' | 'success' | 'warning' | 'error' | 'info' | 'neutral' }
 > = {
   uploaded: { label: 'مرفوعة', variant: 'neutral' },
-  grading: { label: 'جاري التصحيح', variant: 'info' },
+  grading: { label: 'جارٍ التصحيح', variant: 'info' },
   graded: { label: 'محتاجة اعتماد', variant: 'warning' },
   confirmed: { label: 'معتمدة', variant: 'success' },
   failed: { label: 'فشلت', variant: 'error' },

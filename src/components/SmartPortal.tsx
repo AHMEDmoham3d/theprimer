@@ -257,7 +257,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
     if (!selectedGrade) {
       setError(
         lang === 'ar'
-          ? 'مفيش صف دراسي صالح للاختيار في المنهج ده. راجع الصفوف المسجلة في قاعدة البيانات.'
+          ? 'مفيش صف دراسي متاح في المنهج ده دلوقتي. جرّب منهج تاني أو كلّم الدعم.'
           : 'No valid grade is available for this curriculum. Check the grades in the database.'
       );
       return;
@@ -525,7 +525,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                         <option value="">
                           {loadingGrades
                             ? lang === 'ar'
-                              ? 'جاري تحميل المراحل...'
+                              ? 'جارٍ تحميل المراحل...'
                               : 'Loading stages...'
                             : lang === 'ar'
                               ? 'اختار المنهج الأول'
@@ -561,7 +561,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                       {loadingGrades && (
                         <option value="">
                           {lang === 'ar'
-                            ? 'جاري تحميل الصفوف...'
+                            ? 'جارٍ تحميل الصفوف...'
                             : 'Loading grades...'}
                         </option>
                       )}
@@ -569,7 +569,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                       {!loadingGrades && gradeOptions.length === 0 && (
                         <option value="">
                           {lang === 'ar'
-                            ? 'لا توجد صفوف متاحة'
+                            ? 'مفيش صفوف متاحة'
                             : 'No grades available'}
                         </option>
                       )}

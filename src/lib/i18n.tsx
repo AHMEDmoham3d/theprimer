@@ -200,7 +200,7 @@ const ar: Translations = {
   edit: 'تعديل',
   delete: 'حذف',
   search: 'بحث',
-  loading: 'جاري التحميل...',
+  loading: 'جارٍ التحميل...',
   submit: 'إرسال',
 
   portalTitle: 'بوابة الدخول الذكية',
@@ -228,7 +228,7 @@ const ar: Translations = {
   parentPhone: 'رقم ولي الأمر',
   parentEmail: 'إيميل ولي الأمر',
   startStudying: 'ابدأ المذاكرة',
-  registering: 'جاري التسجيل...',
+  registering: 'جارٍ التسجيل...',
   parentLogin: 'دخول ولي الأمر',
   childInSchool: 'ابنك في مدرسة متعاقدة معانا؟',
   childStudyingAlone: 'ابنك بيدرس على السيستم بس مش عبر مدرسة؟',

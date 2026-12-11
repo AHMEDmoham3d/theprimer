@@ -4,6 +4,7 @@ import type {
 } from '@vercel/node';
 
 import {
+import { arabicServerError } from './_arabic-error';
   createClient,
   type SupabaseClient,
 } from '@supabase/supabase-js';
@@ -932,10 +933,7 @@ export default async function handler(
 
     return sendError(res, 400, 'عملية غير معروفة.');
   } catch (error) {
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : 'حصل خطأ غير متوقع.';
+    const message = arabicServerError(error);
 
     if (body.submission_id && action === 'grade_submission') {
       await db

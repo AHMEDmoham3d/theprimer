@@ -6,6 +6,7 @@ import type {
 } from '@vercel/node';
 
 import { createClient } from '@supabase/supabase-js';
+import { arabicServerError } from './_arabic-error';
 
 type Resource =
   | 'curricula'
@@ -342,7 +343,7 @@ export default async function handler(
         .from('summer_course_recommendations')
         .select('*')
         .order('updated_at', { ascending: false });
-      if (error) return sendError(res, 400, error.message);
+      if (error) return sendError(res, 400, arabicServerError(error));
       return res.status(200).json({ data: data || [] });
     }
 
@@ -358,7 +359,7 @@ export default async function handler(
         .eq('id', body.id)
         .select('*')
         .single();
-      if (error) return sendError(res, 400, error.message);
+      if (error) return sendError(res, 400, arabicServerError(error));
       return res.status(200).json({ data });
     }
 
@@ -533,11 +534,7 @@ export default async function handler(
         });
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(200).json({
@@ -606,11 +603,7 @@ export default async function handler(
         .maybeSingle();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       if (!data) {
@@ -680,11 +673,7 @@ export default async function handler(
         .single();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(200).json({
@@ -761,11 +750,7 @@ export default async function handler(
         .single();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(201).json({
@@ -800,11 +785,7 @@ export default async function handler(
         .single();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(200).json({
@@ -821,11 +802,7 @@ export default async function handler(
       .eq('id', body.id as string);
 
     if (error) {
-      return sendError(
-        res,
-        400,
-        error.message
-      );
+      return sendError(res, 400, arabicServerError(error));
     }
 
     return res.status(200).json({
@@ -837,9 +814,7 @@ export default async function handler(
     return sendError(
       res,
       400,
-      error instanceof Error
-        ? error.message
-        : 'Invalid request.'
+      arabicServerError(error, 'طلب غير صالح.')
     );
   }
 }

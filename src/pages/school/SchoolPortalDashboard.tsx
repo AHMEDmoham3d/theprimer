@@ -25,7 +25,7 @@ export function SchoolPortalDashboard({ schoolId, onNavigate }: SchoolPortalPage
     return () => { cancelled = true; };
   }, [schoolId]);
 
-  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جاري التحميل...</div>;
+  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جارٍ التحميل...</div>;
 
   const active = students.filter(s => s.subscription_status === 'active').length;
   const trial = students.filter(s => s.subscription_status === 'trial').length;

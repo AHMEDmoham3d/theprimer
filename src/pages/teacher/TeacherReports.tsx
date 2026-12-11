@@ -23,7 +23,7 @@ export function TeacherReports() {
     return () => { cancelled = true; };
   }, []);
 
-  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جاري التحميل...</div>;
+  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جارٍ التحميل...</div>;
 
   return (
     <div className="space-y-6">

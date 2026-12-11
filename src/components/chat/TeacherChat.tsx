@@ -197,7 +197,7 @@ export function TeacherChat({
 
   const [studentCurriculum, setStudentCurriculum] = useState(
 
-    'جاري تحميل المنهج...'
+    'جارٍ تحميل المنهج...'
 
   );
 
@@ -2092,7 +2092,7 @@ export function TeacherChat({
 
             <div className="rounded-xl border border-[#2a2a2a] bg-[#1c1c1c] p-3 text-center text-xs text-neutral-400">
 
-              جاري تحميل محادثة {activeMeta.labelAr}...
+              جارٍ تحميل محادثة {activeMeta.labelAr}...
 
             </div>
 
@@ -2160,7 +2160,7 @@ export function TeacherChat({
 
                 <PenTool className="animate-pulse text-emerald-400" size={14} />
 
-                <span>جاري إعداد السبورة التفاعلية...</span>
+                <span>جارٍ إعداد السبورة التفاعلية...</span>
 
               </div>
 
@@ -2466,7 +2466,7 @@ export function TeacherChat({
 
             {curriculumLessonsLoading && (
 
-              <p className="text-xs text-emerald-400">جاري تحميل دروس المنهج...</p>
+              <p className="text-xs text-emerald-400">جارٍ تحميل دروس المنهج...</p>
 
             )}
 

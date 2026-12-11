@@ -456,7 +456,7 @@ export function AdminUsers(_: AdminPageProps) {
               />
 
               <p className="text-sm">
-                جاري تحميل الطلاب من قاعدة البيانات...
+                جارٍ تحميل الطلاب من قاعدة البيانات...
               </p>
 
             </div>
@@ -694,7 +694,7 @@ export function AdminUsers(_: AdminPageProps) {
                                   className="animate-spin"
                                 />
 
-                                جاري الحفظ...
+                                جارٍ الحفظ...
 
                               </span>
 

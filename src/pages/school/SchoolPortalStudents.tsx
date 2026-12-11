@@ -23,7 +23,7 @@ export function SchoolPortalStudents({ schoolId }: SchoolPortalPageProps) {
     return () => { cancelled = true; };
   }, [schoolId]);
 
-  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جاري التحميل...</div>;
+  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جارٍ التحميل...</div>;
 
   const filtered = students.filter(s => s.name.includes(search) || (s.grade || '').includes(search));
 

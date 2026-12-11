@@ -24,7 +24,7 @@ export function SchoolPortalTeachers({ schoolId }: SchoolPortalPageProps) {
     return () => { cancelled = true; };
   }, [schoolId]);
 
-  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جاري التحميل...</div>;
+  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جارٍ التحميل...</div>;
 
   const linked = teachers.filter(t => t.auth_user_id).length;
 

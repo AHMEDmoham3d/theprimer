@@ -27,7 +27,7 @@ export function TeacherDashboard() {
   }, []);
 
   if (loading) {
-    return <div className="py-16 text-center text-sm text-neutral-500">جاري التحميل...</div>;
+    return <div className="py-16 text-center text-sm text-neutral-500">جارٍ التحميل...</div>;
   }
 
   if (!teacher) {
