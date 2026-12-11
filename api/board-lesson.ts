@@ -817,6 +817,110 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- ١٦ لـ ٢٠ segment في ٣ أجزاء، والأرقام في الكلام بالحروف أو بالعربي.',
   ].join('\n');
 
+  // One part per request. The provider's per-minute budget cannot hold a whole
+  // three-part lesson, and a part that arrives is written down before the next
+  // one is asked for, so a cut connection costs one part, not the lesson.
+  if (body.action === 'part') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
+    const partIndex = Math.min(Math.max(Number(body.part_index) || 1, 1), 3);
+    const partPrompt = `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٣ بس: من ٥ لـ ٦ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`;
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: CHAT_MODEL,
+          messages: [{ role: 'user', content: partPrompt }],
+          temperature: 0.4,
+          max_completion_tokens: 3200,
+          response_format: { type: 'json_object' },
+          stream: false,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string };
+      } | null;
+      if (!response.ok) {
+        const message = String(data?.error?.message || '');
+        const wait = Number((message.match(/try again in ([0-9.]+)s/i) || [])[1]);
+        return res.status(response.status === 429 ? 429 : 502).json({
+          error: 'المزوّد مش راضي يرد دلوقتي.',
+          detail: message,
+          retry_after: Number.isFinite(wait) ? Math.ceil(wait) + 2 : 20,
+          part_index: partIndex,
+        });
+      }
+      const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '')) as { segments?: unknown };
+      const cleaned = cleanSegments(parsed.segments).map(segment => ({ ...segment, part: partIndex }));
+      if (cleaned.length === 0) {
+        return res.status(502).json({ error: 'الجزء ده مرجّعش فقرات صالحة.', part_index: partIndex, retry_after: 5 });
+      }
+      const chars = cleaned.reduce((total, segment) => total + segment.say.length, 0);
+      const partTitle = String((cleaned[0] as Record<string, unknown>).partTitle || '');
+      const part = { index: partIndex, title: partTitle, segments: cleaned, chars };
+
+      let lessonId = String(body.lesson_id || '');
+      if (lessonId) {
+        const { data: existing } = await db.from('trial_lessons').select('content').eq('id', lessonId).maybeSingle();
+        const content = (existing?.content || {}) as Record<string, unknown>;
+        const parts = Array.isArray(content.parts) ? (content.parts as unknown[]) : [];
+        const next = parts.filter(item => Number((item as Record<string, unknown>).index) !== partIndex);
+        next.push(part);
+        next.sort((a, b) => Number((a as Record<string, unknown>).index) - Number((b as Record<string, unknown>).index));
+        const { error: updateError } = await db
+          .from('trial_lessons')
+          .update({
+            content: { ...content, kind: 'board-draft', parts: next },
+            tokens_used: promptTokens + completionTokens,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', lessonId);
+        if (updateError) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
+      } else {
+        const { data: created, error: insertError } = await db
+          .from('trial_lessons')
+          .insert({
+            curriculum: String(body.curriculum || '').trim() || null,
+            stage: String(body.stage || '').trim() || null,
+            lesson_name: topic,
+            term: ['term1', 'term2', 'full'].includes(String(body.term || '')) ? String(body.term) : 'full',
+            language: body.language === 'en' ? 'en' : 'ar',
+            students_count: audienceCount,
+            prerequisites: [],
+            content: { kind: 'board-draft', parts: [part] },
+            status: 'draft',
+            model: CHAT_MODEL,
+            tokens_used: promptTokens + completionTokens,
+            cost_usd: estimateCostUsd(promptTokens, completionTokens),
+            created_by: admin.email,
+          })
+          .select('id')
+          .maybeSingle();
+        if (insertError || !created?.id) return sendError(res, 500, 'مش قادر أفتح ملف الدرس.');
+        lessonId = String(created.id);
+      }
+      return res.status(200).json({
+        lesson_id: lessonId,
+        part_index: partIndex,
+        title: partTitle,
+        segments: cleaned.length,
+        chars,
+        promptTokens,
+        completionTokens,
+      });
+    } catch (error) {
+      return res.status(502).json({
+        error: 'الجزء ده فشل.',
+        detail: error instanceof Error ? error.message : String(error),
+        part_index: partIndex,
+        retry_after: 10,
+      });
+    }
+  }
+
   let segments: Segment[] = [];
   let title = TRIANGLE.title;
   let source: 'model' | 'fallback' = 'fallback';
@@ -896,6 +1000,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     generationError = `attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}`;
     console.error('board-lesson generation failed', error);
   }
+  }
+
+  if (body.action === 'finish') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أقرأ الدرس.');
+    const lessonId = String(body.lesson_id || '');
+    const { data: row } = await db.from('trial_lessons').select('content').eq('id', lessonId).maybeSingle();
+    const content = (row?.content || {}) as Record<string, unknown>;
+    const parts = (Array.isArray(content.parts) ? content.parts : []) as Array<Record<string, unknown>>;
+    const assembled = parts.flatMap(part => (Array.isArray(part.segments) ? (part.segments as Segment[]) : []));
+    const spokenChars = assembled.reduce((total, segment) => total + segment.say.length, 0);
+    if (parts.length < 3 || assembled.length < 14 || spokenChars < 8000) {
+      return res.status(422).json({
+        error: 'الدرس لسه مش كامل: محتاج ٣ أجزاء على الأقل ومجموع كلام أكبر.',
+        parts: parts.length,
+        segments: assembled.length,
+        chars: spokenChars,
+      });
+    }
+    segments = assembled;
+    title = topic.slice(0, 80);
+    source = 'model';
+    await db.from('trial_lessons').delete().eq('id', lessonId);
   }
 
   // The provider's per-minute token budget cannot hold a whole three-part

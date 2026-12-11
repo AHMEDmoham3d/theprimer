@@ -70,6 +70,7 @@ export default function AdminTrials(_props: AdminPageProps) {
   const [lessonName, setLessonName] = useState('');
   const [lessonContent, setLessonContent] = useState('');
   const [lessonLink, setLessonLink] = useState('');
+  const [progress, setProgress] = useState('');
   const [curriculum, setCurriculum] = useState(CURRICULA[0]);
   const [stage, setStage] = useState(STAGES[9]);
   const [term, setTerm] = useState<TrialLesson['term']>('term1');
@@ -115,6 +116,7 @@ export default function AdminTrials(_props: AdminPageProps) {
 
     setGenerating(true);
     setError('');
+    setProgress('');
     setNotice('');
     setCreatedLink('');
 
@@ -125,38 +127,71 @@ export default function AdminTrials(_props: AdminPageProps) {
         const { data } = await supabase.auth.getSession();
         const token = data.session?.access_token;
 
-        const response = await fetch('/api/board-lesson', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({
-            topic: lessonName.trim(),
-            // The lesson's own content, when the admin has it: the generator
-            // builds on this text instead of guessing from the title.
-            lesson_content: lessonContent.trim(),
-            lesson_url: lessonLink.trim(),
-            students_count: studentsCount,
-            // The subject the lesson belongs to travels with it: the generator
-            // reads it, and the row keeps it so the lesson can be audited.
-            curriculum,
-            stage,
-            term,
-            language,
-            audience: `${curriculum} — ${stage} — ${term} — ${language === 'en' ? 'إنجليزي' : 'عربي'}`,
-            deliver: true,
-          }),
-        });
+        const base = {
+          topic: lessonName.trim(),
+          // The lesson's own content, when the admin has it: the generator
+          // builds on this text instead of guessing from the title.
+          lesson_content: lessonContent.trim(),
+          lesson_url: lessonLink.trim(),
+          students_count: studentsCount,
+          // The subject the lesson belongs to travels with it: the generator
+          // reads it, and the row keeps it so the lesson can be audited.
+          curriculum,
+          stage,
+          term,
+          language,
+          audience: `${curriculum} — ${stage} — ${term} — ${language === 'en' ? 'إنجليزي' : 'عربي'}`,
+          deliver: true,
+        };
+        const call = async (body: Record<string, unknown>) => {
+          const response = await fetch('/api/board-lesson', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify(body),
+          });
+          const payload = await response.json().catch(() => null);
+          return { ok: response.ok, payload };
+        };
 
-        const payload = await response.json().catch(() => null);
+        // One part per request: the state under the form says which part is
+        // being written and how much has actually arrived, so nobody watches a
+        // silent spinner or mistakes a half lesson for a whole one.
+        let lessonId = '';
+        const done: string[] = [];
+        for (let part = 1; part <= 3; part += 1) {
+          setProgress(`بنكتب الجزء ${part} من ٣… ${done.length ? `خلص ${done.join('، ')}` : ''}`);
+          let attempt = 0;
+          let partDone = false;
+          while (!partDone && attempt < 4) {
+            attempt += 1;
+            const { ok, payload } = await call({ ...base, action: 'part', lesson_id: lessonId, part_index: part });
+            if (ok && payload?.lesson_id) {
+              lessonId = payload.lesson_id;
+              done.push(`الجزء ${part}: ${payload.segments} فقرة، ${payload.chars} حرف`);
+              setProgress(`خلص الجزء ${part} من ٣ (${payload.segments} فقرة). ${done.join(' | ')}`);
+              partDone = true;
+            } else if (payload?.retry_after) {
+              setProgress(`المزوّد طلب استنى ${payload.retry_after} ثانية قبل الجزء ${part}. محاولة ${attempt} من ٤.`);
+              await new Promise(resolve => setTimeout(resolve, Number(payload.retry_after) * 1000));
+            } else {
+              throw new Error(payload?.error || payload?.detail || 'مش قادر أكتب الجزء.');
+            }
+          }
+          if (!partDone) throw new Error(`الجزء ${part} مكملش بعد ٤ محاولات. جرّب تاني.`);
+        }
 
-        if (!response.ok || !payload?.link) {
-          throw new Error(payload?.error || 'مش قادر أحضّر السبورة.');
+        setProgress('بنجهّز الصوت واللينك…');
+        const { ok, payload } = await call({ ...base, action: 'finish', lesson_id: lessonId });
+        if (!ok || !payload?.link) {
+          throw new Error(payload?.error || 'مش قادر أجهّز اللينك.');
         }
 
         setCreatedLink(`${window.location.origin}${payload.link}`);
         setNotice('السبورة اتولّدت واللينك جاهز. اللينك بيفتح مرة واحدة بس — انسخه وابعته للطالب.');
+        setProgress('');
         setLessonName('');
         return;
       }
@@ -238,6 +273,12 @@ export default function AdminTrials(_props: AdminPageProps) {
         <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
           <CheckCircle2 size={16} />
           {notice}
+        </div>
+      )}
+
+      {progress && !error && (
+        <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm text-blue-200">
+          {progress}
         </div>
       )}
 
