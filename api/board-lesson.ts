@@ -898,6 +898,55 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   }
 
+  // The provider's per-minute token budget cannot hold a whole three-part
+  // lesson in one answer, so when the single call comes back short each part is
+  // asked for on its own, with a pause between them. Only the joined result,
+  // checked as a whole, may reach the board.
+  if (segments.length === 0 && !isTriangleTopic && curriculumBlock) {
+    const partSegments: Segment[] = [];
+    for (let partIndex = 1; partIndex <= 3; partIndex += 1) {
+      if (partIndex > 1) await new Promise(resolve => setTimeout(resolve, 22000));
+      try {
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: CHAT_MODEL,
+            messages: [
+              {
+                role: 'user',
+                content: `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٣ بس: من ٥ لـ ٦ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`,
+              },
+            ],
+            temperature: 0.4,
+            max_completion_tokens: 3000,
+            response_format: { type: 'json_object' },
+            stream: false,
+          }),
+        });
+        const data = (await response.json().catch(() => null)) as {
+          choices?: { message?: { content?: string } }[];
+          usage?: { prompt_tokens?: number; completion_tokens?: number };
+          error?: { message?: string };
+        } | null;
+        if (!response.ok) throw new Error(data?.error?.message || 'part failed');
+        promptTokens += Number(data?.usage?.prompt_tokens) || 0;
+        completionTokens += Number(data?.usage?.completion_tokens) || 0;
+        const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '')) as { segments?: unknown };
+        partSegments.push(...cleanSegments(parsed.segments).map(segment => ({ ...segment, part: partIndex })));
+      } catch (error) {
+        generationError = `part ${partIndex}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    const spokenParts = partSegments.reduce((total, segment) => total + segment.say.length, 0);
+    const partCount = new Set(partSegments.map(segment => (segment as Record<string, unknown>).part)).size;
+    if (partSegments.length >= 14 && spokenParts >= 8000 && partCount >= 3) {
+      segments = partSegments;
+      title = topic.slice(0, 80);
+      source = 'model';
+    }
+  }
+
   // The fixed triangle is only for the demo that opens on a preview link with
   // no admin and no delivery: it replays cached speech and is never saved as a
   // lesson. Anything an admin asked for has to be really generated: a fallback
