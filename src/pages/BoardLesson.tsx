@@ -288,6 +288,7 @@ export default function BoardLesson() {
 
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);
+  void currentSilent; // a silent line is logged, never drawn on the board
 
   useEffect(() => {
     if (silentLines.length > 0) {
@@ -355,7 +356,7 @@ export default function BoardLesson() {
         {/* A segment without audio is the board's business, not the student's.
             It is reported in the API response and logged below, never drawn. */}
         <p
-          className={`mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed ${currentSilent ? 'text-red-600' : 'text-neutral-800'}`}
+          className="mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed text-neutral-800"
         >
           {caption || (lesson ? 'دوس «ابدأ الدرس» والسبورة هتترسم مع الكلام.' : ' ')}
         </p>
