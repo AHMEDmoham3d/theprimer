@@ -200,6 +200,25 @@ function MainApp() {
     return <BoardPreview />;
   }
 
+  // The teacher's door has its own address so it can be sent as a link.
+  if (window.location.pathname === '/teacher' || window.location.pathname === '/teacher/') {
+    return (
+      <TeacherLogin
+        onSuccess={() => {
+          setRole('teacher');
+          setSchoolId(undefined);
+          setStudentId(undefined);
+          setActivePage('dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
   // Public single-use trial lesson page (/trial?t=...). No shell, no auth.
   if (window.location.pathname === '/trial' || window.location.pathname === '/trial/') {
     return <TrialSession />;
