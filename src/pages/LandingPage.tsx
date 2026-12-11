@@ -46,7 +46,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
   const bigNumColor = isDark ? 'text-neutral-800/50' : 'text-neutral-200';
 
   const stats = [
-    { icon: Users, value: '24/7', label: isAr ? 'متاح دائماً' : 'Always Available' },
+    { icon: Users, value: '٢٤/٧', label: isAr ? 'متاح دائماً' : 'Always Available' },
     { icon: BookOpen, value: '7', label: isAr ? 'مواد دراسية' : 'Subjects' },
     { icon: Brain, value: '∞', label: isAr ? 'أسئلة بلا حدود' : 'Unlimited Questions' },
     { icon: Flame, value: '2', label: isAr ? 'أسابيع مجانية' : 'Weeks Free' },
@@ -234,7 +234,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                     </div>
                     <div>
                       <p className="text-xs font-bold">{isAr ? 'تقدّم متواصل' : 'On track'}</p>
-                      <p className={cn('text-[10px]', mutedText)}>{isAr ? '3 أيام متتالية' : '3 day streak'}</p>
+                      <p className={cn('text-[10px]', mutedText)}>{isAr ? '٣ أيام متتالية' : '3 day streak'}</p>
                     </div>
                     <div className={cn('ml-2 rounded-lg px-2 py-1 text-[10px] font-bold', isDark ? 'bg-white/10 text-white' : 'bg-neutral-100 text-neutral-700')}>
                       +85%
@@ -447,7 +447,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
               >
                 {plan.highlight && (
                   <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-emerald-500 px-4 py-1 text-xs font-bold text-black">
-                    {isAr ? 'الأكثر شيوعاً' : 'Most Popular'}
+                    {isAr ? 'الأكثر شيوعًا' : 'Most Popular'}
                   </span>
                 )}
                 <h3 className="text-lg font-bold">{plan.name}</h3>
