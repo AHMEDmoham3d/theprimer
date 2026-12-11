@@ -41,12 +41,32 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
   if (!url || !key) return { found: false as const, reason: 'server-env' };
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 
-  const { data: rows } = await db
+  const normalise = (text: string) =>
+    text
+      .replace(/[\u064B-\u0652\u0670]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const { data: exact } = await db
     .from('curriculum_lessons')
     .select('id, name_ar, content, unit_id')
     .ilike('name_ar', `%${topic}%`)
     .limit(8);
-  if (!rows || rows.length === 0) return { found: false as const, reason: 'no-row' };
+  let rows = exact || [];
+  if (rows.length === 0) {
+    // The admin types «أنا مميز» and the curriculum row says «انا مميز»: the
+    // difference is a hamza, and a lesson must not be refused over spelling.
+    const wanted = normalise(topic);
+    const { data: pool } = await db
+      .from('curriculum_lessons')
+      .select('id, name_ar, content, unit_id')
+      .limit(400);
+    rows = (pool || []).filter(row => normalise(String(row.name_ar || '')).includes(wanted));
+  }
+  if (rows.length === 0) return { found: false as const, reason: 'no-row' };
 
   const candidates: Array<{ content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
   for (const row of rows) {
