@@ -22,6 +22,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({ error: 'إعدادات الخادم ناقصة.' });
   }
 
+  // Before a teacher creates a password we tell them, plainly, whether the
+  // admin has registered this email. Only the boolean leaves the server.
+  const body = (req.body || {}) as { action?: string; email?: string };
+  if (body.action === 'check') {
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ registered: false });
+    }
+    const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data: row } = await db.from('teachers').select('id').ilike('email', email).maybeSingle();
+    return res.status(200).json({ registered: !!row });
+  }
+
   const header = req.headers.authorization;
   const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!token) {
@@ -57,7 +70,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       await db.auth.admin.deleteUser(user.id).catch(() => undefined);
     }
     return res.status(404).json({
-      error: 'مفيش صف مدرّس بالإيميل ده. الإدارة هي اللي بتضيف المدرّس بإيميل المدرسة.',
+      error: 'الإيميل ده مش مسجل عند الإدارة. كلّم المدرسة تتأكد من الإيميل اللي سجّلته لك.',
     });
   }
 

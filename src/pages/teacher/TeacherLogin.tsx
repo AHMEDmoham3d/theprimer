@@ -35,6 +35,19 @@ export function TeacherLogin({ onSuccess, onBack }: TeacherLoginProps) {
 
     try {
       if (mode === 'signup') {
+        // Ask the server first whether the admin registered this email, so a
+        // wrong address gets a plain answer instead of a dead-end account.
+        const check = await fetch('/api/teacher-link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'check', email: email.trim() }),
+        });
+        const checkPayload = await check.json().catch(() => null);
+        if (!check.ok || !checkPayload?.registered) {
+          setError('الإيميل ده مش مسجل عند الإدارة. كلّم المدرسة تتأكد من الإيميل اللي سجّلته لك.');
+          return;
+        }
+
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -73,7 +86,7 @@ export function TeacherLogin({ onSuccess, onBack }: TeacherLoginProps) {
       const raw = loginError instanceof Error ? loginError.message : '';
       const arabic =
         /email not confirmed/i.test(raw) ? 'الإيميل لسه مش متفعل. فعّله من الرسالة اللي جتلك وبعدين ادخل.'
-        : /invalid login credentials/i.test(raw) ? 'الإيميل أو كلمة المرور غلط.'
+        : /invalid login credentials/i.test(raw) ? 'الإيميل أو كلمة المرور غلط. لو أول مرة تدخل، جرّب تاب «أول مرة — إنشاء كلمة المرور».'
         : /password should be at least/i.test(raw) ? 'كلمة المرور قصيرة، ٦ حروف على الأقل.'
         : /user already registered/i.test(raw) ? 'الإيميل ده له حساب بالفعل. ادخل من تاب «دخول».'
         : '';
