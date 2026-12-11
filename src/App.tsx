@@ -28,6 +28,7 @@ import TrialSession from '@/pages/TrialSession';
 import BoardLesson from '@/pages/BoardLesson';
 import BoardPreview from '@/dev/board-preview';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
+import { TeacherLogin } from '@/pages/teacher/TeacherLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
 import { AdminSchools } from '@/pages/admin/AdminSchools';
@@ -62,6 +63,7 @@ type AppState =
   | 'portal'
   | 'app'
   | 'admin-login'
+  | 'teacher-login'
   | 'admin-checking';
 
 function MainApp() {
@@ -242,14 +244,45 @@ function MainApp() {
     );
   }
 
+  // The teacher's door: email + password, and the first sign-in claims the
+  // teacher row the admin created.
+  if (appState === 'teacher-login') {
+    return (
+      <TeacherLogin
+        onSuccess={() => {
+          setRole('teacher');
+          setSchoolId(undefined);
+          setStudentId(undefined);
+          setActivePage('dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
   if (appState === 'landing') {
-    return <LandingPage onEnter={() => setAppState('portal')} />;
+    return (
+      <LandingPage
+        onEnter={(role) => setAppState(role === 'teacher' ? 'teacher-login' : 'portal')}
+      />
+    );
   }
 
   if (appState === 'portal') {
     return (
       <SmartPortal
-        onChoose={enterApp}
+        onChoose={(selectedRole, selectedId) => {
+          // A teacher's door is the sign-in page, not the app shell.
+          if (selectedRole === 'teacher') {
+            setAppState('teacher-login');
+            return;
+          }
+          enterApp(selectedRole, selectedId);
+        }}
         onBack={goLanding}
       />
     );

@@ -9,6 +9,7 @@ import {
   Sparkles,
   Loader2,
   Users,
+  Presentation,
   ArrowRight,
   Zap,
 } from 'lucide-react';
@@ -373,6 +374,28 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                 <div className="flex-1">
                   <h3 className="text-base font-bold text-white">{t.parent}</h3>
                   <p className="text-xs text-neutral-400 mt-1">{t.parentDesc}</p>
+                </div>
+                {lang === 'ar' ? (
+                  <ArrowLeft size={20} className="text-neutral-600 group-hover:text-white transition" />
+                ) : (
+                  <ArrowRight size={20} className="text-neutral-600 group-hover:text-white transition" />
+                )}
+              </button>
+
+              <button
+                onClick={() => onChoose('teacher')}
+                className="group flex w-full items-center gap-4 rounded-2xl border border-[#2a2a2a] bg-gradient-to-l from-[#141414] to-[#0f0f0f] p-5 text-right transition hover:border-white hover:from-[#1a1a1a]"
+              >
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-neutral-800 text-white transition group-hover:bg-white group-hover:text-black">
+                  <Presentation size={26} />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-base font-bold text-white">{lang === 'ar' ? 'أنا مدرّس' : "I'm a teacher"}</h3>
+                  <p className="text-xs text-neutral-400 mt-1">
+                    {lang === 'ar'
+                      ? 'ادخل بإيميل المدرسة اللي الإدارة سجّلتك بيه.'
+                      : 'Sign in with the school email your admin registered.'}
+                  </p>
                 </div>
                 {lang === 'ar' ? (
                   <ArrowLeft size={20} className="text-neutral-600 group-hover:text-white transition" />
