@@ -95,7 +95,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             <Logo size={36} />
             <div className="flex flex-col">
               <span className="text-lg font-bold leading-none">{t.appName}</span>
-              <span className={cn('text-[10px]', mutedText)}>{t.appTagline}</span>
+              <span className={cn('hidden text-[10px] sm:block', mutedText)}>{t.appTagline}</span>
             </div>
           </div>
           <div className={cn('hidden items-center gap-6 md:flex', subtleText)}>
@@ -128,7 +128,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             >
               <Globe size={14} /> {lang === 'ar' ? 'EN' : 'ع'}
             </button>
-            <button onClick={() => onEnter('student')} className="btn-primary text-xs">
+            <button onClick={() => onEnter('student')} className="btn-primary hidden text-xs sm:inline-flex">
               {t.startNow} <ArrowLeft size={16} />
             </button>
           </div>
@@ -172,10 +172,12 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                 <Sparkles size={14} className="animate-pulse" />
                 {t.heroBadge}
               </div>
-              <h1 className="text-4xl font-bold leading-[1.15] md:text-6xl">
+              <h1 className="text-4xl font-bold leading-[1.35] md:text-6xl md:leading-[1.2]">
                 {t.heroTitle1}
                 <br />
-                <span className={cn('bg-clip-text text-transparent', isDark ? 'bg-gradient-to-r from-white via-neutral-200 to-neutral-500' : 'bg-gradient-to-r from-neutral-900 via-neutral-700 to-neutral-400')}>
+                {/* inline-block + padding: a gradient text clip eats the
+                    descenders of Arabic letters on a phone. */}
+                <span className={cn('inline-block pb-1 bg-clip-text text-transparent', isDark ? 'bg-gradient-to-r from-white via-neutral-200 to-neutral-500' : 'bg-gradient-to-r from-neutral-900 via-neutral-700 to-neutral-400')}>
                   {t.heroTitle2}
                 </span>
               </h1>
