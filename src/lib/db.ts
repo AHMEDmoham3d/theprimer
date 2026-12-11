@@ -173,7 +173,8 @@ function slugify(text: string): string {
 
 export async function fetchSchools(): Promise<SchoolRow[]> {
   try {
-    const { data, error } = await supabase.from('schools').select('*').order('join_date', { ascending: false });
+    // The live table calls it name_ar; the app reads it as name.
+    const { data, error } = await supabase.from('schools').select('*, name:name_ar').order('join_date', { ascending: false });
     if (error) { console.warn('fetchSchools warning:', error.message); return []; }
     return (data || []) as SchoolRow[];
   } catch {
@@ -193,7 +194,7 @@ export async function createSchool(input: {
   try {
     const slug = slugify(input.name_en || input.name);
     const { data, error } = await supabase.from('schools').insert({
-      name: input.name,
+      name_ar: input.name,
       name_en: input.name_en,
       slug,
       location: input.location,
