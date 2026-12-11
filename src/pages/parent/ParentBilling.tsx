@@ -57,7 +57,7 @@ export function ParentBilling() {
           <div>
             <h3 className="font-bold text-white">{summerPlan.name}</h3>
             <p className="text-sm text-neutral-400 mt-1">
-              8 أسابيع مخصصة لكل طالب حسب نتايج الترم — {formatCurrency(summerPlan.price)}. هيتفتح التسجيل فيه بعد نهاية الترم.
+              8 أسابيع مخصصة لكل طالب حسب نتائج الترم — {formatCurrency(summerPlan.price)}. هيتفتح التسجيل فيه بعد نهاية الترم.
             </p>
           </div>
         </div>

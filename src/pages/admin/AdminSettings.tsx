@@ -70,14 +70,17 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'security' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">إعدادات الأمان</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                القائمة دي مقترحة ولسه مش موصولة بالنظام. مفيش 2FA ولا حظر IP ولا نسخ احتياطي مطبق دلوقتي، والمفاتيح بتتظبط من إعدادات المشروع.
+              </p>
               <div className="space-y-3">
                 {[
-                  { label: 'تفعيل المصادقة الثنائية (2FA)', enabled: true },
-                  { label: 'تشفير قاعدة البيانات', enabled: true },
-                  { label: 'سياسة كلمات المرور القوية', enabled: true },
+                  { label: 'تفعيل المصادقة الثنائية (2FA)', enabled: false },
+                  { label: 'تشفير قاعدة البيانات (مطبق من مزود القاعدة)', enabled: false },
+                  { label: 'سياسة كلمات المرور القوية', enabled: false },
                   { label: 'تسجيل خروج تلقائي بعد ساعة', enabled: false },
-                  { label: 'حظر IP بعد 5 محاولات فاشلة', enabled: true },
-                  { label: 'نسخ احتياطي يومي', enabled: true },
+                  { label: 'حظر IP بعد 5 محاولات فاشلة', enabled: false },
+                  { label: 'نسخ احتياطي يومي', enabled: false },
                 ].map((s) => (
                   <div key={s.label} className="flex items-center justify-between rounded-xl bg-[#141414] p-4">
                     <span className="text-sm text-white">{s.label}</span>

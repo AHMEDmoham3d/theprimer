@@ -456,7 +456,7 @@ export function AdminUsers(_: AdminPageProps) {
               />
 
               <p className="text-sm">
-                جارٍ تحميل الطلاب من قاعدة البيانات...
+                جارٍ تحميل الطلاب (students)...
               </p>
 
             </div>
@@ -466,7 +466,7 @@ export function AdminUsers(_: AdminPageProps) {
             <EmptyState
               icon={<UserCircle size={28} />}
               title="لا يوجد طلاب مسجلون"
-              description="سيظهر هنا الطلاب المسجلون في قاعدة البيانات."
+              description="سيظهر هنا الطلاب المسجلون (students)."
             />
 
           ) : filteredStudents.length === 0 ? (

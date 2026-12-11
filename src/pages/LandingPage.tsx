@@ -347,7 +347,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
               <div className={cn('mb-4 flex h-12 w-12 items-center justify-center rounded-xl', isDark ? 'bg-emerald-500/10 text-emerald-400' : 'bg-emerald-50 text-emerald-600')}>
                 <Target size={24} />
               </div>
-              <h3 className="text-lg font-bold mb-2">{isAr ? 'متابعة مستواك خطوة بخطوة' : 'Higher Grades Guarantee'}</h3>
+              <h3 className="text-lg font-bold mb-2">{isAr ? 'متابعة مستواك خطوة بخطوة' : 'Step-by-step progress tracking'}</h3>
               <p className={cn('text-sm leading-relaxed', subtleText)}>
                 {isAr ? 'النظام بيرصد كل سؤال وكل غلطة. لما يحس إنك ضعيف في موضوع، بيركز عليه أكتر.' : 'The system tracks every question and mistake.'}
               </p>
