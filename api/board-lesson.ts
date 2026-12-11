@@ -349,10 +349,17 @@ function cleanSegments(raw: unknown): Segment[] {
 
       if (!say) return null;
 
-      return { say, shapes };
+      const part = Number(segment.part);
+      const partTitle = String(segment.partTitle ?? '').trim().slice(0, 80);
+      return {
+        say,
+        shapes,
+        ...(Number.isFinite(part) && part > 0 ? { part } : {}),
+        ...(partTitle ? { partTitle } : {}),
+      };
     })
     .filter((segment): segment is Segment => Boolean(segment))
-    .slice(0, 10);
+    .slice(0, 26);
 }
 
 // The fixed triangle the demo falls back to when the model returns something
