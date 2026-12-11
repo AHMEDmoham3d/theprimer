@@ -3,6 +3,7 @@ import { Card, StatCard, Badge, Avatar, ProgressBar } from '@/components/ui';
 import { STUDENTS, STUDY_LOGS, SESSIONS } from '@/data/mockData';
 import { SUBJECT_META } from '@/data/subjects';
 import type { SchoolPortalPageProps } from './types';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function SchoolPortalActivity({ schoolId }: SchoolPortalPageProps) {
   const schoolStudents = STUDENTS.filter((s) => s.schoolId === schoolId);
@@ -12,6 +13,7 @@ export function SchoolPortalActivity({ schoolId }: SchoolPortalPageProps) {
 
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <StatCard label="جلسات اليوم" value={logs.length} icon={<Activity size={20} />} />
         <StatCard label="جلسات مكتملة" value={completed.length} icon={<Clock size={20} />} />

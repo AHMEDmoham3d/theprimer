@@ -2,10 +2,12 @@ import { Lightbulb, TrendingUp, AlertCircle, Sparkles } from 'lucide-react';
 import { Card, Badge, ProgressBar, Avatar } from '@/components/ui';
 import { STUDENTS, PROGRESS_DATA, SKILL_INSIGHTS } from '@/data/mockData';
 import { SUBJECT_META } from '@/data/subjects';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function TeacherInsights() {
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <Card className="border-white/10 bg-gradient-to-br from-[#181818] to-[#141414]">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-black">

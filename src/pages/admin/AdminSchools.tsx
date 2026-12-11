@@ -16,7 +16,10 @@ export function AdminSchools(_: AdminPageProps) {
   useEffect(() => { load(); }, []);
 
   const copyLink = (schoolId: string, slug: string, type: 'student' | 'teacher') => {
-    const link = `https://theprimer.edu/${type === 'teacher' ? 'teachers' : 'portal'}/${slug}`;
+    // The link has to point at the app that exists. theprimer.edu is not a
+    // registered domain, so the copied link went nowhere.
+    const base = typeof window !== 'undefined' ? window.location.origin : '';
+    const link = `${base}/?school=${encodeURIComponent(slug)}&as=${type}`;
     navigator.clipboard?.writeText(link).catch(() => {});
     setCopiedId(schoolId);
     setCopiedType(type);

@@ -4,7 +4,7 @@ import {
   CheckCircle2, MessageSquare, PenTool, GraduationCap,
   Shield, Zap, Heart, PlayCircle, ChevronLeft, Globe,
   Trophy, TrendingUp, Lightbulb, Eye, Target, Rocket,
-  Sun, Moon, Layers, Award, Telescope, Flame,
+  Sun, Moon, Layers, Award, Telescope, Flame, Menu, X,
 } from 'lucide-react';
 import { FAQS, FAQS_EN, PLAN_TIERS, PLAN_TIERS_EN, SAMPLE_WHITEBOARDS, SAMPLE_WHITEBOARDS_EN } from '@/data/mockData';
 import { Whiteboard } from '@/components/whiteboard/Whiteboard';
@@ -22,6 +22,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
   const { t, lang, setLang } = useLang();
   const [openFaq, setOpenFaq] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>('dark');
+  const [navOpen, setNavOpen] = useState(false);
   const isAr = lang === 'ar';
   const isDark = theme === 'dark';
 
@@ -107,6 +108,14 @@ export function LandingPage({ onEnter }: LandingPageProps) {
           </div>
           <div className="flex items-center gap-2">
             <button
+              onClick={() => setNavOpen(open => !open)}
+              aria-label={isAr ? 'القائمة' : 'Menu'}
+              aria-expanded={navOpen}
+              className={cn('flex items-center justify-center rounded-xl border px-3 py-2 text-xs transition md:hidden', borderCard, cardBgAlt, subtleText)}
+            >
+              {navOpen ? <X size={16} /> : <Menu size={16} />}
+            </button>
+            <button
               onClick={toggleTheme}
               className={cn('flex items-center justify-center rounded-xl border px-3 py-2 text-xs transition', borderCard, cardBgAlt, subtleText, isDark ? 'hover:border-white hover:text-white' : 'hover:border-neutral-900 hover:text-neutral-900')}
               title={isDark ? (isAr ? 'الوضع الأبيض' : 'Light Mode') : (isAr ? 'الوضع الداكن' : 'Dark Mode')}
@@ -124,6 +133,31 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             </button>
           </div>
         </div>
+
+        {/* The same links on a phone, where the wide row is hidden. */}
+        {navOpen && (
+          <div className={cn('md:hidden border-t px-4 py-3', border, navBg)}>
+            <div className="flex flex-col gap-1">
+              {[
+                { href: '#features', label: isAr ? 'المميزات' : 'Features' },
+                { href: '#how', label: isAr ? 'كيف يعمل' : 'How It Works' },
+                { href: '#why-us', label: isAr ? 'ليه معانا' : 'Why Us' },
+                { href: '#subjects', label: isAr ? 'المواد' : 'Subjects' },
+                { href: '#pricing', label: isAr ? 'الأسعار' : 'Pricing' },
+                { href: '#faq', label: isAr ? 'الأسئلة الشائعة' : 'FAQ' },
+              ].map(link => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setNavOpen(false)}
+                  className={cn('rounded-lg px-2 py-2.5 text-sm', subtleText)}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </nav>
 
       {/* Hero */}

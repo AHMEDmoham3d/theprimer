@@ -1,10 +1,12 @@
 import { FileText, Download, Eye } from 'lucide-react';
 import { Card, Badge } from '@/components/ui';
 import { PROGRESS_REPORTS, STUDENTS } from '@/data/mockData';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function TeacherReports() {
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <Card className="bg-gradient-to-br from-[#181818] to-[#141414]">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-black">

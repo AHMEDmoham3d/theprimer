@@ -3,6 +3,7 @@ import { TEACHERS, STUDENTS, SESSIONS } from '@/data/mockData';
 import { SUBJECT_META } from '@/data/subjects';
 import { Users, BookOpen, Activity, CheckCircle2 } from 'lucide-react';
 import type { SchoolPortalPageProps } from './types';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function SchoolPortalTeachers({ schoolId }: SchoolPortalPageProps) {
   const schoolTeachers = TEACHERS.filter((t) => t.schoolId === schoolId);
@@ -10,6 +11,7 @@ export function SchoolPortalTeachers({ schoolId }: SchoolPortalPageProps) {
 
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard label="مدرّسون" value={schoolTeachers.length} icon={<BookOpen size={20} />} />
         <StatCard label="طلاب تحت إشرافهم" value={schoolTeachers.reduce((a, t) => a + t.studentsCount, 0)} icon={<Users size={20} />} />

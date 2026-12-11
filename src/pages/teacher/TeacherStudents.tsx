@@ -3,6 +3,7 @@ import { Search, Filter, Flame, TrendingUp } from 'lucide-react';
 import { Card, Badge, ProgressBar, Avatar, EmptyState } from '@/components/ui';
 import { STUDENTS, TEACHERS } from '@/data/mockData';
 import { SUBJECT_META } from '@/data/subjects';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function TeacherStudents() {
   const [search, setSearch] = useState('');
@@ -12,6 +13,7 @@ export function TeacherStudents() {
 
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <div className="flex items-center gap-3">
         <div className="flex flex-1 items-center gap-2 rounded-xl border border-[#2a2a2a] bg-[#141414] px-4 py-3">
           <Search size={18} className="text-neutral-500" />

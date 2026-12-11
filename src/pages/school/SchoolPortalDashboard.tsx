@@ -3,6 +3,7 @@ import { Card, StatCard, Badge, Avatar, ProgressBar } from '@/components/ui';
 import { STUDENTS, TEACHERS, SESSIONS, STUDY_LOGS } from '@/data/mockData';
 import { SUBJECT_META } from '@/data/subjects';
 import type { SchoolPortalPageProps } from './types';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function SchoolPortalDashboard({ schoolId, onNavigate }: SchoolPortalPageProps) {
   const schoolStudents = STUDENTS.filter((s) => s.schoolId === schoolId);
@@ -15,6 +16,7 @@ export function SchoolPortalDashboard({ schoolId, onNavigate }: SchoolPortalPage
 
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <Card className="bg-gradient-to-br from-[#181818] to-[#141414]">
         <div className="flex items-center gap-4">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-black font-bold text-xl">

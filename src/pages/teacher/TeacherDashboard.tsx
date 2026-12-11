@@ -3,6 +3,7 @@ import { Card, StatCard, Badge, ProgressBar, Avatar } from '@/components/ui';
 import { STUDENTS, SESSIONS, TEACHERS } from '@/data/mockData';
 import { SUBJECT_META } from '@/data/subjects';
 import type { TeacherPageProps } from './types';
+import { DemoDataNote } from '@/components/DemoDataNote';
 
 export function TeacherDashboard({ onNavigate }: TeacherPageProps) {
   const teacher = TEACHERS[0];
@@ -13,6 +14,7 @@ export function TeacherDashboard({ onNavigate }: TeacherPageProps) {
 
   return (
     <div className="space-y-6">
+      <DemoDataNote />
       <Card className="bg-gradient-to-br from-[#181818] to-[#141414]">
         <div className="flex items-center gap-4">
           <Avatar initials={teacher.avatar} size="lg" />
