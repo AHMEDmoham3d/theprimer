@@ -905,7 +905,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (segments.length === 0 && !isTriangleTopic && curriculumBlock) {
     const partSegments: Segment[] = [];
     for (let partIndex = 1; partIndex <= 3; partIndex += 1) {
-      if (partIndex > 1) await new Promise(resolve => setTimeout(resolve, 22000));
+      if (partIndex > 1) await new Promise(resolve => setTimeout(resolve, 14000));
       try {
         const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
