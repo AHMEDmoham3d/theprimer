@@ -5,6 +5,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/teacher",
+      "destination": "/index.html"
+    },
+    {
       "source": "/trial",
       "destination": "/index.html"
     },
