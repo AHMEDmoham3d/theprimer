@@ -146,6 +146,12 @@ check('a power line is left alone rather than guessed at', powers.ok === true);
   ]);
   check('a lone dot with an arrow in a maths lesson is dropped', doodle[1].shapes.length === 0);
 
+  const twoStrokes = applyBoardHygiene([
+    { shapes: [{ kind: 'math', nodes: [{ t: 'text', v: 'س' }], x: 110, y: 900, w: 820, h: 95 }] },
+    { shapes: [{ kind: 'line', x1: 100, y1: 200, x2: 400, y2: 200 }, { kind: 'arrow', x1: 420, y1: 200, x2: 600, y2: 200 }] },
+  ]);
+  check('two strokes in a maths lesson are not a figure and go', twoStrokes[1].shapes.length === 0);
+
   const figureInMaths = applyBoardHygiene([
     { shapes: [{ kind: 'math', nodes: [{ t: 'text', v: 'س' }], x: 110, y: 900, w: 820, h: 95 }] },
     { shapes: [{ kind: 'rect', x: 200, y: 300, w: 400, h: 200 }] },
@@ -159,10 +165,10 @@ check('a power line is left alone rather than guessed at', powers.ok === true);
   check('a dot no side touches is dropped with its letter', floating[0].shapes.length === 0);
 
   const geometryWithFormula = applyBoardHygiene(layoutMathFlow([
-    { shapes: [{ kind: 'line', x1: 200, y1: 300, x2: 800, y2: 300 }, { kind: 'line', x1: 800, y1: 300, x2: 800, y2: 700 }] },
+    { shapes: [{ kind: 'line', x1: 200, y1: 300, x2: 800, y2: 300 }, { kind: 'line', x1: 800, y1: 300, x2: 800, y2: 700 }, { kind: 'line', x1: 800, y1: 700, x2: 200, y2: 300 }] },
     { shapes: [cleanMathBlock({ kind: 'math', nodes: [{ t: 'text', v: '٦٠٠ × ٤٠٠' }] })!] },
   ] as any));
-  check('a geometry drawing under a maths block stays on the board', geometryWithFormula[0].shapes.length === 2);
+  check('a geometry figure under a maths block stays on the board', geometryWithFormula[0].shapes.length === 3);
 }
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);

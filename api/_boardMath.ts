@@ -465,7 +465,9 @@ export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] 
     );
     const hasRect = segments.some(segment => segment.shapes.some(shape => String(shape.kind || '') === 'rect'));
 
-    if (!hasRect && lineCount < 2) {
+    // Two strokes are a doodle as often as they are a figure: a dot with an
+    // arrow beside it is two. A figure is a rectangle or three sides or more.
+    if (!hasRect && lineCount < 3) {
       return segments.map(segment => {
         const shapes = segment.shapes.filter(shape => isMathBlock(shape as { kind?: string }));
         return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
