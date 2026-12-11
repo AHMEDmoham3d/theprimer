@@ -32,6 +32,73 @@ async function readCachedSpeech(text: string): Promise<string | null> {
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
+// The lesson name is a title, not the lesson. The real content is the row the
+// admin already entered for that grade, term and subject; if it is not there we
+// say so instead of inventing a curriculum.
+async function findCurriculumLesson(topic: string, stage: string, term: string) {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return { found: false as const, reason: 'server-env' };
+  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+
+  const { data: rows } = await db
+    .from('curriculum_lessons')
+    .select('id, name_ar, content, unit_id')
+    .ilike('name_ar', `%${topic}%`)
+    .limit(8);
+  if (!rows || rows.length === 0) return { found: false as const, reason: 'no-row' };
+
+  const candidates: Array<{ content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
+  for (const row of rows) {
+    const content = String(row.content || '').trim();
+    if (!content) continue;
+    const { data: unit } = await db
+      .from('curriculum_units')
+      .select('name_ar, term, subject_id')
+      .eq('id', row.unit_id)
+      .maybeSingle();
+    let subject = '';
+    let grade = '';
+    if (unit?.subject_id) {
+      const { data: subjectRow } = await db
+        .from('curriculum_grade_subjects')
+        .select('name_ar, grade_id')
+        .eq('id', unit.subject_id)
+        .maybeSingle();
+      subject = String(subjectRow?.name_ar || '');
+      if (subjectRow?.grade_id) {
+        const { data: gradeRow } = await db
+          .from('curriculum_grades')
+          .select('grade_name_ar')
+          .eq('id', subjectRow.grade_id)
+          .maybeSingle();
+        grade = String(gradeRow?.grade_name_ar || '');
+      }
+    }
+    candidates.push({
+      content,
+      unit: String(unit?.name_ar || ''),
+      subject,
+      grade,
+      term: String(unit?.term || ''),
+      name: String(row.name_ar || row.name || topic),
+    });
+  }
+  if (candidates.length === 0) return { found: false as const, reason: 'no-content' };
+
+  const termWord = /ثاني|second|2/i.test(term) ? 'second' : 'first';
+  const scored = candidates
+    .map(candidate => {
+      let score = 0;
+      if (stage && candidate.grade.includes(stage.replace('الصف ', '').replace(' الابتدائي', ''))) score += 2;
+      if (stage && (candidate.grade.includes('الابتدائي') === stage.includes('الابتدائي'))) score += 1;
+      if (candidate.term === termWord) score += 2;
+      return { candidate, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return { found: true as const, best: scored[0].candidate };
+}
+
 const CHAT_MODEL = 'openai/gpt-oss-120b';
 
 type Stroke = {
@@ -599,6 +666,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const audienceNote = String(body.audience || '').slice(0, 200);
 
   const topic = String(body.topic || 'المثلث').slice(0, 120);
+  const stageHint = String(body.stage || '').slice(0, 80);
+  const termHint = String(body.term || 'term1').slice(0, 20);
+  const subjectHint = String(body.subject || '').slice(0, 80);
+  const curriculumHint = String(body.curriculum || '').slice(0, 120);
   const isTriangleTopic = /مثلث|triangle/i.test(topic);
 
   // The triangle demo opens for anyone on the preview: it replays cached
@@ -619,6 +690,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
 
+  // The lesson must come from the curriculum the admin already entered. A title
+  // alone is not content, and inventing a curriculum is the worst thing this
+  // product could do.
+  const grounding = isTriangleTopic && !admin
+    ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+    : await findCurriculumLesson(topic, stageHint, termHint);
+  if (!grounding.found) {
+    return res.status(422).json({
+      error: 'مش لاقي محتوى الدرس ده في المنهج المسجل (curriculum_lessons). ضيف محتوى الدرس من صفحة المحتوى الأول، ومش هولّد درس من عنوان بس.',
+      detail: grounding.reason,
+      topic,
+      stage: stageHint,
+    });
+  }
+  const curriculumBlock = grounding.best.content
+    ? `المحتوى الحقيقي للدرس من المنهج المسجل (ده مصدر الحقيقة الوحيد): ${grounding.best.content} | المادة: ${subjectHint || grounding.best.subject || 'غير محددة'} | الصف: ${stageHint || grounding.best.grade || 'غير محدد'} | الترم: ${termHint} | الوحدة: ${grounding.best.unit || 'غير محددة'} | المنهج: ${curriculumHint || 'غير محدد'}`
+    : '';
+
   const prompt = [
     'أنت مدرّس مصري قدام سبورة، بتشرح الدرس المطلوب بالمنهج والسياق اللي تحت، وبتكتب على السبورة وهو بيتكلم.',
     `الدرس المطلوب: ${topic}.`,
@@ -628,6 +717,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? `الجمهور: ${audienceCount} طلاب في مجموعة. خاطبهم بصيغة الجمع، وخلّي السبورة مفهومة لكل واحد فيهم.`
         : 'الجمهور: طالب واحد. خاطبه بصيغة المفرد.',
     audienceNote ? `المنهج والسياق: ${audienceNote}.` : '',
+    curriculumBlock,
+    curriculumBlock
+      ? 'قاعدة صارمة: اشرح محتوى الدرس المسجل فوق بالتحديد — الحروف والقصة والأمثلة اللي فيه. ممنوع تتكلم عن عنوان الدرس كفكرة عامة، وممنوع تألّف محتوى منهج من عندك. لو المحتوى المسجل ناقص، اشرح اللي فيه وابنِ عليه أمثلة من نفس المادة والصف.'
+      : '',
     'رجّع JSON بالشكل ده بالظبط:',
     '{"title":"عنوان الدرس","segments":[{"say":"فقرة كاملة بالعامية المصرية","shapes":[...]}]}',
     'شكل الدرس — ده الأهم:',
