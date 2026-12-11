@@ -17,7 +17,7 @@ export type MathNode =
 export type MathLine = { left: MathNode[]; right?: MathNode[]; changed?: boolean };
 
 export type BoardStroke = {
-  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline';
+  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline' | 'notes';
   id?: string;
   x1?: number;
   y1?: number;
@@ -33,6 +33,7 @@ export type BoardStroke = {
   color?: string;
   nodes?: MathNode[];
   lines?: MathLine[];
+  text?: string[];
   dir?: 'ltr' | 'rtl';
   emphasis?: 'new' | 'changed' | 'faded';
   delayMs?: number;
@@ -211,6 +212,42 @@ function EqualsTable({
   );
 }
 
+function NotesBlockView({ stroke }: { stroke: BoardStroke }) {
+  const size = stroke.size ?? 44;
+  const color = stroke.emphasis === 'changed' ? CHANGED : stroke.color || INK;
+  const x = stroke.x ?? 110;
+  const y = stroke.y ?? 250;
+  const width = stroke.w ?? 820;
+  const height = stroke.h ?? (stroke.text?.length ?? 1) * size * 1.75 + 18;
+
+  const box: CSSProperties = {
+    fontFamily: "'Noto Naskh Arabic', 'Segoe UI', sans-serif",
+    fontSize: size,
+    color,
+    lineHeight: 1.6,
+    padding: '0.05em 0.15em',
+    boxSizing: 'border-box',
+    width: '100%',
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    gap: '0.35em',
+  };
+
+  return (
+    <foreignObject x={x} y={y} width={width} height={height} style={{ overflow: 'visible' }}>
+      <div className="mbFade" dir="rtl" style={box}>
+        {(stroke.text ?? []).map((line, index) => (
+          <p key={index} style={{ margin: 0, fontWeight: index === 0 ? 700 : 600 }}>
+            {line}
+          </p>
+        ))}
+      </div>
+    </foreignObject>
+  );
+}
+
 function MathBlockView({ stroke }: { stroke: BoardStroke }) {
   const size = stroke.size ?? 50;
   const color = stroke.emphasis === 'changed' ? CHANGED : stroke.color || INK;
@@ -301,6 +338,10 @@ export function BoardCanvas({
 
         if (stroke.kind === 'math' || stroke.kind === 'mathline') {
           return <MathBlockView key={`m-${item.index}`} stroke={stroke} />;
+        }
+
+        if (stroke.kind === 'notes') {
+          return <NotesBlockView key={`n-${item.index}`} stroke={stroke} />;
         }
 
         const changed = stroke.emphasis === 'changed';

@@ -171,5 +171,20 @@ check('a power line is left alone rather than guessed at', powers.ok === true);
   check('a geometry figure under a maths block stays on the board', geometryWithFormula[0].shapes.length === 3);
 }
 
+/* A notes block is the board's text: laid out by the engine, never placed. */
+{
+  const notes = cleanMathBlock({ kind: 'notes', text: ['أنا مميز', 'ليا اسم وبحبّه', 'بشارك في الفصل'] });
+  check('a notes block is accepted', Boolean(notes) && (notes!.text?.length ?? 0) === 3);
+
+  const laid = layoutMathFlow([{ shapes: [notes!] }, { shapes: [notes!] }]);
+  check('two notes blocks stack in one column', (laid[0].shapes[0] as any).y === 250 && (laid[1].shapes[0] as any).y! > 250);
+
+  const mathsAndNotes = applyBoardHygiene([
+    { shapes: [notes!] },
+    { shapes: [{ kind: 'circle', x: 200, y: 200, r: 10 }, { kind: 'arrow', x1: 210, y1: 200, x2: 310, y2: 200 }] },
+  ]);
+  check('ink beside a notes block is dropped', mathsAndNotes[1].shapes.length === 0);
+}
+
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);
 process.exit(failures === 0 ? 0 : 1);

@@ -16,10 +16,13 @@ export type MathNode =
 export type MathLine = { left: MathNode[]; right?: MathNode[]; changed?: boolean };
 
 export type MathBlock = {
-  kind: 'math' | 'mathline';
+  kind: 'math' | 'mathline' | 'notes';
   id?: string;
   nodes?: MathNode[];
   lines?: MathLine[];
+  // A notes block is the board's text: a non-maths lesson writes its points
+  // here and the engine lays them out, instead of the model placing words.
+  text?: string[];
   size?: number;
   color?: string;
   emphasis?: 'new' | 'changed' | 'faded';
@@ -44,6 +47,12 @@ const MAX_TEXT = 60;
 
 export function isMathBlock(shape: { kind?: string }): boolean {
   return shape.kind === 'math' || shape.kind === 'mathline';
+}
+
+// Every block the layout owns: maths and notes alike. Ink the model placed by
+// hand is judged against these.
+export function isBoardBlock(shape: { kind?: string }): boolean {
+  return shape.kind === 'math' || shape.kind === 'mathline' || shape.kind === 'notes';
 }
 
 function cleanText(value: unknown, max = MAX_TEXT): string {
@@ -119,6 +128,16 @@ export function cleanMathBlock(item: Record<string, unknown>): MathBlock | null 
     return { kind, id, nodes, size, color, emphasis, delayMs, durationMs };
   }
 
+  if (kind === 'notes') {
+    const raw = Array.isArray(item.text) ? item.text : Array.isArray(item.lines) ? item.lines : [];
+    const text = raw
+      .map(line => cleanText(typeof line === 'string' ? line : (line as Record<string, unknown>)?.v, 120))
+      .filter(Boolean)
+      .slice(0, 8);
+    if (text.length === 0) return null;
+    return { kind, id, text, size, color, emphasis, delayMs, durationMs };
+  }
+
   if (kind === 'mathline') {
     const rawLines = Array.isArray(item.lines) ? item.lines.slice(0, MAX_LINES) : [];
     const lines: MathLine[] = rawLines
@@ -142,6 +161,10 @@ export function cleanMathBlock(item: Record<string, unknown>): MathBlock | null 
 // the renderer's box, so the sheet cannot drift between the two.
 export function mathHeight(block: MathBlock): number {
   const size = block.size ?? DEFAULT_MATH_SIZE;
+  if (block.kind === 'notes') {
+    const rows = Math.max(1, block.text?.length ?? 1);
+    return Math.round(rows * size * 1.75 + 18);
+  }
   if (block.kind === 'mathline') {
     const rows = Math.max(1, block.lines?.length ?? 1);
     return Math.round(rows * size * 1.95 + 18);
@@ -165,7 +188,7 @@ export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segmen
   }
 
   const columnHeight = segments.reduce((total, segment) => {
-    return total + segment.shapes.reduce((sum, shape) => (isMathBlock(shape) ? sum + mathHeight(shape as unknown as MathBlock) + MATH_GAP : sum), 0);
+    return total + segment.shapes.reduce((sum, shape) => (isBoardBlock(shape) ? sum + mathHeight(shape as unknown as MathBlock) + MATH_GAP : sum), 0);
   }, 0);
 
   const belowDrawing = drawingBottom > MATH_TOP ? drawingBottom + 44 : MATH_TOP;
@@ -178,12 +201,12 @@ export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segmen
     // A segment that puts an equation on the board is a maths step: any loose
     // circle, dash or word the model also placed in that step would land on top
     // of the equation. The block is the step; the hand-placed ink is dropped.
-    const hasMath = segment.shapes.some(shape => isMathBlock(shape));
-    const kept = hasMath ? segment.shapes.filter(shape => isMathBlock(shape)) : segment.shapes;
+    const hasMath = segment.shapes.some(shape => isBoardBlock(shape));
+    const kept = hasMath ? segment.shapes.filter(shape => isBoardBlock(shape)) : segment.shapes;
     if (hasMath && kept.length !== segment.shapes.length) touched = true;
 
     const shapes = kept.map(shape => {
-      if (!isMathBlock(shape)) return shape;
+      if (!isBoardBlock(shape)) return shape;
 
       touched = true;
       const block = shape as unknown as MathBlock;
@@ -445,7 +468,7 @@ function offSheet(box: { x1: number; y1: number; x2: number; y2: number }): bool
 }
 
 export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] }>(segments: T[]): T[] {
-  const hasMath = segments.some(segment => segment.shapes.some(shape => isMathBlock(shape as { kind?: string })));
+  const hasMath = segments.some(segment => segment.shapes.some(shape => isBoardBlock(shape as { kind?: string })));
 
   // In a lesson that already has maths blocks, hand-drawn ink has to be a
   // figure to earn its place: a rectangle, or two lines or more. A lone dot
@@ -469,7 +492,7 @@ export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] 
     // arrow beside it is two. A figure is a rectangle or three sides or more.
     if (!hasRect && lineCount < 3) {
       return segments.map(segment => {
-        const shapes = segment.shapes.filter(shape => isMathBlock(shape as { kind?: string }));
+        const shapes = segment.shapes.filter(shape => isBoardBlock(shape as { kind?: string }));
         return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
       });
     }
@@ -482,7 +505,7 @@ export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] 
   const mathBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
   for (const segment of segments) {
     for (const shape of segment.shapes) {
-      if (!isMathBlock(shape as { kind?: string })) continue;
+      if (!isBoardBlock(shape as { kind?: string })) continue;
       const x = Number(shape.x);
       const y = Number(shape.y);
       const w = Number(shape.w);

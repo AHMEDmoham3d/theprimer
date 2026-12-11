@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import { estimateCostUsd, recordUsage } from './_guard.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
-import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
+import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
@@ -35,7 +35,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 const CHAT_MODEL = 'openai/gpt-oss-120b';
 
 type Stroke = {
-  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline';
+  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline' | 'notes';
   id?: string;
   x1?: number;
   y1?: number;
@@ -59,7 +59,7 @@ type Stroke = {
 
 type Segment = { say: string; shapes: Stroke[] };
 
-const ALLOWED: Stroke['kind'][] = ['line', 'text', 'circle', 'rect', 'arrow', 'math', 'mathline'];
+const ALLOWED: Stroke['kind'][] = ['line', 'text', 'circle', 'rect', 'arrow', 'math', 'mathline', 'notes'];
 
 function sendError(res: VercelResponse, status: number, message: string) {
   return res.status(status).json({ error: message });
@@ -166,9 +166,9 @@ function cleanStroke(raw: unknown): Stroke | null {
 
   const color = typeof item.color === 'string' && item.color.startsWith('#') ? item.color : undefined;
 
-  // Maths goes through its own sanitizer: no coordinate the model chose for a
-  // maths block ever reaches the board, only the expression and what changed.
-  if (isMathBlock(item)) {
+  // Blocks go through their own sanitizer: no coordinate the model chose for a
+  // maths or notes block ever reaches the board, only the content.
+  if (isBoardBlock(item)) {
     const block = cleanMathBlock(item);
     return block ? (block as unknown as Stroke) : null;
   }
@@ -313,6 +313,21 @@ function missingNotation(topic: string, segments: Segment[]): string {
   const wantsPower = /أس|اسس|قوى|power|exponent/i.test(topic);
   const wantsEquation = /معادل|equation/i.test(topic);
 
+  // A lesson that is not maths is written, not drawn. If the topic carries no
+  // maths at all, the board has to carry notes blocks with the lesson's own
+  // content; a triangle with the lesson's name stuck at the end is refused.
+  const isMathsTopic =
+    /رياض|معادل|كسر|كسور|أس|اسس|قوى|جمع|طرح|ضرب|قسمة|مساحة|محيط|زاوية|زوايا|مثلث|مستطيل|مربع|دائرة|هندسة|عدد|أعداد|اعداد|نسبة|نسب|تقريب|طرح|graph|equation|fraction|power|geometry/i.test(
+      topic,
+    ) || /[0-9٠-٩]/.test(topic);
+
+  if (!isMathsTopic) {
+    const hasNotes = segments.some(segment =>
+      segment.shapes.some(shape => String(shape.kind || '') === 'notes'),
+    );
+    if (!hasNotes) return 'the lesson is not maths and the board carries no notes block';
+  }
+
   // An equation is not four dots with letters next to them. If the topic asks
   // for one to be solved, the answer has to carry a maths block the layout can
   // place; a hand-drawn sketch of the steps is refused.
@@ -447,7 +462,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string };
 
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
@@ -605,7 +620,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
 
   const prompt = [
-    'أنت مدرس رياضيات مصري بيدرّس على سبورة، بيكتب ويرسم وهو بيتكلم.',
+    'أنت مدرّس مصري قدام سبورة، بتشرح الدرس المطلوب بالمنهج والسياق اللي تحت، وبتكتب على السبورة وهو بيتكلم.',
     `الدرس المطلوب: ${topic}.`,
     audienceCount > 5
       ? `الجمهور: ${audienceCount} طالب — إنت واقف قدام فصل وأولياء أمور. ابدأ بنظرة عامة سريعة، وبعدين ادخل في التفاصيل، وخلّي كل جملة مفهومة من آخر الصف.`
@@ -623,7 +638,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '{"say":"هبدأ بنقطة أ فوق","shapes":[{"kind":"circle","x":500,"y":200,"r":10},{"kind":"text","x":540,"y":212,"text":"أ","size":36}]}',
     'ممنوع تكتب الشكل كنص زي "circle(200,1200,5)" أو "line(1,2,3,4)". كل شكل لازم يكون object فيه kind والمفاتيح بتاعته.',
     '- ممنوع ترسم الشكل النهائي مرة واحدة. ممنوع segment من غير shapes إلا لو بتتكلم بس.',
-    'قواعد الرياضيات (المعادلات والكسور والأسس):',
+    'قواعد الدرس اللي مش رياضيات (لغة عربية، دين، علوم، أي مادة تانية):',
+    '- الدرس بيتكتب على السبورة كلام منظم في بلوك notes، والمحرك هو اللي بيحط السطور تحت بعض في عمود.',
+    '{"kind":"notes","text":["العنوان أو الفكرة الأولى","نقطة تانية من الدرس نفسه","نقطة تالتة"]}',
+    '- ٢ لـ ٤ سطور في البلوك، وكل سطر جملة قصيرة من محتوى الدرس الحقيقي (تعريف، مثال، سؤال).',
+    '- ممنوع ترسم مثلث أو نقط أو أضلاع أو أسهم في درس مش رياضيات. ممنوع تحط إحداثيات. ممنوع تكتب كلام الدرس كشكل text بإحداثيات.',
+    '- ممنوع تحشر كلمة الدرس كسطر أخير في درس مرسوم؛ الدرس كله لازم يبقى notes في الدرس غير الرياضي.',
+    'قواعد الرياضيات (المعادلات والكسور والأسس) — للدروس الرياضية بس:',
     '- ممنوع تكتب معادلة كشكل text، وممنوع تحسب مكان المعادلة بإحداثيات. المعادلة بتتكتب بلوك math أو mathline والمحرك هو اللي بيحطها في عمود تحت بعض.',
     '- math: تعبير واحد. mathline: أكتر من سطر متحاذي على علامة يساوي.',
     '{"kind":"math","nodes":[{"t":"text","v":"٢س"},{"t":"op","v":"+"},{"t":"text","v":"٥"},{"t":"op","v":"="},{"t":"text","v":"١٣"}]}',
@@ -852,12 +873,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const entryToken = randomBytes(16).toString('hex');
 
     const { error: insertError } = await db.from('trial_lessons').insert({
-      curriculum: null,
-      stage: null,
+      // What the admin chose in the form is the record of what was asked; it
+      // is not decoration, it is how the lesson is found and audited later.
+      curriculum: String(body.curriculum || '').trim() || null,
+      stage: String(body.stage || '').trim() || null,
       lesson_name: topic,
       // term is NOT NULL on trial_lessons (check: term1|term2|full); a board lesson is not term-bound.
-      term: 'full',
-      language: 'ar',
+      term: ['term1', 'term2', 'full'].includes(String(body.term || '')) ? String(body.term) : 'full',
+      language: body.language === 'en' ? 'en' : 'ar',
       students_count: audienceCount,
       prerequisites: [],
       content: { kind: 'board', title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, students },

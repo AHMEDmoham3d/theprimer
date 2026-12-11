@@ -131,6 +131,12 @@ export default function AdminTrials(_props: AdminPageProps) {
           body: JSON.stringify({
             topic: lessonName.trim(),
             students_count: studentsCount,
+            // The subject the lesson belongs to travels with it: the generator
+            // reads it, and the row keeps it so the lesson can be audited.
+            curriculum,
+            stage,
+            term,
+            language,
             audience: `${curriculum} — ${stage} — ${term} — ${language === 'en' ? 'إنجليزي' : 'عربي'}`,
             deliver: true,
           }),
