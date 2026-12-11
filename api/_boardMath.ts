@@ -153,7 +153,24 @@ export function mathHeight(block: MathBlock): number {
 // Segments without maths blocks pass through untouched, so a geometry lesson
 // keeps the coordinates the model chose.
 export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segments: T[]): T[] {
-  let cursor = MATH_TOP;
+  // Where the drawing ends. A lesson that draws a rectangle and then writes
+  // the formula puts the column under the drawing, never on top of it.
+  let drawingBottom = 0;
+  for (const segment of segments) {
+    for (const shape of segment.shapes) {
+      if (isMathBlock(shape)) continue;
+      const box = shapeBox(shape as Record<string, unknown>);
+      if (box) drawingBottom = Math.max(drawingBottom, box.y2);
+    }
+  }
+
+  const columnHeight = segments.reduce((total, segment) => {
+    return total + segment.shapes.reduce((sum, shape) => (isMathBlock(shape) ? sum + mathHeight(shape as unknown as MathBlock) + MATH_GAP : sum), 0);
+  }, 0);
+
+  const belowDrawing = drawingBottom > MATH_TOP ? drawingBottom + 44 : MATH_TOP;
+  const fits = belowDrawing + Math.max(0, columnHeight - MATH_GAP) <= 1340;
+  let cursor = fits ? belowDrawing : MATH_TOP;
 
   const placedSegments = segments.map(segment => {
     let touched = false;
@@ -179,24 +196,8 @@ export function layoutMathFlow<T extends { shapes: { kind?: string }[] }>(segmen
     return touched ? { ...segment, shapes } : segment;
   });
 
-  // The column is one band down the sheet. Ink the model hand-placed in a step
-  // of its own, a dot here and an arrow there, can land inside that band and
-  // cover an equation. The band belongs to the layout, so that ink goes.
-  const bandBottom = cursor - MATH_GAP;
-  if (bandBottom <= MATH_TOP) return placedSegments;
-
-  const band = { x1: MATH_LEFT - 24, y1: MATH_TOP - 12, x2: MATH_LEFT + MATH_WIDTH + 24, y2: bandBottom + 12 };
-
-  return placedSegments.map(segment => {
-    const shapes = segment.shapes.filter(shape => {
-      if (isMathBlock(shape)) return true;
-      const box = shapeBox(shape as Record<string, unknown>);
-      if (!box) return true;
-      const overlaps = box.x2 > band.x1 && box.x1 < band.x2 && box.y2 > band.y1 && box.y1 < band.y2;
-      return !overlaps;
-    });
-    return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
-  });
+  // Collisions are the hygiene pass's job, on the placed blocks' real boxes.
+  return placedSegments;
 }
 
 // A rough box for a hand-placed shape, only ever used to keep ink off the
@@ -444,24 +445,34 @@ function offSheet(box: { x1: number; y1: number; x2: number; y2: number }): bool
 }
 
 export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] }>(segments: T[]): T[] {
-  const hasMath = segments.some(segment => segment.shapes.some(shape => isMathBlock(shape as { kind?: string })));
-
-  if (hasMath) {
-    return segments.map(segment => {
-      const shapes = segment.shapes.filter(shape => isMathBlock(shape as { kind?: string }));
-      return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
-    });
+  // The boxes of the maths blocks: the column owns that band, so ink that
+  // lands in it is dropped. Everything else the model drew stays, because a
+  // rectangle or a triangle is a legible drawing, not noise.
+  const mathBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  for (const segment of segments) {
+    for (const shape of segment.shapes) {
+      if (!isMathBlock(shape as { kind?: string })) continue;
+      const x = Number(shape.x);
+      const y = Number(shape.y);
+      const w = Number(shape.w);
+      const h = Number(shape.h);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        mathBoxes.push({ x1: x - 16, y1: y - 12, x2: x + (Number.isFinite(w) ? w : MATH_WIDTH) + 16, y2: y + (Number.isFinite(h) ? h : 95) + 12 });
+      }
+    }
   }
 
   const boxes = segments.map(segment => segment.shapes.map(shape => shapeBox(shape)));
 
-  return segments.map((segment, si) => {
+  const kept = segments.map((segment, si) => {
     const shapes = segment.shapes.filter((shape, i) => {
       const box = boxes[si][i];
       if (!box) return true;
       if (offSheet(box)) return false;
-      const isText = String(shape.kind || '') === 'text';
-      if (!isText) return true;
+      if (mathBoxes.some(m => intersects(box, m))) return false;
+
+      const kind = String(shape.kind || '');
+      if (kind !== 'text') return true;
       if (Number(shape.size) < MIN_TEXT_SIZE) return false;
       // A word over another word cannot be read. A line or a circle under a
       // word is how a drawing labels itself, so that is left alone.
@@ -472,6 +483,37 @@ export function applyBoardHygiene<T extends { shapes: Record<string, unknown>[] 
           const other = boxes[sj][j];
           if (other && intersects(box, other)) return false;
         }
+      }
+      return true;
+    });
+    return shapes.length === segment.shapes.length ? segment : { ...segment, shapes };
+  });
+
+  // A point label has to belong to something: a dot that no kept line, arrow
+  // or rectangle touches is a letter floating on its own, and its letter goes
+  // with it.
+  const ink = kept.flatMap(segment => segment.shapes);
+  const inkBoxes = ink
+    .map(shape => ({ kind: String(shape.kind || ''), box: shapeBox(shape) }))
+    .filter((item): item is { kind: string; box: { x1: number; y1: number; x2: number; y2: number } } => Boolean(item.box));
+  const touching = (box: { x1: number; y1: number; x2: number; y2: number }, kind: string) =>
+    inkBoxes.some(item => item.kind === kind && intersects(box, { x1: item.box.x1 - 6, y1: item.box.y1 - 6, x2: item.box.x2 + 6, y2: item.box.y2 + 6 }));
+
+  const orphanDots = inkBoxes
+    .filter(item => item.kind === 'circle' && !touching(item.box, 'line') && !touching(item.box, 'arrow') && !touching(item.box, 'rect'))
+    .map(item => item.box);
+
+  if (orphanDots.length === 0) return kept;
+
+  return kept.map(segment => {
+    const shapes = segment.shapes.filter(shape => {
+      const box = shapeBox(shape);
+      if (!box) return true;
+      const kind = String(shape.kind || '');
+      if (kind === 'circle' && orphanDots.some(dot => intersects(box, dot))) return false;
+      if (kind === 'text') {
+        const centre = { x1: (box.x1 + box.x2) / 2, y1: (box.y1 + box.y2) / 2, x2: (box.x1 + box.x2) / 2, y2: (box.y1 + box.y2) / 2 };
+        if (orphanDots.some(dot => intersects(centre, { x1: dot.x1 - 70, y1: dot.y1 - 70, x2: dot.x2 + 70, y2: dot.y2 + 70 }))) return false;
       }
       return true;
     });

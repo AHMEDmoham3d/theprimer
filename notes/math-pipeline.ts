@@ -129,7 +129,7 @@ check('a power line is left alone rather than guessed at', powers.ok === true);
     { shapes: [{ kind: 'math', nodes: [{ t: 'text', v: '٢س' }] }, { kind: 'circle', x: 200, y: 200, r: 10 }] },
     { shapes: [{ kind: 'text', text: 'أ', x: 160, y: 212, size: 36 }] },
   ]);
-  check('a maths lesson keeps only its maths blocks', maths[0].shapes.length === 1 && maths[1].shapes.length === 0);
+  check('a floating dot in a maths lesson is dropped', maths[0].shapes.length === 1 && maths[1].shapes.length === 0);
 
   const words = applyBoardHygiene([
     { shapes: [{ kind: 'text', text: 'نضيف ٧', x: 310, y: 290, size: 30 }] },
@@ -140,8 +140,17 @@ check('a power line is left alone rather than guessed at', powers.ok === true);
   const tiny = applyBoardHygiene([{ shapes: [{ kind: 'text', text: 'أ', x: 300, y: 300, size: 18 }] }]);
   check('a word too small to read is dropped', tiny[0].shapes.length === 0);
 
-  const drawing = applyBoardHygiene([{ shapes: [{ kind: 'circle', x: 500, y: 210, r: 10 }, { kind: 'text', text: 'أ', x: 545, y: 222, size: 40 }] }]);
-  check('a labelled point in a drawing lesson survives', drawing[0].shapes.length === 2);
+  const drawing = applyBoardHygiene([{ shapes: [{ kind: 'circle', x: 500, y: 210, r: 10 }, { kind: 'text', text: 'أ', x: 545, y: 222, size: 40 }, { kind: 'line', x1: 500, y1: 210, x2: 250, y2: 720 }] }]);
+  check('a labelled point on a drawn side survives', drawing[0].shapes.length === 3);
+
+  const floating = applyBoardHygiene([{ shapes: [{ kind: 'circle', x: 500, y: 210, r: 10 }, { kind: 'text', text: 'أ', x: 545, y: 222, size: 40 }] }]);
+  check('a dot no side touches is dropped with its letter', floating[0].shapes.length === 0);
+
+  const geometryWithFormula = applyBoardHygiene(layoutMathFlow([
+    { shapes: [{ kind: 'line', x1: 200, y1: 300, x2: 800, y2: 300 }, { kind: 'line', x1: 800, y1: 300, x2: 800, y2: 700 }] },
+    { shapes: [cleanMathBlock({ kind: 'math', nodes: [{ t: 'text', v: '٦٠٠ × ٤٠٠' }] })!] },
+  ] as any));
+  check('a geometry drawing under a maths block stays on the board', geometryWithFormula[0].shapes.length === 2);
 }
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} checks failed`);
