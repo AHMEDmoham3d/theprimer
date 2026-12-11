@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -17,7 +18,6 @@ import { Badge, Card, EmptyState } from '@/components/ui';
 import type { AdminPageProps } from './types';
 import { adminFetchStudents } from '@/lib/adminCurriculumApi';
 import {
-import { humanError } from '@/lib/errors';
   addPaperSubmission,
   confirmPaperSubmission,
   createPaperExam,

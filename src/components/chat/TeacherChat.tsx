@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 
 
 import { useState, useEffect, useRef, useMemo } from 'react';
@@ -75,7 +76,6 @@ import type { BoardItem } from '@/lib/boardLayout';
 import { StudentVoiceListener } from '@/lib/studentVoice';
 
 import {
-import { humanError } from '@/lib/errors';
 
   getOrCreateTutorConversation,
 

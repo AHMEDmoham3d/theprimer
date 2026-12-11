@@ -1,5 +1,5 @@
-import { aiSessionHeaders } from '@/lib/studentAuth';
 import { humanError } from '@/lib/errors';
+import { aiSessionHeaders } from '@/lib/studentAuth';
 
 export interface StudentVoiceListenerOptions {
   onSpeechStart: () => void;

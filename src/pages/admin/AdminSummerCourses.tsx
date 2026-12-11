@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useState, useEffect } from 'react';
 import { Sun, Eye, EyeOff, CheckCircle2, Sparkles, Brain, TrendingUp, Clock, Target, ChevronDown, GraduationCap, RefreshCw } from 'lucide-react';
 import { Card, Badge, Avatar } from '@/components/ui';
@@ -5,7 +6,6 @@ import { fetchStudents, type StudentRow, type SummerCourseRecommendation } from 
 import { adminGenerateSummerRecommendations, adminListSummerRecommendations, adminSetSummerStatus } from '@/lib/adminCurriculumApi';
 import { cn } from '@/lib/utils';
 import type { AdminPageProps } from './types';
-import { humanError } from '@/lib/errors';
 
 export function AdminSummerCourses({}: AdminPageProps) {
   const [recommendations, setRecommendations] = useState<SummerCourseRecommendation[]>([]);

@@ -1,8 +1,8 @@
+import { humanError } from '@/lib/errors';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Flame, Link2, Loader2, ShieldCheck, Target, Calendar } from 'lucide-react';
 import { Card, StatCard, Badge, Avatar, ProgressBar } from '@/components/ui';
 import { studentAccountRequest } from '@/lib/studentAuth';
-import { humanError } from '@/lib/errors';
 
 export interface ParentChild {
   id: string;

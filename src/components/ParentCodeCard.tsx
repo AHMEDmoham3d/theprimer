@@ -1,8 +1,8 @@
+import { humanError } from '@/lib/errors';
 import { useState } from 'react';
 import { Users } from 'lucide-react';
 import { Card } from '@/components/ui';
 import { studentAccountRequest } from '@/lib/studentAuth';
-import { humanError } from '@/lib/errors';
 
 export function ParentCodeCard() {
   const [code, setCode] = useState('');

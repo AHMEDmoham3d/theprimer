@@ -1,8 +1,8 @@
+import { humanError } from '@/lib/errors';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, Loader2, LockKeyhole, GraduationCap } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { humanError } from '@/lib/errors';
 
 // The teacher's door. A teacher row is created by the admin with the school
 // email; the first sign-in with that email claims it, server-side.

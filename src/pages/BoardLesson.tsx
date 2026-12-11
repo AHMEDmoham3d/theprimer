@@ -1,9 +1,9 @@
+import { humanError } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Pause, Play, RotateCcw } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
 import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
-import { humanError } from '@/lib/errors';
 
 type Stroke = BoardStroke;
 type Segment = { say: string; shapes: Stroke[] };

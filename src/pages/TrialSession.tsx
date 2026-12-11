@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -19,7 +20,6 @@ import {
   type TrialState,
 } from '@/lib/trialsApi';
 import { BrandMark } from '@/components/BrandMark';
-import { humanError } from '@/lib/errors';
 
 type Phase = 'loading' | 'live' | 'report' | 'closed' | 'error';
 

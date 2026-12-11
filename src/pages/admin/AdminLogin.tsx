@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import {
@@ -9,7 +10,6 @@ import {
 
 import { supabase } from '@/lib/supabase';
 import { verifyAdminSession } from '@/lib/adminCurriculumApi';
-import { humanError } from '@/lib/errors';
 
 interface AdminLoginProps {
   onSuccess: () => void;

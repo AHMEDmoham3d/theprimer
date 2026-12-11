@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, DollarSign, Download, Loader2, Printer, Receipt, Volume2, Zap } from 'lucide-react';
 
@@ -25,7 +26,6 @@ import {
   type UsageLog,
 } from '@/lib/billing';
 import type { AdminPageProps } from './types';
-import { humanError } from '@/lib/errors';
 
 // What the app actually recorded. The page reports and calculates; it does not
 // charge anything and has no payment step.

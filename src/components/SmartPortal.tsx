@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { studentAccountRequest } from '@/lib/studentAuth';
 
 import { useState, useEffect } from 'react';
@@ -25,7 +26,6 @@ import {
 } from '@/lib/db';
 import { Logo } from '@/components/Logo';
 import { supabase } from '@/lib/supabase';
-import { humanError } from '@/lib/errors';
 
 interface SmartPortalProps {
   onChoose: (role: Role, entityId?: string) => void;

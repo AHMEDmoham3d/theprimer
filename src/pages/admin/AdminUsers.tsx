@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -40,7 +41,6 @@ import {
 } from '@/lib/adminCurriculumApi';
 
 import type { AdminPageProps } from './types';
-import { humanError } from '@/lib/errors';
 
 type Tab = 'students' | 'teachers' | 'parents';
 

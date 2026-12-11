@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, Plus, ChevronLeft, ChevronDown, Search, Loader2,
@@ -21,7 +22,6 @@ import {
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
 import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
-import { humanError } from '@/lib/errors';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
 

@@ -1,8 +1,8 @@
+import { humanError } from '@/lib/errors';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, Loader2, LockKeyhole, Building2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { humanError } from '@/lib/errors';
 
 export interface SchoolIdentity {
   id: string;

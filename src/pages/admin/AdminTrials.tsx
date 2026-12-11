@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -12,7 +13,6 @@ import { Badge, Card, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import type { AdminPageProps } from './types';
 import {
-import { humanError } from '@/lib/errors';
   createTrialLesson,
   listTrialLessons,
   revokeTrialLesson,
