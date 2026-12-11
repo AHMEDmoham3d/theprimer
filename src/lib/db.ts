@@ -15,6 +15,8 @@ export interface SchoolRow {
   monthly_referral_fee: number;
   referral_per_student: number;
   join_date: string;
+  email?: string | null;
+  auth_user_id?: string | null;
 }
 
 export interface TeacherRow {
@@ -186,6 +188,7 @@ export async function createSchool(input: {
   school_type: 'international' | 'national' | 'private';
   contract_status: 'active' | 'pending' | 'trial' | 'expired';
   referral_per_student: number;
+  email?: string;
 }): Promise<SchoolRow | null> {
   try {
     const slug = slugify(input.name_en || input.name);
@@ -197,6 +200,7 @@ export async function createSchool(input: {
       school_type: input.school_type,
       contract_status: input.contract_status,
       referral_per_student: input.referral_per_student,
+      ...(input.email && input.email.trim() ? { email: input.email.trim().toLowerCase() } : {}),
     }).select().single();
     if (error) { console.warn('createSchool warning:', error.message); return null; }
     return data as SchoolRow;

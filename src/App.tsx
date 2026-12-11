@@ -29,6 +29,7 @@ import BoardLesson from '@/pages/BoardLesson';
 import BoardPreview from '@/dev/board-preview';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
 import { TeacherLogin } from '@/pages/teacher/TeacherLogin';
+import { SchoolLogin } from '@/pages/school/SchoolLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
 import { AdminSchools } from '@/pages/admin/AdminSchools';
@@ -64,6 +65,7 @@ type AppState =
   | 'app'
   | 'admin-login'
   | 'teacher-login'
+  | 'school-login'
   | 'admin-checking';
 
 function MainApp() {
@@ -220,6 +222,28 @@ function MainApp() {
     );
   }
 
+  // The school admin's door. /school?school=<slug> is the link the platform
+  // owner hands to a school; it lands on the sign-in and, once in, on that
+  // school's own portal.
+  if ((window.location.pathname === '/school' || window.location.pathname === '/school/') && appState !== 'app') {
+    return (
+      <SchoolLogin
+        onSuccess={(school) => {
+          window.history.replaceState(null, '', '/');
+          setRole('school');
+          setSchoolId(school.id);
+          setStudentId(undefined);
+          setActivePage('portal-dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
   // Public single-use trial lesson page (/trial?t=...). No shell, no auth.
   if (window.location.pathname === '/trial' || window.location.pathname === '/trial/') {
     return <TrialSession />;
@@ -284,10 +308,32 @@ function MainApp() {
     );
   }
 
+  if (appState === 'school-login') {
+    return (
+      <SchoolLogin
+        onSuccess={(school) => {
+          setRole('school');
+          setSchoolId(school.id);
+          setStudentId(undefined);
+          setActivePage('portal-dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
   if (appState === 'landing') {
     return (
       <LandingPage
-        onEnter={(role) => setAppState(role === 'teacher' ? 'teacher-login' : 'portal')}
+        onEnter={(role) =>
+          setAppState(
+            role === 'teacher' ? 'teacher-login' : role === 'school' ? 'school-login' : 'portal'
+          )
+        }
       />
     );
   }
@@ -299,6 +345,11 @@ function MainApp() {
           // A teacher's door is the sign-in page, not the app shell.
           if (selectedRole === 'teacher') {
             setAppState('teacher-login');
+            return;
+          }
+          // A school's door is its own sign-in too, not the app shell.
+          if (selectedRole === 'school') {
+            setAppState('school-login');
             return;
           }
           enterApp(selectedRole, selectedId);
