@@ -240,7 +240,7 @@ function cleanSegments(raw: unknown): Segment[] {
   return raw
     .map(item => {
       const segment = (item || {}) as Record<string, unknown>;
-      const say = String(segment.say ?? '').trim().slice(0, 400);
+      const say = String(segment.say ?? '').trim().slice(0, 900);
       const rawShapes: unknown[] = Array.isArray(segment.shapes) ? [...segment.shapes] : [];
 
       // The model sometimes hangs the maths block off the segment itself,
@@ -629,7 +629,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         : 'الجمهور: طالب واحد. خاطبه بصيغة المفرد.',
     audienceNote ? `المنهج والسياق: ${audienceNote}.` : '',
     'رجّع JSON بالشكل ده بالظبط:',
-    '{"title":"عنوان قصير","segments":[{"say":"جملة أو جملتين بالعامية المصرية","shapes":[...]}]}',
+    '{"title":"عنوان الدرس","segments":[{"say":"فقرة كاملة بالعامية المصرية","shapes":[...]}]}',
+    'شكل الدرس — ده الأهم:',
+    '- الدرس حصة كاملة، مش عنوان. من ١٤ لـ ١٨ segment بالترتيب.',
+    '- كل segment فقرة شرح كاملة: من ٣ لـ ٥ جمل (٦٠ لـ ١٠٠ كلمة)، عن محتوى الدرس نفسه من المنهج والمرحلة اللي فوق.',
+    '- كل segment لازم يكتب على السبورة حاجة مفيدة من محتوى الفقرة: بلوك notes من ٤ لـ ٦ سطور في الدرس اللي مش رياضيات، أو math/mathline في الرياضيات. ممنوع segment من غير بلوك على السبورة.',
+    '- الترتيب: أول segment يفتح الدرس ويقول إحنا هنفهم إيه النهاردة من غير ما يسأل الطالب حاجة. بعده فقرات الشرح واحد ورا التاني، كل فقرة تبني على اللي قبلها. آخر segment أو اتنين تلخيص وأسئلة تقييم.',
+    '- ممنوع أي segment في وسط الشرح يبدأ بسؤال للطالب أو يقول «عايز تبقى مميز في إيه؟» أو أي سؤال افتتاحي. الأسئلة في الآخر بس، كتقييم.',
+    '- ممنوع جمل عامة زي «النهاردة هنتكلم عن أهمية الدرس» — كل جملة لازم فيها معلومة من الدرس: تعريف، مثال، خطوة، أو غلطة شائعة.',
     'قواعد الرسم:',
     '- لوحة إحداثيات عرضها ١٠٠٠ وارتفاعها ١٤٠٠، نقطة الأصل فوق على الشمال.',
     '- الأنواع المسموحة بس: line (x1,y1,x2,y2) و text (x,y,text,size) و circle (x,y,r) و rect (x,y,w,h) و arrow (x1,y1,x2,y2).',
@@ -641,7 +648,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     'قواعد الدرس اللي مش رياضيات (لغة عربية، دين، علوم، أي مادة تانية):',
     '- الدرس بيتكتب على السبورة كلام منظم في بلوك notes، والمحرك هو اللي بيحط السطور تحت بعض في عمود.',
     '{"kind":"notes","text":["العنوان أو الفكرة الأولى","نقطة تانية من الدرس نفسه","نقطة تالتة"]}',
-    '- ٢ لـ ٤ سطور في البلوك، وكل سطر جملة قصيرة من محتوى الدرس الحقيقي (تعريف، مثال، سؤال).',
+    '- ٤ لـ ٦ سطور في البلوك، وكل سطر معلومة من محتوى الدرس الحقيقي (تعريف، مثال، خطوة، غلطة شايعة) — مش سطر واحد.',
     '- ممنوع ترسم مثلث أو نقط أو أضلاع أو أسهم في درس مش رياضيات. ممنوع تحط إحداثيات. ممنوع تكتب كلام الدرس كشكل text بإحداثيات.',
     '- ممنوع تحشر كلمة الدرس كسطر أخير في درس مرسوم؛ الدرس كله لازم يبقى notes في الدرس غير الرياضي.',
     'قواعد الرياضيات (المعادلات والكسور والأسس) — للدروس الرياضية بس:',
@@ -663,7 +670,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- لو هتعلّم على ضلعين إنهم متساويين: ارسم في نفس الـ segment شرطة قصيرة (خط طوله بين ١٥ و ٣٠) على كل ضلع من الضلعين، والكلام في نفس الـ segment يذكر نفس الضلعين بنفس الحروف اللي كتبتها عند النقط (زي «أ ب» و«أ ج»).',
     '- ممنوع تكتب أسماء النقط أو الضلعين بحروف لاتينية زي AB أو AC. الحروف اللي فوق النقط هي نفسها اللي في الكلام.',
     '- ممنوع تكتب علامة يساوي «=» كشكل text في وسط الشكل. التساوي بيبان من الشرطة اللي على الضلعين.',
-    '- ٦ لـ ٨ segments، والأرقام في الكلام بالحروف أو بالعربي.',
+    '- ١٤ لـ ١٨ segment، والأرقام في الكلام بالحروف أو بالعربي.',
   ].join('\n');
 
   let segments: Segment[] = [];
@@ -687,7 +694,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         model: CHAT_MODEL,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.4,
-        max_completion_tokens: 6000,
+        max_completion_tokens: 9000,
         response_format: { type: 'json_object' },
         stream: false,
       }),
@@ -726,7 +733,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const arithmetic = notationGap ? { ok: true as const } : checkArithmetic(cleaned);
     const arithmeticGap = arithmetic.ok ? '' : `the arithmetic is wrong: ${arithmetic.reason}`;
 
-    if (drawn.length >= 4 && !notationGap && !arithmeticGap) {
+    const spoken = cleaned.reduce((total, segment) => total + segment.say.length, 0);
+    const longEnough = cleaned.length >= 12 && spoken >= 2500;
+    if (drawn.length >= 12 && longEnough && !notationGap && !arithmeticGap) {
       segments = cleaned;
       title = String(parsed.title || TRIANGLE.title).slice(0, 80);
       source = 'model';
@@ -735,7 +744,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? `attempt ${attempt}: ${notationGap}`
         : arithmeticGap
           ? `attempt ${attempt}: ${arithmeticGap}`
-          : `attempt ${attempt}: the model answered ${cleaned.length} segments, ${drawn.length} of them drawing`;
+          : `attempt ${attempt}: the model answered ${cleaned.length} segments (${drawn.length} drawing, ${spoken} characters of speech), which is not a full lesson`;
       shapeSample = text.slice(0, 160);
     }
   } catch (error) {
