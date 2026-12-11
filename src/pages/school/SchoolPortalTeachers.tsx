@@ -1,67 +1,74 @@
-import { Card, Badge, Avatar, StatCard } from '@/components/ui';
-import { TEACHERS, STUDENTS, SESSIONS } from '@/data/mockData';
+import { useEffect, useState } from 'react';
+import { Card, Badge, Avatar, StatCard, EmptyState } from '@/components/ui';
 import { SUBJECT_META } from '@/data/subjects';
-import { Users, BookOpen, Activity, CheckCircle2 } from 'lucide-react';
+import { BookOpen, Users } from 'lucide-react';
+import { fetchStudents, fetchTeachers, type StudentRow, type TeacherRow } from '@/lib/db';
 import type { SchoolPortalPageProps } from './types';
-import { DemoDataNote } from '@/components/DemoDataNote';
 
+// The school's teachers, from the teachers table. A teacher with no login yet
+// says so, because that is the state that stops him seeing his students.
 export function SchoolPortalTeachers({ schoolId }: SchoolPortalPageProps) {
-  const schoolTeachers = TEACHERS.filter((t) => t.schoolId === schoolId);
-  const schoolStudents = STUDENTS.filter((s) => s.schoolId === schoolId);
+  const [teachers, setTeachers] = useState<TeacherRow[]>([]);
+  const [students, setStudents] = useState<StudentRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [allTeachers, allStudents] = await Promise.all([fetchTeachers(), fetchStudents()]);
+      if (cancelled) return;
+      setTeachers(allTeachers.filter(t => t.school_id === schoolId));
+      setStudents(allStudents.filter(s => s.school_id === schoolId));
+      setLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [schoolId]);
+
+  if (loading) return <div className="py-16 text-center text-sm text-neutral-500">جاري التحميل...</div>;
+
+  const linked = teachers.filter(t => t.auth_user_id).length;
 
   return (
     <div className="space-y-6">
-      <DemoDataNote />
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="مدرّسون" value={schoolTeachers.length} icon={<BookOpen size={20} />} />
-        <StatCard label="طلاب تحت إشرافهم" value={schoolTeachers.reduce((a, t) => a + t.studentsCount, 0)} icon={<Users size={20} />} />
-        <StatCard label="جلسات مكتملة" value={SESSIONS.filter((s) => s.status === 'completed' && schoolStudents.some((st) => st.id === s.studentId)).length} icon={<CheckCircle2 size={20} />} />
+        <StatCard label="مدرّسون" value={teachers.length} icon={<BookOpen size={20} />} />
+        <StatCard label="مربوطين بحساب" value={linked} icon={<Users size={20} />} change={`${teachers.length - linked} لسه مادخلوش`} />
+        <StatCard label="طلاب المدرسة" value={students.length} icon={<Users size={20} />} />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        {schoolTeachers.map((t) => {
-          const meta = SUBJECT_META[t.subject];
-          const teacherStudents = schoolStudents.slice(0, t.studentsCount);
-          return (
-            <Card key={t.id}>
-              <div className="flex items-center gap-3 mb-4">
-                <Avatar initials={t.avatar} size="lg" />
-                <div className="flex-1">
-                  <h3 className="font-bold text-white">{t.name}</h3>
-                  <div className="flex items-center gap-1.5 mt-0.5">
-                    <div className="h-4 w-4 rounded flex items-center justify-center" style={{ background: meta.accentSoft, color: meta.accent }}>
-                      <meta.icon size={10} />
+      {teachers.length === 0 ? (
+        <EmptyState
+          icon={<BookOpen size={28} />}
+          title="مفيش مدرّسين مضافين"
+          description="الإدارة بتضيف صف المدرّس بإيميل المدرسة، وأول ما يدخل بالإيميل ده بيتربط بحسابه."
+        />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {teachers.map((t) => {
+            const meta = SUBJECT_META[t.subject] || SUBJECT_META.math;
+            return (
+              <Card key={t.id}>
+                <div className="flex items-center gap-3">
+                  <Avatar initials={t.avatar || t.name.slice(0, 2)} size="lg" />
+                  <div className="flex-1 min-w-0">
+                    <h3 className="truncate font-bold text-white">{t.name}</h3>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <div className="h-4 w-4 rounded flex items-center justify-center" style={{ background: meta.accentSoft, color: meta.accent }}>
+                        <meta.icon size={10} />
+                      </div>
+                      <span className="text-xs text-neutral-500">{meta.labelAr}</span>
                     </div>
-                    <span className="text-xs text-neutral-500">{meta.labelAr}</span>
+                    {t.email && <p className="mt-1 truncate text-[11px] text-neutral-600">{t.email}</p>}
                   </div>
+                  <Badge variant={t.auth_user_id ? 'success' : 'neutral'}>
+                    {t.auth_user_id ? 'مربوط بحساب' : 'لسه مادخلش'}
+                  </Badge>
                 </div>
-                <Badge variant="info">{t.studentsCount} طالب</Badge>
-              </div>
-
-              <div className="mb-3">
-                <p className="text-xs text-neutral-500 mb-2">طلابه:</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {teacherStudents.slice(0, 6).map((s) => (
-                    <div key={s.id} className="flex items-center gap-1 rounded-lg bg-[#141414] px-2 py-1">
-                      <Avatar initials={s.avatar} size="sm" className="!w-5 !h-5 !text-[9px]" />
-                      <span className="text-[10px] text-neutral-300">{s.name.split(' ')[0]}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[#2a2a2a]">
-                <div className="flex items-center gap-1.5 text-xs text-neutral-400">
-                  <Activity size={12} /> نشط اليوم
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-green-400">
-                  <CheckCircle2 size={12} /> {Math.floor(t.studentsCount * 0.7)} فهموا
-                </div>
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
