@@ -124,9 +124,18 @@ export default function BoardLesson() {
         if (entryToken) {
           const resumeKey = window.localStorage.getItem(`board:${entryToken}`) || '';
 
+          // The admin who made the lesson opens it with his own session: the
+          // link stays unspent, and the board does not throw him out to the
+          // home page the way it does a stranger holding a used link.
+          const { data: sessionData } = await supabase.auth.getSession();
+          const adminToken = sessionData.session?.access_token;
+
           const response = await fetch('/api/board-lesson', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+            },
             body: JSON.stringify({ entry: entryToken, ...(resumeKey ? { session: resumeKey } : {}) }),
           });
           const payload = await response.json().catch(() => null);

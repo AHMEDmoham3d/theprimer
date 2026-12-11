@@ -112,6 +112,28 @@ async function requireAdmin(req: VercelRequest, res: VercelResponse) {
   return { email };
 }
 
+// The same question as requireAdmin, asked quietly: no session or a session
+// that is not an admin answers null instead of an error. Used where a visitor
+// may or may not be signed in, such as opening a lesson link.
+async function peekAdmin(req: VercelRequest): Promise<{ email: string } | null> {
+  const header = req.headers.authorization;
+  const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) return null;
+
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) return null;
+
+  try {
+    const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data } = await client.auth.getUser(token);
+    const email = String(data?.user?.email || '').toLowerCase();
+    return adminEmails().includes(email) ? { email } : null;
+  } catch {
+    return null;
+  }
+}
+
 // Every number the model sends is clamped into the board it will be drawn on,
 // so a wild coordinate can never push a stroke off the visible sheet.
 function clamp(value: unknown, min: number, max: number, fallback: number) {
@@ -447,6 +469,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!row || content?.kind !== 'board' || !content.segments) {
       return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
+    }
+
+    // The admin who owns the lesson can always open it, even after a student
+    // has used it: he has to see what was sent before anyone else does. This
+    // does not spend the link and does not mark it used.
+    const viewer = await peekAdmin(req);
+    if (viewer && (row.used_at || row.status === 'used' || row.status === 'active')) {
+      const adminAudio = content.audio || [];
+      return res.status(200).json({
+        title: content.title || '',
+        segments: layoutTriangleFurniture(content.segments),
+        audio: adminAudio,
+        sampleRate: content.sampleRate || SAMPLE_RATE,
+        voice: content.voice || VOICE,
+        source: 'model',
+        model: String(row.model || CHAT_MODEL),
+        silent: content.segments
+          .map((segment, index) => (adminAudio[index] ? null : index + 1))
+          .filter((value): value is number => value !== null),
+        owner: true,
+      });
     }
 
     // A refresh in the same browser must not kill the lesson: the first open
