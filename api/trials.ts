@@ -11,7 +11,7 @@ import {
 import { randomBytes } from 'node:crypto';
 
 import { recordUsage } from './_guard.js';
-import { arabicServerError } from './_arabic-error';
+import { arabicServerError } from './_arabic-error.js';
 
 // The trial is the product demo: one generated lesson, one single-use link.
 // The link is consumed on entry, the session carries its own token so a refresh

@@ -6,7 +6,7 @@ import type {
 } from '@vercel/node';
 
 import { createClient } from '@supabase/supabase-js';
-import { arabicServerError } from './_arabic-error';
+import { arabicServerError } from './_arabic-error.js';
 
 type Resource =
   | 'curricula'
