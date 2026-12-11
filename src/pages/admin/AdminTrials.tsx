@@ -68,6 +68,8 @@ export default function AdminTrials(_props: AdminPageProps) {
   const [notice, setNotice] = useState('');
 
   const [lessonName, setLessonName] = useState('');
+  const [lessonContent, setLessonContent] = useState('');
+  const [lessonLink, setLessonLink] = useState('');
   const [curriculum, setCurriculum] = useState(CURRICULA[0]);
   const [stage, setStage] = useState(STAGES[9]);
   const [term, setTerm] = useState<TrialLesson['term']>('term1');
@@ -131,6 +133,10 @@ export default function AdminTrials(_props: AdminPageProps) {
           },
           body: JSON.stringify({
             topic: lessonName.trim(),
+            // The lesson's own content, when the admin has it: the generator
+            // builds on this text instead of guessing from the title.
+            lesson_content: lessonContent.trim(),
+            lesson_url: lessonLink.trim(),
             students_count: studentsCount,
             // The subject the lesson belongs to travels with it: the generator
             // reads it, and the row keeps it so the lesson can be audited.
@@ -269,6 +275,32 @@ export default function AdminTrials(_props: AdminPageProps) {
               placeholder="مثال: حل المعادلات من الدرجة الأولى"
             />
           </label>
+
+          {mode === 'board' && (
+            <>
+              <label className="block text-sm text-white/60">
+                محتوى الدرس (اختياري) — نص الدرس نفسه
+                <textarea
+                  className={`mt-1 ${INPUT_CLASS} h-28`}
+                  value={lessonContent}
+                  onChange={event => setLessonContent(event.target.value)}
+                  placeholder="الصق نص الدرس من الكتاب: الحروف المستهدفة، القصة، الأمثلة، التدريبات."
+                />
+              </label>
+              <label className="block text-sm text-white/60">
+                أو لينك صفحة الدرس (اختياري)
+                <input
+                  className={`mt-1 ${INPUT_CLASS}`}
+                  value={lessonLink}
+                  onChange={event => setLessonLink(event.target.value)}
+                  placeholder="https://..."
+                />
+              </label>
+              <p className="text-xs leading-6 text-white/40">
+                لو سبقت الخانتين فاضيين، النظام بيدوّر على الدرس في المنهج المسجل. لو مش لاقيه، بيرفض التوليد بدل ما يخترع محتوى.
+              </p>
+            </>
+          )}
 
           <label className="block text-sm text-white/60">
             المنهج

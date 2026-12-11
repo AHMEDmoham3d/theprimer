@@ -693,12 +693,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // The lesson must come from the curriculum the admin already entered. A title
   // alone is not content, and inventing a curriculum is the worst thing this
   // product could do.
-  const grounding = isTriangleTopic && !admin
-    ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
-    : await findCurriculumLesson(topic, stageHint, termHint);
+  const pastedContent = String(body.lesson_content || '').trim().slice(0, 6000);
+  const lessonLink = String(body.lesson_url || '').trim().slice(0, 500);
+  let linkedText = '';
+  if (!pastedContent && /^https?:\/\//i.test(lessonLink)) {
+    try {
+      const page = await fetch(lessonLink, { headers: { 'User-Agent': 'primer-lesson-bot' } });
+      const html = await page.text();
+      linkedText = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 6000);
+    } catch {
+      linkedText = '';
+    }
+  }
+  const grounding = pastedContent || linkedText
+    ? { found: true as const, best: { content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
+    : isTriangleTopic && !admin
+      ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+      : await findCurriculumLesson(topic, stageHint, termHint);
   if (!grounding.found) {
     return res.status(422).json({
-      error: 'مش لاقي محتوى الدرس ده في المنهج المسجل (curriculum_lessons). ضيف محتوى الدرس من صفحة المحتوى الأول، ومش هولّد درس من عنوان بس.',
+      error: 'مش عارف محتوى الدرس ده. حط نص الدرس أو لينك ليه في فورم الترايل (أو ضيفه في المنهج المسجل — curriculum_lessons). مش هولّد درس من عنوان بس.',
       detail: grounding.reason,
       topic,
       stage: stageHint,
