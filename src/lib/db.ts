@@ -19,6 +19,7 @@ export interface SchoolRow {
 
 export interface TeacherRow {
   id: string;
+  auth_user_id?: string | null;
   name: string;
   school_id: string | null;
   school_name: string;
@@ -199,6 +200,28 @@ export async function createSchool(input: {
     }).select().single();
     if (error) { console.warn('createSchool warning:', error.message); return null; }
     return data as SchoolRow;
+  } catch {
+    return null;
+  }
+}
+
+// The teacher row for whoever is signed in, or null when no row is linked to
+// this login yet. The page shows an honest empty state instead of a stranger's
+// students.
+export async function fetchMyTeacher(): Promise<TeacherRow | null> {
+  try {
+    const { data: session } = await supabase.auth.getUser();
+    const userId = session?.user?.id;
+    if (!userId) return null;
+
+    const { data, error } = await supabase
+      .from('teachers')
+      .select('*')
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+
+    if (error) { console.warn('fetchMyTeacher warning:', error.message); return null; }
+    return (data as TeacherRow) || null;
   } catch {
     return null;
   }
