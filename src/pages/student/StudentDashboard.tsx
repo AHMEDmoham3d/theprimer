@@ -417,7 +417,7 @@ export function StudentDashboard({
                             subject.subject_name_ar || subject.subject_name
                         )
                         .join('، ')
-                    : 'لم تتم إضافة مواد للصف الدراسي حتى الآن'}
+                    : 'مفيش مواد مضافة للصف الدراسي بتاعك لسه'}
               </p>
             </div>
 
@@ -880,7 +880,7 @@ export function StudentDashboard({
           <p className="py-8 text-center text-sm text-neutral-500">
             {curriculumSubjects.length === 0
               ? 'مفيش مواد مضافة للمنهج والصف الدراسي بتاعك لسه.'
-              : 'مفيش جلسات مذاكرة مجدولة حالياً.'}
+              : 'مفيش جلسات مذاكرة مجدولة دلوقتي.'}
           </p>
         )}
 

@@ -94,13 +94,16 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'notifications' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">إعدادات الإشعارات</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                القائمة دي مقترحة ولسه مش موصولة. مفيش إشعار بريد ولا واتساب ولا تقارير بتتبعت تلقائيًا دلوقتي.
+              </p>
               <div className="space-y-3">
                 {[
-                  { label: 'إشعارات البريد الإلكتروني', enabled: true },
-                  { label: 'إشعارات واتساب', enabled: true },
-                  { label: 'إشعارات داخل التطبيق', enabled: true },
+                  { label: 'إشعارات البريد الإلكتروني', enabled: false },
+                  { label: 'إشعارات واتساب', enabled: false },
+                  { label: 'إشعارات داخل التطبيق', enabled: false },
                   { label: 'تقرير يومي', enabled: false },
-                  { label: 'تقرير أسبوعي', enabled: true },
+                  { label: 'تقرير أسبوعي', enabled: false },
                 ].map((s) => (
                   <div key={s.label} className="flex items-center justify-between rounded-xl bg-[#141414] p-4">
                     <span className="text-sm text-white">{s.label}</span>
@@ -114,6 +117,9 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'billing' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">إعدادات الدفع</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                مفيش بوابة دفع متصلة بالمنتج. Paymob وفوري مش متوصلين، والأرقام تحت للعرض مش مصدرها النظام — الأسعار الفعلية على صفحة الأسعار.
+              </p>
               <div className="space-y-4">
                 <div className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                   <div className="flex items-center justify-between mb-3">
@@ -121,9 +127,9 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                       <CreditCard size={20} className="text-white" />
                       <span className="text-sm font-medium text-white">Paymob</span>
                     </div>
-                    <Badge variant="success">متصل</Badge>
+                    <Badge variant="warning">مش متوصل</Badge>
                   </div>
-                  <p className="text-xs text-neutral-500">بوابة الدفع الرئيسية للسوق المصري</p>
+                  <p className="text-xs text-neutral-500">بوابة الدفع الرئيسية للسوق المصري — مش مربوطة</p>
                 </div>
                 <div className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                   <div className="flex items-center justify-between mb-3">
@@ -131,13 +137,13 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                       <CreditCard size={20} className="text-white" />
                       <span className="text-sm font-medium text-white">Fawry</span>
                     </div>
-                    <Badge variant="success">متصل</Badge>
+                    <Badge variant="warning">مش متوصل</Badge>
                   </div>
-                  <p className="text-xs text-neutral-500">بوابة دفع بديلة — شبكة فوري</p>
+                  <p className="text-xs text-neutral-500">بوابة دفع بديلة — شبكة فوري — مش مربوطة</p>
                 </div>
                 <Field label="سعر الاشتراك الشهري" value="299 جنيه" />
-                <Field label="سعر كورس الصيف" value="300 جنيه" />
-                <Field label="عمولة المدرسة لكل طالب" value="80 جنيه" />
+                <Field label="سعر كورس الصيف" value="399 جنيه" />
+                <Field label="عمولة المدرسة لكل طالب" value="بتتحدد من صف المدرسة (schools)" />
               </div>
             </Card>
           )}
@@ -145,12 +151,15 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'api' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">مفاتيح API</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                المفاتيح الحقيقية متخزنة في إعدادات المشروع على Vercel، والقائمة دي للعرض بس. المفاتيح اللي تحت وهمية ومش بتستخدم في أي حاجة.
+              </p>
               <div className="space-y-3">
                 {[
-                  { name: 'Anthropic (Claude Haiku)', status: 'active', key: 'sk-ant-***...***' },
-                  { name: 'OpenAI (TTS-1)', status: 'active', key: 'sk-***...***' },
-                  { name: 'Deepgram (STT)', status: 'active', key: 'dg-***...***' },
-                  { name: 'WhatsApp Business', status: 'active', key: 'wb-***...***' },
+                  { name: 'Anthropic (Claude Haiku)', status: 'inactive', key: 'sk-ant-***...***' },
+                  { name: 'OpenAI (TTS-1)', status: 'inactive', key: 'sk-***...***' },
+                  { name: 'Deepgram (STT)', status: 'inactive', key: 'dg-***...***' },
+                  { name: 'WhatsApp Business', status: 'inactive', key: 'wb-***...***' },
                 ].map((api) => (
                   <div key={api.name} className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                     <div className="flex items-center justify-between mb-2">
