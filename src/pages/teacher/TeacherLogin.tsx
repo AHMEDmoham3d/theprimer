@@ -89,6 +89,7 @@ export function TeacherLogin({ onSuccess, onBack }: TeacherLoginProps) {
         : /invalid login credentials/i.test(raw) ? 'الإيميل أو كلمة المرور غلط. لو أول مرة تدخل، جرّب تاب «أول مرة — إنشاء كلمة المرور».'
         : /password should be at least/i.test(raw) ? 'كلمة المرور قصيرة، ٦ حروف على الأقل.'
         : /user already registered/i.test(raw) ? 'الإيميل ده له حساب بالفعل. ادخل من تاب «دخول».'
+        : /rate limit|too many requests/i.test(raw) ? 'محاولات كتير في وقت قصير. استنى شوية وجرّب تاني.'
         : '';
       setError(arabic || raw || 'تعذّر تسجيل الدخول.');
     } finally {

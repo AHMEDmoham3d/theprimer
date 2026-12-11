@@ -42,7 +42,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const { data: row, error: rowError } = await db
     .from('schools')
-    .select('id, name, name_en, slug, auth_user_id')
+    .select('id, name:name_ar, name_en, slug, auth_user_id')
     .ilike('email', String(user.email).trim())
     .maybeSingle();
 
@@ -68,7 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .update({ auth_user_id: user.id })
       .eq('id', row.id)
       .is('auth_user_id', null)
-      .select('id, name, name_en, slug')
+      .select('id, name:name_ar, name_en, slug')
       .maybeSingle();
     if (linkError) return res.status(500).json({ error: 'مش قادر أربط الحساب.' });
     if (!linked) return res.status(409).json({ error: 'حد تاني ربط الحساب ده دلوقتي. جرّب تاني.' });
