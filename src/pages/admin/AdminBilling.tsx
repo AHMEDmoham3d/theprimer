@@ -25,6 +25,7 @@ import {
   type UsageLog,
 } from '@/lib/billing';
 import type { AdminPageProps } from './types';
+import { humanError } from '@/lib/errors';
 
 // What the app actually recorded. The page reports and calculates; it does not
 // charge anything and has no payment step.
@@ -80,7 +81,7 @@ async function loadUsage(): Promise<Load> {
             };
     }
   } catch (err) {
-    cache = { state: 'unavailable', reason: err instanceof Error ? err.message : 'القراءة فشلت' };
+    cache = { state: 'unavailable', reason: humanError(err, 'القراءة فشلت') };
   }
 
   return { rows, cache };
@@ -142,7 +143,7 @@ export function AdminBilling(_props: AdminPageProps) {
         const months = monthsIn(load.rows);
         setMonth((current) => current || months[0] || monthOf(new Date().toISOString()));
       })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'مش قادر أقرا سجل الاستخدام'))
+      .catch((err: unknown) => setError(humanError(err, 'مش قادر أقرا سجل الاستخدام')))
       .finally(() => setLoading(false));
   }, []);
 

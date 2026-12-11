@@ -1,4 +1,5 @@
 import { aiSessionHeaders } from '@/lib/studentAuth';
+import { humanError } from '@/lib/errors';
 
 export interface StudentVoiceListenerOptions {
   onSpeechStart: () => void;
@@ -497,9 +498,7 @@ export class StudentVoiceListener {
       }
 
       this.options.onError(
-        error instanceof Error
-          ? error.message
-          : 'حدث خطأ أثناء استقبال صوتك.'
+        humanError(error, 'حدث خطأ أثناء استقبال صوتك.')
       );
     } finally {
       // Allow a new recording only after the current request is complete.

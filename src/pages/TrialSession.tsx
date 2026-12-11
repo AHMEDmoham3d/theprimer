@@ -19,6 +19,7 @@ import {
   type TrialState,
 } from '@/lib/trialsApi';
 import { BrandMark } from '@/components/BrandMark';
+import { humanError } from '@/lib/errors';
 
 type Phase = 'loading' | 'live' | 'report' | 'closed' | 'error';
 
@@ -103,7 +104,7 @@ export default function TrialSession() {
 
         const redirect = (bootError as Error & { redirect?: string }).redirect;
         setError(
-          bootError instanceof Error ? bootError.message : 'اللينك مش شغال.'
+          humanError(bootError, 'اللينك مش شغال.')
         );
         setPhase(redirect ? 'closed' : 'error');
       }
@@ -171,7 +172,7 @@ export default function TrialSession() {
       }
     } catch (sendError) {
       setError(
-        sendError instanceof Error ? sendError.message : 'مش قادر أبعت ردك.'
+        humanError(sendError, 'مش قادر أبعت ردك.')
       );
       setMessages(previous => previous.slice(0, -1));
       setDraft(text);
@@ -191,7 +192,7 @@ export default function TrialSession() {
       setPhase('report');
     } catch (finishError) {
       setError(
-        finishError instanceof Error ? finishError.message : 'تعذّر إخراج التقرير.'
+        humanError(finishError, 'تعذّر إخراج التقرير.')
       );
     } finally {
       setFinishing(false);

@@ -5,6 +5,7 @@ import { fetchStudents, type StudentRow, type SummerCourseRecommendation } from 
 import { adminGenerateSummerRecommendations, adminListSummerRecommendations, adminSetSummerStatus } from '@/lib/adminCurriculumApi';
 import { cn } from '@/lib/utils';
 import type { AdminPageProps } from './types';
+import { humanError } from '@/lib/errors';
 
 export function AdminSummerCourses({}: AdminPageProps) {
   const [recommendations, setRecommendations] = useState<SummerCourseRecommendation[]>([]);
@@ -23,7 +24,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
       setRecommendations(recs);
       setStudents(st);
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'تعذّر تحميل التوصيات.');
+      setMessage(humanError(e, 'تعذّر تحميل التوصيات.'));
     } finally {
       setLoading(false);
     }
@@ -45,7 +46,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
       );
       await load();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'فشل توليد التوصيات.');
+      setMessage(humanError(e, 'فشل توليد التوصيات.'));
     } finally {
       setGenerating(false);
     }
@@ -56,7 +57,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
       const row = await adminSetSummerStatus<SummerCourseRecommendation>(id, status);
       setRecommendations((prev) => prev.map((r) => (r.id === id ? { ...r, ...row } : r)));
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'تعذّر تحديث الحالة.');
+      setMessage(humanError(e, 'تعذّر تحديث الحالة.'));
     }
   };
 

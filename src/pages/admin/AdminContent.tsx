@@ -21,6 +21,7 @@ import {
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
 import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
+import { humanError } from '@/lib/errors';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
 
@@ -96,9 +97,7 @@ export function AdminContent(_: AdminPageProps) {
   }, []);
 
   function errorMessage(error: unknown) {
-    return error instanceof Error
-      ? error.message
-      : 'حصل خطأ غير متوقع. راجع صلاحيات Supabase.';
+    return humanError(error, 'حصل خطأ غير متوقع. راجع صلاحيات Supabase.');
   }
 
   async function runAction(action: () => Promise<void>) {

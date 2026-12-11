@@ -75,6 +75,7 @@ import type { BoardItem } from '@/lib/boardLayout';
 import { StudentVoiceListener } from '@/lib/studentVoice';
 
 import {
+import { humanError } from '@/lib/errors';
 
   getOrCreateTutorConversation,
 
@@ -1721,11 +1722,7 @@ export function TeacherChat({
 
       setStudentLoadError(
 
-        error instanceof Error
-
-          ? error.message
-
-          : 'تعذّر تشغيل الميكروفون. حاول مرة أخرى.'
+        humanError(error, 'تعذّر تشغيل الميكروفون. حاول مرة أخرى.')
 
       );
 

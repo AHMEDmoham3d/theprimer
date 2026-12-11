@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Flame, Link2, Loader2, ShieldCheck, Target, Calendar } from 'lucide-react';
 import { Card, StatCard, Badge, Avatar, ProgressBar } from '@/components/ui';
 import { studentAccountRequest } from '@/lib/studentAuth';
+import { humanError } from '@/lib/errors';
 
 export interface ParentChild {
   id: string;
@@ -28,7 +29,7 @@ export function useParentChildren() {
       const result = await studentAccountRequest('parent_overview');
       setChildren((result?.children ?? []) as ParentChild[]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر تحميل البيانات.');
+      setError(humanError(e, 'تعذّر تحميل البيانات.'));
       setChildren([]);
     }
   }, []);
@@ -49,7 +50,7 @@ export function ParentLinkGate({ onLinked }: { onLinked: () => void }) {
       await studentAccountRequest('parent_link', { code: code.trim(), phone: phone.trim() });
       onLinked();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر الربط.');
+      setError(humanError(e, 'تعذّر الربط.'));
     } finally {
       setBusy(false);
     }

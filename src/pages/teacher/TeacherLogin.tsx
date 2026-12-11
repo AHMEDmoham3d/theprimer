@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, Loader2, LockKeyhole, GraduationCap } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { humanError } from '@/lib/errors';
 
 // The teacher's door. A teacher row is created by the admin with the school
 // email; the first sign-in with that email claims it, server-side.
@@ -84,6 +85,7 @@ export function TeacherLogin({ onSuccess, onBack }: TeacherLoginProps) {
       onSuccess();
     } catch (loginError) {
       const raw = loginError instanceof Error ? loginError.message : '';
+      if (raw) console.warn('[auth]', raw);
       const arabic =
         /email not confirmed/i.test(raw) ? 'الإيميل لسه مش متفعل. فعّله من الرسالة اللي جتلك وبعدين ادخل.'
         : /invalid login credentials/i.test(raw) ? 'الإيميل أو كلمة المرور غلط. لو أول مرة تدخل، جرّب تاب «أول مرة — إنشاء كلمة المرور».'
@@ -91,7 +93,7 @@ export function TeacherLogin({ onSuccess, onBack }: TeacherLoginProps) {
         : /user already registered/i.test(raw) ? 'الإيميل ده له حساب بالفعل. ادخل من تاب «دخول».'
         : /rate limit|too many requests/i.test(raw) ? 'محاولات كتير في وقت قصير. استنى شوية وجرّب تاني.'
         : '';
-      setError(arabic || raw || 'تعذّر تسجيل الدخول.');
+      setError(arabic || humanError(loginError, 'تعذّر تسجيل الدخول.'));
     } finally {
       setLoading(false);
     }

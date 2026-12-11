@@ -17,6 +17,7 @@ import { Badge, Card, EmptyState } from '@/components/ui';
 import type { AdminPageProps } from './types';
 import { adminFetchStudents } from '@/lib/adminCurriculumApi';
 import {
+import { humanError } from '@/lib/errors';
   addPaperSubmission,
   confirmPaperSubmission,
   createPaperExam,
@@ -112,7 +113,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       const result = await listPaperExams();
       setExams(result.exams || []);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'تعذّر تحميل الامتحانات.');
+      setError(humanError(loadError, 'تعذّر تحميل الامتحانات.'));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -141,7 +142,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       const result = await getPaperExam(examId);
       setDetail(result);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'تعذّر تحميل الامتحان.');
+      setError(humanError(loadError, 'تعذّر تحميل الامتحان.'));
     } finally {
       setDetailLoading(false);
     }
@@ -183,7 +184,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       await loadExams();
       await openExam(result.exam_id);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'تعذّر حفظ الامتحان.');
+      setError(humanError(saveError, 'تعذّر حفظ الامتحان.'));
     } finally {
       setSaving(false);
     }
@@ -260,7 +261,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       );
       if (target) startReview(target);
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : 'تعذّر رفع الورقة.');
+      setError(humanError(uploadError, 'تعذّر رفع الورقة.'));
       await openExam(detail.exam.id);
       await loadExams(true);
     } finally {
@@ -344,7 +345,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       await openExam(detail.exam.id);
       await loadExams(true);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'تعذّر اعتماد الدرجة.');
+      setError(humanError(saveError, 'تعذّر اعتماد الدرجة.'));
     } finally {
       setSaving(false);
     }
@@ -363,7 +364,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       }
       await loadExams();
     } catch (removeError) {
-      setError(removeError instanceof Error ? removeError.message : 'تعذّر حذف الامتحان.');
+      setError(humanError(removeError, 'تعذّر حذف الامتحان.'));
     }
   };
 
@@ -376,7 +377,7 @@ export function AdminPaperExams(_props: AdminPageProps) {
       await openExam(detail.exam.id);
       await loadExams(true);
     } catch (removeError) {
-      setError(removeError instanceof Error ? removeError.message : 'تعذّر حذف الورقة.');
+      setError(humanError(removeError, 'تعذّر حذف الورقة.'));
     }
   };
 

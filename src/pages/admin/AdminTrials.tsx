@@ -12,6 +12,7 @@ import { Badge, Card, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import type { AdminPageProps } from './types';
 import {
+import { humanError } from '@/lib/errors';
   createTrialLesson,
   listTrialLessons,
   revokeTrialLesson,
@@ -83,7 +84,7 @@ export default function AdminTrials(_props: AdminPageProps) {
       setLessons(result.lessons || []);
     } catch (loadError) {
       setError(
-        loadError instanceof Error ? loadError.message : 'تعذّر تحميل دروس الترايل.'
+        humanError(loadError, 'تعذّر تحميل دروس الترايل.')
       );
     } finally {
       if (!silent) setLoading(false);
@@ -172,9 +173,7 @@ export default function AdminTrials(_props: AdminPageProps) {
       await load(true);
     } catch (generateError) {
       setError(
-        generateError instanceof Error
-          ? generateError.message
-          : 'تعذّر توليد الدرس.'
+        humanError(generateError, 'تعذّر توليد الدرس.')
       );
     } finally {
       setGenerating(false);
@@ -205,7 +204,7 @@ export default function AdminTrials(_props: AdminPageProps) {
       await load(true);
     } catch (revokeError) {
       setError(
-        revokeError instanceof Error ? revokeError.message : 'تعذّر إلغاء اللينك.'
+        humanError(revokeError, 'تعذّر إلغاء اللينك.')
       );
     }
   };

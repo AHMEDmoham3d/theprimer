@@ -3,6 +3,7 @@ import { Loader2, Pause, Play, RotateCcw } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
 import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
+import { humanError } from '@/lib/errors';
 
 type Stroke = BoardStroke;
 type Segment = { say: string; shapes: Stroke[] };
@@ -166,7 +167,7 @@ export default function BoardLesson() {
         }
       } catch (loadError) {
         if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : 'حصل خطأ.');
+          setError(humanError(loadError, 'حصل خطأ.'));
           setPhase('error');
         }
       }

@@ -40,6 +40,7 @@ import {
 } from '@/lib/adminCurriculumApi';
 
 import type { AdminPageProps } from './types';
+import { humanError } from '@/lib/errors';
 
 type Tab = 'students' | 'teachers' | 'parents';
 
@@ -176,9 +177,7 @@ export function AdminUsers(_: AdminPageProps) {
       setNotice({
         type: 'error',
         text:
-          error instanceof Error
-            ? error.message
-            : 'تعذر تحميل الطلاب.',
+          humanError(error, 'تعذر تحميل الطلاب.'),
       });
 
     } finally {
@@ -287,9 +286,7 @@ export function AdminUsers(_: AdminPageProps) {
       setNotice({
         type: 'error',
         text:
-          error instanceof Error
-            ? error.message
-            : 'تعذر تحديث صلاحية الطالب.',
+          humanError(error, 'تعذر تحديث صلاحية الطالب.'),
       });
 
     } finally {

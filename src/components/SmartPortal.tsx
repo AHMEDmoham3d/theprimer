@@ -25,6 +25,7 @@ import {
 } from '@/lib/db';
 import { Logo } from '@/components/Logo';
 import { supabase } from '@/lib/supabase';
+import { humanError } from '@/lib/errors';
 
 interface SmartPortalProps {
   onChoose: (role: Role, entityId?: string) => void;
@@ -69,7 +70,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       const student = await studentAccountRequest('claim', { code: claimCode.trim() });
       localStorage.setItem('current_student_id', student.id);
       onChoose('student', student.id);
-    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الدخول.'); }
+    } catch (e) { setError(humanError(e, 'تعذّر الدخول.')); }
     finally { setSubmitting(false); }
   }
 
