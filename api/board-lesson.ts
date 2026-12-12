@@ -740,12 +740,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       linkedText = '';
     }
   }
-  const grounding = pastedContent || linkedText
+  const grounding = body.action === 'reissue'
+    ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+    : pastedContent || linkedText
     ? { found: true as const, best: { content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
     : isTriangleTopic && !admin
       ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
       : await findCurriculumLesson(topic, stageHint, termHint);
-  if (!grounding.found) {
+  if (!grounding.found && body.action !== 'reissue') {
     return res.status(422).json({
       error: 'مش عارف محتوى الدرس ده. حط نص الدرس أو لينك ليه في فورم الترايل (أو ضيفه في المنهج المسجل — curriculum_lessons). مش هولّد درس من عنوان بس.',
       detail: grounding.reason,
