@@ -825,11 +825,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أجدّد اللينك.');
     const lessonId = String(body.lesson_id || '');
+    const oldToken = String((body as { entry_token?: string }).entry_token || '');
     const fresh = randomBytes(16).toString('hex');
     const { data: updated, error: updateError } = await db
       .from('trial_lessons')
       .update({ entry_token: fresh, status: 'live', used_at: null })
-      .eq('id', lessonId)
+      .eq(oldToken ? 'entry_token' : 'id', oldToken || lessonId)
       .select('id')
       .maybeSingle();
     if (updateError || !updated?.id) return res.status(500).json({ error: 'مش قادر أجدّد اللينك.', detail: updateError?.message || 'no-row', lesson_id: lessonId });
