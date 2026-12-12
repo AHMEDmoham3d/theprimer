@@ -891,7 +891,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             students_count: audienceCount,
             prerequisites: [],
             content: { kind: 'board-draft', parts: [part] },
-            status: 'draft',
+            // Not openable while it is being written: no live token, and a state
+            // the reader treats as closed until finish() flips it.
+            entry_token: randomBytes(16).toString('hex'),
+            status: 'failed',
             model: CHAT_MODEL,
             tokens_used: Number(data?.usage?.prompt_tokens || 0) + Number(data?.usage?.completion_tokens || 0),
             cost_usd: estimateCostUsd(Number(data?.usage?.prompt_tokens || 0), Number(data?.usage?.completion_tokens || 0)),
