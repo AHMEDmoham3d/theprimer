@@ -874,7 +874,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .from('trial_lessons')
           .update({
             content: { ...content, kind: 'board-draft', parts: next },
-            tokens_used: promptTokens + completionTokens,
+            tokens_used: Number(data?.usage?.prompt_tokens || 0) + Number(data?.usage?.completion_tokens || 0),
             updated_at: new Date().toISOString(),
           })
           .eq('id', lessonId);
@@ -893,8 +893,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             content: { kind: 'board-draft', parts: [part] },
             status: 'draft',
             model: CHAT_MODEL,
-            tokens_used: promptTokens + completionTokens,
-            cost_usd: estimateCostUsd(promptTokens, completionTokens),
+            tokens_used: Number(data?.usage?.prompt_tokens || 0) + Number(data?.usage?.completion_tokens || 0),
+            cost_usd: estimateCostUsd(Number(data?.usage?.prompt_tokens || 0), Number(data?.usage?.completion_tokens || 0)),
             created_by: admin.email,
           })
           .select('id')
@@ -908,8 +908,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         title: partTitle,
         segments: cleaned.length,
         chars,
-        promptTokens,
-        completionTokens,
+        promptTokens: Number(data?.usage?.prompt_tokens || 0),
+        completionTokens: Number(data?.usage?.completion_tokens || 0),
       });
     } catch (error) {
       return res.status(502).json({
