@@ -859,6 +859,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(502).json({ error: 'الجزء ده مرجّعش فقرات صالحة.', part_index: partIndex, retry_after: 5 });
       }
       const chars = cleaned.reduce((total, segment) => total + segment.say.length, 0);
+      // A part is five to seven minutes of teaching. Anything shorter is the
+      // model stopping early, and asking again costs less than a thin lesson.
+      if (cleaned.length < 5 || chars < 3500) {
+        return res.status(502).json({
+          error: `الجزء ده قصير: ${cleaned.length} فقرة و${chars} حرف. محتاج ٥ فقرات و٣٥٠٠ حرف على الأقل.`,
+          part_index: partIndex,
+          retry_after: 3,
+        });
+      }
       const partTitle = String((cleaned[0] as Record<string, unknown>).partTitle || '');
       const part = { index: partIndex, title: partTitle, segments: cleaned, chars };
 
