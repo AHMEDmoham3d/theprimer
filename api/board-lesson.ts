@@ -823,8 +823,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (body.action === 'part') {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
-    const partIndex = Math.min(Math.max(Number(body.part_index) || 1, 1), 3);
-    const partPrompt = `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٣ بس: من ٥ لـ ٦ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`;
+    const partIndex = Math.min(Math.max(Number(body.part_index) || 1, 1), 6);
+    const partPrompt = `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٦ بس: من ٤ لـ ٥ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`;
     try {
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
@@ -861,9 +861,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const chars = cleaned.reduce((total, segment) => total + segment.say.length, 0);
       // A part is five to seven minutes of teaching. Anything shorter is the
       // model stopping early, and asking again costs less than a thin lesson.
-      if (cleaned.length < 5 || chars < 3500) {
+      if (cleaned.length < 3 || chars < 1500) {
         return res.status(502).json({
-          error: `الجزء ده قصير: ${cleaned.length} فقرة و${chars} حرف. محتاج ٥ فقرات و٣٥٠٠ حرف على الأقل.`,
+          error: `الجزء ده قصير: ${cleaned.length} فقرة و${chars} حرف. محتاج ٣ فقرات و١٥٠٠ حرف على الأقل.`,
           part_index: partIndex,
           retry_after: 3,
         });
@@ -1023,9 +1023,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const parts = (Array.isArray(content.parts) ? content.parts : []) as Array<Record<string, unknown>>;
     const assembled = parts.flatMap(part => (Array.isArray(part.segments) ? (part.segments as Segment[]) : []));
     const spokenChars = assembled.reduce((total, segment) => total + segment.say.length, 0);
-    if (parts.length < 3 || assembled.length < 14 || spokenChars < 8000) {
+    if (parts.length < 6 || assembled.length < 18 || spokenChars < 9000) {
       return res.status(422).json({
-        error: 'الدرس لسه مش كامل: محتاج ٣ أجزاء على الأقل ومجموع كلام أكبر.',
+        error: 'الدرس لسه مش كامل: محتاج ٦ أجزاء على الأقل ومجموع كلام أكبر.',
         parts: parts.length,
         segments: assembled.length,
         chars: spokenChars,

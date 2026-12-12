@@ -161,8 +161,8 @@ export default function AdminTrials(_props: AdminPageProps) {
         // silent spinner or mistakes a half lesson for a whole one.
         let lessonId = '';
         const done: string[] = [];
-        for (let part = 1; part <= 3; part += 1) {
-          setProgress(`بنكتب الجزء ${part} من ٣… ${done.length ? `خلص ${done.join('، ')}` : ''}`);
+        for (let part = 1; part <= 6; part += 1) {
+          setProgress(`بنكتب الجزء ${part} من ٦… ${done.length ? `خلص ${done.join('، ')}` : ''}`);
           let attempt = 0;
           let partDone = false;
           while (!partDone && attempt < 4) {
@@ -171,7 +171,7 @@ export default function AdminTrials(_props: AdminPageProps) {
             if (ok && payload?.lesson_id) {
               lessonId = payload.lesson_id;
               done.push(`الجزء ${part}: ${payload.segments} فقرة، ${payload.chars} حرف`);
-              setProgress(`خلص الجزء ${part} من ٣ (${payload.segments} فقرة). ${done.join(' | ')}`);
+              setProgress(`خلص الجزء ${part} من ٦ (${payload.segments} فقرة). ${done.join(' | ')}`);
               partDone = true;
             } else if (payload?.retry_after) {
               setProgress(`المزوّد طلب استنى ${payload.retry_after} ثانية قبل الجزء ${part}. محاولة ${attempt} من ٤.`);
