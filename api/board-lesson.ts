@@ -884,7 +884,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .update({
             content: { ...content, kind: 'board-draft', parts: next },
             tokens_used: Number(data?.usage?.prompt_tokens || 0) + Number(data?.usage?.completion_tokens || 0),
-            updated_at: new Date().toISOString(),
           })
           .eq('id', lessonId);
         if (updateError) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
