@@ -582,11 +582,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
     }
 
-    // The admin who owns the lesson can always open it, even after a student
-    // has used it: he has to see what was sent before anyone else does. This
-    // does not spend the link and does not mark it used.
+    // An admin opening the link is reviewing, not attending: he sees the
+    // lesson and the link stays unspent, first open or tenth. Only a real
+    // student open spends it.
     const viewer = await peekAdmin(req);
-    if (viewer && (row.used_at || row.status === 'used' || row.status === 'active')) {
+    if (viewer) {
       const adminAudio = content.audio || [];
       return res.status(200).json({
         title: content.title || '',
@@ -816,6 +816,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     '- ممنوع تكتب علامة يساوي «=» كشكل text في وسط الشكل. التساوي بيبان من الشرطة اللي على الضلعين.',
     '- ١٦ لـ ٢٠ segment في ٣ أجزاء، والأرقام في الكلام بالحروف أو بالعربي.',
   ].join('\n');
+
+  // A spent link can be replaced without regenerating the lesson: the content
+  // is already paid for, and a reviewer's open must not cost the school its link.
+  if (body.action === 'reissue') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أجدّد اللينك.');
+    const lessonId = String(body.lesson_id || '');
+    const fresh = randomBytes(16).toString('hex');
+    const { data: updated, error: updateError } = await db
+      .from('trial_lessons')
+      .update({ entry_token: fresh, status: 'live', used_at: null })
+      .eq('id', lessonId)
+      .select('id')
+      .maybeSingle();
+    if (updateError || !updated?.id) return sendError(res, 500, 'مش قادر أجدّد اللينك.');
+    return res.status(200).json({ link: `/board?t=${fresh}` });
+  }
 
   // One part per request. The provider's per-minute budget cannot hold a whole
   // three-part lesson, and a part that arrives is written down before the next
@@ -1142,6 +1159,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Tonight the demo has to speak for him on a phone with no account, so the
   // triangle path may voice a line the first time and replay it after that.
   const maySpeak = Boolean(speechKey) && (Boolean(admin) || isTriangleTopic);
+  // A limited key voices fewer paragraphs than the lesson has. The rest stay
+  // silent on purpose: the board reads them as text and keeps going.
+  const audioLimit = Math.max(0, Math.min(Number(body.audio_limit) || segments.length, segments.length));
 
   if (maySpeak && speechKey) {
     // What was already spoken is reused before anything is asked of the provider:
@@ -1150,7 +1170,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (admin) {
       const fresh = await Promise.all(
-        segments.map((segment, index) => (cached[index] ? Promise.resolve(cached[index]) : speak(speechKey, segment.say)))
+        segments.map((segment, index) =>
+          cached[index] || index >= audioLimit ? Promise.resolve(cached[index] || null) : speak(speechKey, segment.say)
+        )
       );
       audio = fresh;
 
