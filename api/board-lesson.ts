@@ -832,7 +832,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .eq('id', lessonId)
       .select('id')
       .maybeSingle();
-    if (updateError || !updated?.id) return sendError(res, 500, 'مش قادر أجدّد اللينك.');
+    if (updateError || !updated?.id) return res.status(500).json({ error: 'مش قادر أجدّد اللينك.', detail: updateError?.message || 'no-row', lesson_id: lessonId });
     return res.status(200).json({ link: `/board?t=${fresh}` });
   }
 
