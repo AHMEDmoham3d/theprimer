@@ -25,6 +25,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/subscribe",
+      "destination": "/index.html"
+    },
+    {
       "source": "/board",
       "destination": "/index.html"
     }

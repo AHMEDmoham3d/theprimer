@@ -463,12 +463,21 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                     </li>
                   ))}
                 </ul>
-                <button
-                  onClick={() => onEnter('student')}
-                  className={`mt-6 w-full ${plan.highlight ? 'btn-primary' : isDark ? 'btn-secondary' : 'font-medium rounded-xl px-5 py-3 text-sm border border-neutral-200 bg-white text-neutral-900 transition-all hover:bg-neutral-50 hover:border-neutral-300 active:scale-95 inline-flex items-center justify-center gap-2'}`}
-                >
-                  {plan.price === 0 ? (isAr ? 'ابدأ التجربة' : 'Start Trial') : (isAr ? 'اشترك الآن' : 'Subscribe')}
-                </button>
+                {plan.price === 0 ? (
+                  <button
+                    onClick={() => onEnter('student')}
+                    className={`mt-6 w-full ${plan.highlight ? 'btn-primary' : isDark ? 'btn-secondary' : 'font-medium rounded-xl px-5 py-3 text-sm border border-neutral-200 bg-white text-neutral-900 transition-all hover:bg-neutral-50 hover:border-neutral-300 active:scale-95 inline-flex items-center justify-center gap-2'}`}
+                  >
+                    {isAr ? 'ابدأ التجربة' : 'Start Trial'}
+                  </button>
+                ) : (
+                  <a
+                    href={`/subscribe?plan=${plan.id === 'summer' ? 'summer' : 'monthly'}`}
+                    className={`mt-6 w-full ${plan.highlight ? 'btn-primary' : isDark ? 'btn-secondary' : 'font-medium rounded-xl px-5 py-3 text-sm border border-neutral-200 bg-white text-neutral-900 transition-all hover:bg-neutral-50 hover:border-neutral-300 active:scale-95 inline-flex items-center justify-center gap-2'}`}
+                  >
+                    {isAr ? 'اشترك الآن' : 'Subscribe'}
+                  </a>
+                )}
               </div>
             ))}
           </div>

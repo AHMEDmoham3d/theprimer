@@ -24,6 +24,7 @@ import { ParentReports } from '@/pages/parent/ParentReports';
 import { ParentBilling } from '@/pages/parent/ParentBilling';
 
 import { LegalPage } from '@/pages/LegalPage';
+import { SubscribeRoute } from '@/pages/SubscribePage';
 import TrialSession from '@/pages/TrialSession';
 import BoardLesson from '@/pages/BoardLesson';
 import BoardPreview from '@/dev/board-preview';
@@ -577,6 +578,7 @@ function App() {
   const legalPath = window.location.pathname.replace(/\/$/, '');
   if (legalPath === '/privacy') return <LegalPage kind="privacy" />;
   if (legalPath === '/terms') return <LegalPage kind="terms" />;
+  if (legalPath === '/subscribe') return <SubscribeRoute />;
   return <MainApp />;
 }
 

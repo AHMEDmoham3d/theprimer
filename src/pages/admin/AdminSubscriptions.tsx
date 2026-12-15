@@ -15,6 +15,10 @@ import {
   type StudentRow, type SubscriptionSettingsRow,
 } from '@/lib/db';
 import { cn } from '@/lib/utils';
+import {
+  adminListSubscriptionRequests, adminDecideSubscriptionRequest,
+  type SubscriptionRequestRow,
+} from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
 
 export function AdminSubscriptions({}: AdminPageProps) {
@@ -33,6 +37,8 @@ export function AdminSubscriptions({}: AdminPageProps) {
   const [newStudentDays, setNewStudentDays] = useState(14);
   const [newStudentSubjects, setNewStudentSubjects] = useState<string[]>(ALL_SUBJECTS);
   const [addingStudent, setAddingStudent] = useState(false);
+  const [requests, setRequests] = useState<SubscriptionRequestRow[]>([]);
+  const [deciding, setDeciding] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -44,7 +50,21 @@ export function AdminSubscriptions({}: AdminPageProps) {
       setStudents(studentsData);
       setLoading(false);
     })();
+    adminListSubscriptionRequests().then(setRequests).catch(() => setRequests([]));
   }, []);
+
+  const decideRequest = async (id: string, status: 'contacted' | 'activated' | 'cancelled') => {
+    setDeciding(id);
+    try {
+      const updated = await adminDecideSubscriptionRequest(id, status);
+      setRequests((rows) => rows.map((r) => (r.id === id ? updated : r)));
+      if (status === 'activated') await refreshStudents();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'تعذّر تحديث الطلب.');
+    } finally {
+      setDeciding(null);
+    }
+  };
 
   const refreshStudents = async () => {
     const data = await fetchStudents();
@@ -227,6 +247,100 @@ export function AdminSubscriptions({}: AdminPageProps) {
             </button>
           )}
         </div>
+      </Card>
+
+      {/* Subscription requests from the landing page */}
+      <Card>
+        <div className="mb-4 flex items-center justify-between">
+          <div>
+            <h3 className="font-bold text-white">طلبات اشتراك من الموقع</h3>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              طلبات جاية من أزرار الأسعار في اللاندنج. التفعيل بيربط الاشتراك بحساب الطالب.
+            </p>
+          </div>
+          <span className="text-xs text-neutral-500">
+            {requests.filter((r) => r.status === 'pending').length} طلب مستني
+          </span>
+        </div>
+
+        {requests.length === 0 ? (
+          <p className="py-6 text-center text-sm text-neutral-500">مفيش طلبات لسه.</p>
+        ) : (
+          <div className="space-y-2">
+            {requests.map((request) => (
+              <div
+                key={request.id}
+                className="flex flex-col gap-3 rounded-xl border border-[#2a2a2a] bg-[#141414] p-4"
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex-1 min-w-0">
+                    <p className="truncate text-sm font-medium text-white">
+                      {request.student_name}
+                      {request.grade ? ` — ${request.grade}` : ''}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-neutral-500" dir="ltr">
+                      {request.parent_phone}
+                      {request.parent_name ? ` — ${request.parent_name}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={request.plan === 'summer' ? 'info' : 'default'}>
+                      {request.plan === 'summer' ? 'كورس الصيف' : 'شهري'} — {request.plan_price} جنيه
+                    </Badge>
+                    {request.status === 'pending' && <Badge variant="warning">مستني</Badge>}
+                    {request.status === 'contacted' && <Badge variant="default">اتواصلنا</Badge>}
+                    {request.status === 'activated' && <Badge variant="success">مفعّل</Badge>}
+                    {request.status === 'cancelled' && <Badge variant="error">ملغي</Badge>}
+                  </div>
+                </div>
+
+                {request.note && (
+                  <p className="rounded-lg bg-[#1c1c1c] px-3 py-2 text-xs text-neutral-400">{request.note}</p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#2a2a2a] pt-2 text-[10px] text-neutral-500">
+                  <span>
+                    {new Date(request.created_at).toLocaleString('ar-EG', {
+                      day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+                    })}
+                  </span>
+                  <span>·</span>
+                  <span>{request.student_id ? 'مربوط بحساب طالب' : 'مش مربوط بحساب'}</span>
+                  <div className="mr-auto flex flex-wrap items-center gap-2">
+                    {request.status !== 'contacted' && request.status !== 'activated' && (
+                      <button
+                        onClick={() => decideRequest(request.id, 'contacted')}
+                        disabled={deciding === request.id}
+                        className="rounded-lg bg-neutral-800 px-3 py-1.5 text-[11px] font-bold text-neutral-200 transition hover:bg-neutral-700 disabled:opacity-50"
+                      >
+                        اتواصلنا
+                      </button>
+                    )}
+                    {request.status !== 'activated' && (
+                      <button
+                        onClick={() => decideRequest(request.id, 'activated')}
+                        disabled={deciding === request.id || !request.student_id}
+                        title={request.student_id ? undefined : 'الطلب مش مربوط بحساب طالب'}
+                        className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-black transition hover:bg-emerald-400 disabled:opacity-40"
+                      >
+                        {deciding === request.id ? '...' : 'فعّل الاشتراك'}
+                      </button>
+                    )}
+                    {request.status !== 'cancelled' && request.status !== 'activated' && (
+                      <button
+                        onClick={() => decideRequest(request.id, 'cancelled')}
+                        disabled={deciding === request.id}
+                        className="rounded-lg bg-neutral-800 px-3 py-1.5 text-[11px] font-bold text-red-300 transition hover:bg-neutral-700 disabled:opacity-50"
+                      >
+                        إلغاء
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       {/* Students subscription table */}

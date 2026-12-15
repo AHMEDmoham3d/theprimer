@@ -26,7 +26,9 @@ type Action =
   | 'update_student_content_access'
   | 'summer_list'
   | 'summer_generate'
-  | 'summer_set_status';
+  | 'summer_set_status'
+  | 'subscription_requests_list'
+  | 'subscription_request_decide';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -503,6 +505,68 @@ export default async function handler(
       }
 
       return res.status(200).json({ data: { generated, skipped, kept, total: ids.length } });
+    }
+
+    // ==========================================
+    // SUBSCRIPTION REQUESTS (from the landing page)
+    // ==========================================
+
+    if (body.action === 'subscription_requests_list') {
+      const { data, error } = await adminClient
+        .from('subscription_requests')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error) return sendError(res, 400, arabicServerError(error));
+      return res.status(200).json({ data: data || [] });
+    }
+
+    if (body.action === 'subscription_request_decide') {
+      if (typeof body.id !== 'string') return sendError(res, 400, 'A request id is required.');
+      const decision = body.status;
+      if (decision !== 'contacted' && decision !== 'activated' && decision !== 'cancelled') {
+        return sendError(res, 400, 'Invalid status');
+      }
+
+      const found = await adminClient
+        .from('subscription_requests')
+        .select('*')
+        .eq('id', body.id)
+        .maybeSingle();
+      if (found.error) return sendError(res, 400, arabicServerError(found.error));
+      if (!found.data) return sendError(res, 404, 'Request not found');
+
+      // Activating a request must change a real account, so an unlinked
+      // request cannot be activated: the admin links the student first.
+      if (decision === 'activated') {
+        if (!found.data.student_id) {
+          return sendError(res, 400, 'الطلب مش مربوط بحساب طالب. اربط الحساب الأول أو فعّله من قائمة الطلبة.');
+        }
+        const days = found.data.plan === 'summer' ? 56 : 30;
+        const end = new Date();
+        end.setDate(end.getDate() + days);
+        const updated = await adminClient
+          .from('students')
+          .update({
+            subscription_status: 'active',
+            subscription_end_date: end.toISOString().slice(0, 10),
+          })
+          .eq('id', found.data.student_id);
+        if (updated.error) return sendError(res, 400, arabicServerError(updated.error));
+      }
+
+      const decided = await adminClient
+        .from('subscription_requests')
+        .update({
+          status: decision,
+          decided_at: new Date().toISOString(),
+          decided_by: userEmail,
+        })
+        .eq('id', body.id)
+        .select('*')
+        .single();
+      if (decided.error) return sendError(res, 400, arabicServerError(decided.error));
+      return res.status(200).json({ data: decided.data });
     }
 
     // Fetch real students from Supabase.

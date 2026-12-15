@@ -4,10 +4,11 @@ import type {
 } from '@vercel/node';
 
 import {
-import { arabicServerError } from './_arabic-error.js';
   createClient,
   type SupabaseClient,
 } from '@supabase/supabase-js';
+
+import { arabicServerError } from './_arabic-error.js';
 
 const BUCKET = 'exam-papers';
 const MAX_PAGES = 6;

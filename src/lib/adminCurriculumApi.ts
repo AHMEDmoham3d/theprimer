@@ -26,7 +26,9 @@ type Action =
   | 'update_student_content_access'
   | 'summer_list'
   | 'summer_generate'
-  | 'summer_set_status';
+  | 'summer_set_status'
+  | 'subscription_requests_list'
+  | 'subscription_request_decide';
 
 export interface AdminStudentRow {
   id: string;
@@ -409,3 +411,33 @@ export const adminGenerateSummerRecommendations = (studentId?: string) =>
 
 export const adminSetSummerStatus = <T>(id: string, status: 'confirmed' | 'hidden' | 'pending') =>
   adminRequest<T>({ action: 'summer_set_status', id, status });
+
+// --------------------------------------------------
+// Subscription requests (from the landing page)
+// --------------------------------------------------
+
+export interface SubscriptionRequestRow {
+  id: string;
+  plan: 'monthly' | 'summer';
+  plan_price: number;
+  student_id: string | null;
+  student_name: string;
+  grade: string | null;
+  parent_name: string | null;
+  parent_phone: string;
+  parent_email: string | null;
+  note: string | null;
+  status: 'pending' | 'contacted' | 'activated' | 'cancelled';
+  created_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+}
+
+export const adminListSubscriptionRequests = () =>
+  adminRequest<SubscriptionRequestRow[]>({ action: 'subscription_requests_list' });
+
+export const adminDecideSubscriptionRequest = (
+  id: string,
+  status: 'contacted' | 'activated' | 'cancelled'
+) =>
+  adminRequest<SubscriptionRequestRow>({ action: 'subscription_request_decide', id, status });
