@@ -26,7 +26,7 @@ export function SubscribePage({ plan }: Props) {
   const [consent, setConsent] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ id: string; price: number } | null>(null);
+  const [done, setDone] = useState<{ reference: string; price: number } | null>(null);
 
   // A signed-in student gets their own details filled in, so the request lands
   // on the account that will actually be activated.
@@ -82,7 +82,7 @@ export function SubscribePage({ plan }: Props) {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || 'تعذّر تسجيل الطلب.');
-      setDone({ id: payload.data.id, price: payload.data.price });
+      setDone({ reference: payload.data.reference, price: payload.data.price });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذّر تسجيل الطلب.');
     } finally {
@@ -110,7 +110,7 @@ export function SubscribePage({ plan }: Props) {
               اللي كتبته خلال 24 ساعة عشان تتفقوا على الدفع وتفعيل الحساب.
             </p>
             <ul className="mb-6 space-y-2 text-sm text-neutral-300">
-              <li>رقم الطلب: <span className="font-mono text-xs text-neutral-400">{done.id}</span></li>
+              <li>رقم الطلب: <span className="font-bold text-white">{done.reference}</span> — احتفظ بالرقم ده عشان تقدر تسأل عنه.</li>
               <li>مفيش أي مبلغ اتخصم منك لحد دلوقتي.</li>
               <li>الدفع أونلاين لسه مش مفعّل، فالدفع والتفعيل بيتم بالاتفاق مع الإدارة.</li>
             </ul>

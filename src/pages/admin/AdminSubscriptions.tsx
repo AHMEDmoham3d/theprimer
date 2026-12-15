@@ -285,7 +285,7 @@ export function AdminSubscriptions({}: AdminPageProps) {
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={request.plan === 'summer' ? 'info' : 'default'}>
-                      {request.plan === 'summer' ? 'كورس الصيف' : 'شهري'} — {request.plan_price} جنيه
+                      {request.reference} — {request.plan === 'summer' ? 'كورس الصيف' : 'شهري'} — {request.plan_price} جنيه
                     </Badge>
                     {request.status === 'pending' && <Badge variant="warning">مستني</Badge>}
                     {request.status === 'contacted' && <Badge variant="default">اتواصلنا</Badge>}

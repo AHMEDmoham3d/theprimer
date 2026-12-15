@@ -102,14 +102,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         note,
         source: 'landing',
       })
-      .select('id, plan, plan_price, created_at')
+      .select('id, reference, plan, plan_price, created_at')
       .single();
 
     if (inserted.error) throw inserted.error;
 
     return res.status(201).json({
       data: {
-        id: inserted.data.id,
+        reference: inserted.data.reference,
         plan: inserted.data.plan,
         price: inserted.data.plan_price,
         created_at: inserted.data.created_at,

@@ -418,6 +418,7 @@ export const adminSetSummerStatus = <T>(id: string, status: 'confirmed' | 'hidde
 
 export interface SubscriptionRequestRow {
   id: string;
+  reference: string;
   plan: 'monthly' | 'summer';
   plan_price: number;
   student_id: string | null;
