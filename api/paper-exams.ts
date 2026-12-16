@@ -279,6 +279,19 @@ function parseModelJson(text: string): {
   };
 }
 
+// A busy or rate-limited model answers 429/5xx: that is the provider asking us
+// to slow down, not a reason to fail the whole paper. Retry the same model
+// once after a short pause, then move on to the next id in the list. Only a
+// 400/401/403 (bad image or bad key) stops the whole call, because another
+// model id cannot fix those.
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+const MAX_ATTEMPTS_PER_MODEL = 2;
+const RETRY_BACKOFF_MS = 700;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 async function callVision(
   prompt: string,
   images: { mime: string; data: string }[]
@@ -299,66 +312,89 @@ async function callVision(
 
   for (const model of models) {
     tried.push(model);
-    const body = {
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
-            ...images.map(image => ({
-              inline_data: {
-                mime_type: image.mime,
-                data: image.data,
-              },
-            })),
-          ],
+
+    for (
+      let attempt = 1;
+      attempt <= MAX_ATTEMPTS_PER_MODEL;
+      attempt += 1
+    ) {
+      const body = {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              ...images.map(image => ({
+                inline_data: {
+                  mime_type: image.mime,
+                  data: image.data,
+                },
+              })),
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: 'application/json',
         },
-      ],
-      generationConfig: {
-        temperature: 0,
-        responseMimeType: 'application/json',
-      },
-    };
+      };
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      );
+
+      const json = (await response
+        .json()
+        .catch(() => null)) as {
+        candidates?: {
+          content?: { parts?: { text?: string }[] };
+        }[];
+        error?: { message?: string };
+      } | null;
+
+      if (response.ok) {
+        const text =
+          json?.candidates?.[0]?.content?.parts
+            ?.map(part => part?.text)
+            .filter((value): value is string => Boolean(value))
+            .join('\n') || '';
+
+        if (text.trim()) {
+          return { text, model };
+        }
+
+        lastError = `رد فاضي من ${model}.`;
+        break;
       }
-    );
 
-    const json = (await response
-      .json()
-      .catch(() => null)) as {
-      candidates?: {
-        content?: { parts?: { text?: string }[] };
-      }[];
-      error?: { message?: string };
-    } | null;
+      lastError = `(${response.status}) ${
+        json?.error?.message || 'خطأ من مزوّد قراءة الصور'
+      }`;
 
-    if (response.ok) {
-      const text =
-        json?.candidates?.[0]?.content?.parts
-          ?.map(part => part?.text)
-          .filter((value): value is string => Boolean(value))
-          .join('\n') || '';
+      if (RETRYABLE_STATUSES.has(response.status)) {
+        if (attempt < MAX_ATTEMPTS_PER_MODEL) {
+          await sleep(RETRY_BACKOFF_MS * attempt);
+          continue;
+        }
 
-      if (text.trim()) {
-        return { text, model };
+        // Out of attempts on this model: let the next id in the list try.
+        break;
       }
 
-      lastError = `رد فاضي من ${model}.`;
-      continue;
-    }
+      // A 400 is usually the image or the key, not the model id, and 401/403
+      // mean the key itself was refused: another model id cannot fix either.
+      if (response.status !== 404) {
+        throw new Error(
+          `${lastError} (جرّبت: ${tried.join('، ')})`
+        );
+      }
 
-    lastError = `(${response.status}) ${
-      json?.error?.message || 'خطأ من مزوّد قراءة الصور'
-    }`;
-
-    // A 400 is usually the image or the key, not the model id: stop there.
-    if (response.status !== 404 && response.status !== 400) {
+      // 404: this deployment does not have that model id. Try the next one.
       break;
     }
   }
