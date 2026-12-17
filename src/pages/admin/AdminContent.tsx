@@ -41,23 +41,39 @@ export function AdminContent(_: AdminPageProps) {
   const [notice, setNotice] = useState<Notice>(null);
   const [lessonModal, setLessonModal] = useState<{ title: string; initial: LessonDraft; onSave: (d: LessonDraft) => Promise<void> } | null>(null);
   const [dialog, setDialog] = useState<{
-    kind: 'text' | 'confirm';
+    kind: 'text' | 'text2' | 'confirm';
     message: string;
     value: string;
-    resolve: (v: string | boolean | null) => void;
+    second?: string;
+    secondLabel?: string;
+    resolve: (v: string | boolean | null | [string, string]) => void;
   } | null>(null);
 
   const askText = (message: string, defaultValue = '') =>
     new Promise<string | null>((resolve) =>
-      setDialog({ kind: 'text', message, value: defaultValue, resolve: resolve as (v: string | boolean | null) => void })
+      setDialog({ kind: 'text', message, value: defaultValue, resolve: resolve as (v: string | boolean | null | [string, string]) => void })
+    );
+
+  // Two names in one step: asking for the Arabic name and then the English one
+  // in two dialogs made an ordinary edit look like it had not saved.
+  const askText2 = (message: string, firstDefault = '', secondLabel = 'الاسم بالإنجليزية', secondDefault = '') =>
+    new Promise<[string, string] | null>((resolve) =>
+      setDialog({
+        kind: 'text2',
+        message,
+        value: firstDefault,
+        second: secondDefault,
+        secondLabel,
+        resolve: resolve as (v: string | boolean | null | [string, string]) => void,
+      })
     );
 
   const askConfirm = (message: string) =>
     new Promise<boolean>((resolve) =>
-      setDialog({ kind: 'confirm', message, value: '', resolve: resolve as (v: string | boolean | null) => void })
+      setDialog({ kind: 'confirm', message, value: '', resolve: resolve as (v: string | boolean | null | [string, string]) => void })
     );
 
-  const closeDialog = (result: string | boolean | null) => {
+  const closeDialog = (result: string | boolean | null | [string, string]) => {
     dialog?.resolve(result);
     setDialog(null);
   };
@@ -475,22 +491,23 @@ export function AdminContent(_: AdminPageProps) {
   }
 
   async function editSubject(row: CurriculumSubjectRow) {
-    const subject_name_ar = await askText(
-      'اسم المادة بالعربية:',
-      row.subject_name_ar
+    const names = await askText2(
+      'اسم المادة بالعربية والإنجليزية:',
+      row.subject_name_ar,
+      'اسم المادة بالإنجليزية',
+      row.subject_name
     );
 
-    if (!subject_name_ar?.trim()) return;
+    if (!names) return;
 
-    const subject_name = await askText(
-      'اسم المادة بالإنجليزية:',
-      row.subject_name
-    ) ?? row.subject_name;
+    const [subject_name_ar, subject_name] = names;
+
+    if (!subject_name_ar.trim()) return;
 
     await runAction(async () => {
       await adminUpdateSubject(row.id, {
-        subject_name_ar,
-        subject_name,
+        subject_name_ar: subject_name_ar.trim(),
+        subject_name: subject_name.trim() || row.subject_name,
       });
 
       await loadSubjects(row.curriculum_id);
@@ -1301,9 +1318,42 @@ export function AdminContent(_: AdminPageProps) {
                 className="mb-4 w-full rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2 text-sm text-white outline-none focus:border-white/40"
               />
             )}
+            {dialog.kind === 'text2' && (
+              <div className="mb-4 space-y-2">
+                <input
+                  autoFocus
+                  value={dialog.value}
+                  onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') closeDialog([dialog.value, dialog.second ?? '']);
+                    if (e.key === 'Escape') closeDialog(null);
+                  }}
+                  placeholder="الاسم بالعربية"
+                  className="w-full rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2 text-sm text-white outline-none focus:border-white/40"
+                />
+                <input
+                  value={dialog.second ?? ''}
+                  onChange={(e) => setDialog({ ...dialog, second: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') closeDialog([dialog.value, dialog.second ?? '']);
+                    if (e.key === 'Escape') closeDialog(null);
+                  }}
+                  placeholder={dialog.secondLabel}
+                  className="w-full rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2 text-sm text-white outline-none focus:border-white/40"
+                />
+              </div>
+            )}
             <div className="flex justify-start gap-2">
               <button
-                onClick={() => closeDialog(dialog.kind === 'confirm' ? true : dialog.value)}
+                onClick={() =>
+                  closeDialog(
+                    dialog.kind === 'confirm'
+                      ? true
+                      : dialog.kind === 'text2'
+                        ? [dialog.value, dialog.second ?? '']
+                        : dialog.value
+                  )
+                }
                 className="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black"
               >
                 {dialog.kind === 'confirm' ? 'تأكيد' : 'موافق'}
