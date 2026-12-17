@@ -142,6 +142,7 @@ export async function embedQuestion(text: string): Promise<number[] | null> {
 export async function lookupCachedAnswer(input: {
   lessonId: string;
   question: string;
+  lessonHash?: string | null;
 }): Promise<LookupResult> {
   const empty: LookupResult = {
     hit: null,
@@ -157,11 +158,20 @@ export async function lookupCachedAnswer(input: {
   if (!embedding) return { ...empty, reason: 'no_embedding' };
 
   const db = serverDb();
-  const { data, error } = await db
+  const query = db
     .from('lesson_answer_cache')
     .select('id,question,embedding,dims,answer_text,board_steps')
     .eq('lesson_id', input.lessonId)
-    .is('deleted_at', null)
+    .is('deleted_at', null);
+
+  // An answer is only valid for the lesson text it was generated from. When the
+  // teacher edits the lesson the hash changes, so the old rows stop matching
+  // and the next question regenerates instead of replaying stale teaching.
+  const scoped = input.lessonHash
+    ? query.eq('lesson_hash', input.lessonHash)
+    : query.is('lesson_hash', null);
+
+  const { data, error } = await scoped
     .order('created_at', { ascending: false })
     .limit(MAX_CANDIDATES);
 
@@ -337,6 +347,7 @@ export async function storeAnswer(input: {
   boardSteps: unknown;
   embedding: number[] | null;
   model: string;
+  lessonHash?: string | null;
 }): Promise<void> {
   if (!input.lessonId || !input.question.trim() || !input.answerText.trim()) return;
 
@@ -354,6 +365,7 @@ export async function storeAnswer(input: {
       answer_text: input.answerText,
       board_steps: Array.isArray(input.boardSteps) ? input.boardSteps : [],
       model: input.model,
+      lesson_hash: input.lessonHash ?? null,
       deleted_at: null,
     },
     { onConflict: 'lesson_id,question_hash' }

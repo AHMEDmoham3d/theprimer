@@ -679,7 +679,7 @@ export function AdminContent(_: AdminPageProps) {
   function addLesson(unit: CurriculumUnitRow) {
     setLessonModal({
       title: 'درس جديد',
-      initial: { name_ar: '', name: '', objectives: '', explanation: '', examples: '', notes: '' },
+      initial: { name_ar: '', name: '', objectives: '', explanation: '', examples: '', notes: '', source_text: '' },
       onSave: async (d) => {
         await runAction(async () => {
           await adminCreateLesson({
@@ -687,6 +687,7 @@ export function AdminContent(_: AdminPageProps) {
             name: d.name,
             name_ar: d.name_ar.trim(),
             content: composeLessonContent(d),
+            source_text: d.source_text.trim() || null,
             sort_order: (lessons[unit.id]?.length || 0) + 1,
           });
           await loadLessons(unit.id);
@@ -702,6 +703,7 @@ export function AdminContent(_: AdminPageProps) {
       initial: {
         name_ar: row.name_ar || row.name,
         name: row.name,
+        source_text: row.source_text || '',
         ...parseLessonContent(row.content),
       },
       onSave: async (d) => {
@@ -710,6 +712,7 @@ export function AdminContent(_: AdminPageProps) {
             name: d.name,
             name_ar: d.name_ar.trim(),
             content: composeLessonContent(d),
+            source_text: d.source_text.trim() || null,
           });
           await loadLessons(row.unit_id);
         });

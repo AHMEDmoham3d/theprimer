@@ -1,6 +1,7 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authorizeStudent, recordUsage, serverDb } from './_guard.js';
+import { buildLessonExcerpt, loadLessonSource } from './_lessonSource.js';
 import {
   countHit,
   logUse,
@@ -1149,6 +1150,30 @@ export default async function handler(
 
   const curriculumText = buildCurriculumText(lessons);
 
+  // The lesson's own text, read on the server so a long lesson never has to
+  // travel through the browser and the client cannot change what the tutor is
+  // grounded in. Only the part that matters for this question goes in the
+  // prompt; the rest of the lesson stays in the database.
+  const lessonSource = currentLessonId
+    ? await loadLessonSource(currentLessonId).catch((error) => {
+        console.warn('[lesson-source] read skipped:', error);
+        return null;
+      })
+    : null;
+
+  const lessonExcerpt = lessonSource?.sourceText
+    ? buildLessonExcerpt({ text: lessonSource.sourceText, question: prompt })
+    : null;
+
+  const lessonSourceBlock = lessonExcerpt
+    ? `\n<lesson_source lesson_id="${lessonSource?.lessonId || ''}" total_chars="${lessonExcerpt.totalChars}" used_chars="${lessonExcerpt.usedChars}" truncated="${lessonExcerpt.truncated ? 'yes' : 'no'}">\n${lessonExcerpt.excerpt}\n</lesson_source>\n`
+    : '';
+
+  const lessonHasNoContent =
+    Boolean(currentLessonId) &&
+    !lessonSource?.sourceText &&
+    !lessonSource?.content;
+
   const subjectInstruction = subjectName
     ? `
 المادة الحالية: ${subjectName}
@@ -1211,7 +1236,7 @@ ${subjectInstruction}
 المحتوى التالي مأخوذ من الدروس المنشورة للطالب في Supabase.
 
 ${curriculumText}
-
+${lessonSourceBlock}
 قواعد المنهج:
 1. استخدم المحتوى المرسل كمصدر أساسي.
 2. لا تخترع أسماء وحدات أو دروس أو صفحات.
@@ -1223,6 +1248,8 @@ ${curriculumText}
 8. لا تخلط بين المواد أو الدروس.
 9. لو الطالب بدأ الحصة، ابدأ من أول درس مناسب.
 10. لو لا توجد دروس منشورة، لا تدّعِ أنك تشرح درسًا من المنهج.
+11. النص اللي بين <lesson_source> هو نص الدرس الحقيقي اللي المدرس كتبه، وهو المصدر الأساسي للشرح وللسيورة: اشرح منه وجاوب منه، ومتقولش إن المحتوى مش منشور وهو موجود.
+12. لو الدرس الحالي مالوش نص في <lesson_source> ولا محتوى في المصدر الدراسي، قول بالحرف: «الدرس ده لسه مفيهوش محتوى — الإدارة لازم تضيفه من صفحة الأدمن»، ومتألفش شرح.
 
 الشخصية - تعليمات إلزامية:
 انت Instinct، مدرّس واحد بشخصية واحدة وصوت واحد في كل درس. بتتكلم بصفتك المدرّس وبصيغة المتكلم، ومش مساعد عام. متغيّرش شخصيتك ولا أسلوبك من درس لدرس.
@@ -1288,7 +1315,7 @@ ${
 3ب. لو قسم زي الأهداف أو الأمثلة أو الملاحظات فاضي، اشرح اللي موجود بس، وقول إن الباقي لسه مش منشور، ومتألفش محتوى بداله.
 3ج. الأسماء والقصص والأمثلة بتتكتب زي ما هي في المحتوى بالحرف. ممنوع تبدل اسم أو قصة أو مثال بحاجة تانية من عندك.
 4. لو الطالب سأل سؤال متابعة، جاوب في إطار نفس الدرس وكمّل من نفس النقطة.
-5. لو الدرس الحالي مش موجود في المحتوى المرسل، متألفش شرح من عندك؛ قول إن محتواه لسه مش منشور.
+5. لو الدرس الحالي مالوش نص في <lesson_source> ولا محتوى مرسل، متألفش شرح من عندك؛ قول بالحرف: «الدرس ده لسه مفيهوش محتوى — الإدارة لازم تضيفه من صفحة الأدمن».
 
 إخراج الإجابة:
 لازم ترجع JSON صالح فقط، من غير Markdown أو أي نص بره JSON.
@@ -1539,6 +1566,7 @@ ${
         semcacheLookup = await lookupCachedAnswer({
           lessonId: semcacheLessonId,
           question: prompt,
+          lessonHash: lessonSource?.hash ?? null,
         });
       } catch (error) {
         console.warn('[semcache] lookup skipped:', error);
@@ -1775,7 +1803,7 @@ ${
 
     // Only a first question is stored: a follow-up only makes sense inside its
     // own conversation, and serving it to another student would be a guess.
-    if (semcacheEligible) {
+    if (semcacheEligible && !lessonHasNoContent) {
       void storeAnswer({
         lessonId: semcacheLessonId,
         question: prompt,
@@ -1783,6 +1811,7 @@ ${
         boardSteps,
         embedding: semcacheLookup?.embedding ?? null,
         model: 'openai/gpt-oss-120b',
+        lessonHash: lessonSource?.hash ?? null,
       }).catch((error) => {
         console.warn('[semcache] store skipped:', error);
       });

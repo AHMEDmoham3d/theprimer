@@ -120,6 +120,10 @@ export interface CurriculumLessonRow {
   name: string;
   name_ar: string | null;
   content: string;
+  // The lesson's own text, pasted by the teacher. `content` stays the short
+  // structured sections; this is what the tutor and the board teach from.
+  source_text?: string | null;
+  source_hash?: string | null;
   sort_order: number;
   created_at?: string;
   updated_at?: string;

@@ -73,6 +73,7 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'name',
     'name_ar',
     'content',
+    'source_text',
     'sort_order',
   ],
 };
@@ -156,6 +157,27 @@ function sanitizePayload(
   ) {
     throw new Error(
       'Lesson content must be text.'
+    );
+  }
+
+  // The pasted lesson text. A teacher may paste a whole book chapter, so the
+  // only ceiling is a guard against an accidental multi-megabyte paste.
+  if (
+    'source_text' in payload &&
+    payload.source_text !== null &&
+    typeof payload.source_text !== 'string'
+  ) {
+    throw new Error(
+      'Lesson source text must be text or null.'
+    );
+  }
+
+  if (
+    typeof payload.source_text === 'string' &&
+    payload.source_text.length > 400000
+  ) {
+    throw new Error(
+      'Lesson source text is too long.'
     );
   }
 

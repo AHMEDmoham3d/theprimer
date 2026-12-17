@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import { estimateCostUsd, recordUsage } from './_guard.js';
+import { buildLessonExcerpt } from './_lessonSource.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
@@ -52,7 +53,7 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
 
   const { data: exact } = await db
     .from('curriculum_lessons')
-    .select('id, name_ar, content, unit_id')
+    .select('id, name_ar, content, source_text, unit_id')
     .ilike('name_ar', `%${topic}%`)
     .limit(8);
   let rows = exact || [];
@@ -62,7 +63,7 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
     const wanted = normalise(topic);
     const { data: pool } = await db
       .from('curriculum_lessons')
-      .select('id, name_ar, content, unit_id')
+      .select('id, name_ar, content, source_text, unit_id')
       .limit(400);
     rows = (pool || []).filter(row => normalise(String(row.name_ar || '')).includes(wanted));
   }
@@ -70,7 +71,9 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
 
   const candidates: Array<{ content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
   for (const row of rows) {
-    const content = String(row.content || '').trim();
+    // The pasted lesson text is what the teacher actually wrote the lesson in;
+    // the structured sections are the fallback for lessons that only have those.
+    const content = String(row.source_text || row.content || '').trim();
     if (!content) continue;
     const { data: unit } = await db
       .from('curriculum_units')
@@ -96,7 +99,9 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
       }
     }
     candidates.push({
-      content,
+      // A pasted lesson can be thousands of words; the board only needs the part
+      // that matters for the topic it was asked to draw.
+      content: buildLessonExcerpt({ text: content, question: topic }).excerpt,
       unit: String(unit?.name_ar || ''),
       subject,
       grade,
