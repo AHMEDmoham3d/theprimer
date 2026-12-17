@@ -182,12 +182,19 @@ export async function loadLessonSource(lessonId: string): Promise<LessonSource |
   if (!data) return null;
 
   const sourceText = String(data.source_text || '').trim();
+  const content = String(data.content || '').trim();
+
+  // The cache is keyed to whatever the tutor was actually reading: the pasted
+  // text when there is one, otherwise the structured sections. Editing either
+  // one changes the hash, so answers generated from the old version stop being
+  // served.
+  const basis = sourceText || content;
 
   return {
     lessonId: String(data.id),
     nameAr: String(data.name_ar || data.name || ''),
-    content: String(data.content || '').trim(),
+    content,
     sourceText,
-    hash: sourceText ? lessonSourceHash(sourceText) : null,
+    hash: basis ? lessonSourceHash(basis) : null,
   };
 }
