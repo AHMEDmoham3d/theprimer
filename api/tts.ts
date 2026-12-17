@@ -4,6 +4,10 @@ import { authorizeStudent, serverDb } from './_guard.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
+// A long answer streams while it is spoken: the default ceiling cut the voice
+// off part-way through the paragraph.
+export const config = { maxDuration: 60 };
+
 const MODEL = 'gemini-3.8-flash-tts';
 const VOICE = 'Leda';
 const MAX_CACHE_BYTES = 8 * 1024 * 1024;
