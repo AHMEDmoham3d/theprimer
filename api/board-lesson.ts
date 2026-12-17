@@ -673,6 +673,47 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string };
 
+  // A lesson stored before a whole lesson could be voiced fills the rest the
+  // first time someone opens it: the opener holds the session key, and every
+  // line is cached, so the spend happens once for every student after that.
+  if (body.action === 'fill') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
+
+    const speechKey = process.env.GEMINI_API_KEY;
+    const entryToken = String(body.entry || '').trim();
+    const sessionKey = String(body.session || '').trim();
+
+    const { data: row } = await db.from('trial_lessons').select('id,content').eq('entry_token', entryToken).maybeSingle();
+    const content = (row?.content || {}) as Record<string, unknown>;
+    const stored = (Array.isArray(content.segments) ? content.segments : []) as Segment[];
+
+    if (!row || stored.length === 0) return sendError(res, 404, 'اللينك مش موجود.');
+    if (!sessionKey || content.session_key !== sessionKey) return sendError(res, 403, 'اللينك مش مفتوح من هنا.');
+
+    const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
+    const missing = cached.filter(clip => !clip).length;
+
+    if (!speechKey || missing === 0) {
+      return res.status(200).json({
+        total: stored.length,
+        voiced: stored.length - missing,
+        pending: missing,
+        stopped: missing === 0 ? undefined : 'no_key',
+      });
+    }
+
+    const voiced = await voiceSegments(speechKey, stored, cached, 25_000);
+    await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', row.id);
+
+    return res.status(200).json({
+      total: stored.length,
+      voiced: stored.length - voiced.pending,
+      pending: voiced.pending,
+      stopped: voiced.stopped || undefined,
+    });
+  }
+
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
   if (body.entry) {
@@ -1173,47 +1214,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     return res.status(200).json({
       lesson_id: lessonId,
-      total: stored.length,
-      voiced: stored.length - voiced.pending,
-      pending: voiced.pending,
-      stopped: voiced.stopped || undefined,
-    });
-  }
-
-  // A lesson stored before a whole lesson could be voiced fills the rest the
-  // first time someone opens it: the opener holds the session key, and every
-  // line is cached, so the spend happens once for every student after that.
-  if (body.action === 'fill') {
-    const db = serviceDb();
-    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
-
-    const speechKey = process.env.GEMINI_API_KEY;
-    const entryToken = String(body.entry || '').trim();
-    const sessionKey = String(body.session || '').trim();
-
-    const { data: row } = await db.from('trial_lessons').select('id,content').eq('entry_token', entryToken).maybeSingle();
-    const content = (row?.content || {}) as Record<string, unknown>;
-    const stored = (Array.isArray(content.segments) ? content.segments : []) as Segment[];
-
-    if (!row || stored.length === 0) return sendError(res, 404, 'اللينك مش موجود.');
-    if (!sessionKey || content.session_key !== sessionKey) return sendError(res, 403, 'اللينك مش مفتوح من هنا.');
-
-    const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
-    const missing = cached.filter(clip => !clip).length;
-
-    if (!speechKey || missing === 0) {
-      return res.status(200).json({
-        total: stored.length,
-        voiced: stored.length - missing,
-        pending: missing,
-        stopped: missing === 0 ? undefined : 'no_key',
-      });
-    }
-
-    const voiced = await voiceSegments(speechKey, stored, cached, 25_000);
-    await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', row.id);
-
-    return res.status(200).json({
       total: stored.length,
       voiced: stored.length - voiced.pending,
       pending: voiced.pending,
