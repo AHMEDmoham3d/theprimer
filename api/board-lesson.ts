@@ -477,6 +477,9 @@ const DELIVERY_STYLE =
 // wait the provider itself asks for, and cached the moment it lands.
 const SPEECH_MAX_ATTEMPTS = 2;
 const SPEECH_MAX_WAIT_SECONDS = 20;
+// One line never gets longer than this, whatever the provider is doing: a hung
+// request used to eat the whole function and the call died at the platform cap.
+const SPEECH_REQUEST_TIMEOUT_MS = 15_000;
 
 function sleep(ms: number) {
   return new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -491,15 +494,22 @@ function providerRetrySeconds(detail: string, header: string | null): number {
 
 async function speak(
   apiKey: string,
-  text: string
-): Promise<{ audio: string | null; waitSeconds: number; status: number }> {
+  text: string,
+  timeoutMs = SPEECH_REQUEST_TIMEOUT_MS,
+  maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS
+): Promise<{ audio: string | null; waitSeconds: number; status: number; ms: number }> {
   let waitSeconds = 0;
+  const startedAt = Date.now();
 
   for (let attempt = 1; attempt <= SPEECH_MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
       const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
+        signal: controller.signal,
         body: JSON.stringify({
           model: TTS_MODEL,
           input: [
@@ -517,77 +527,77 @@ async function speak(
       });
 
       if (!response.ok || !response.body) {
-        // The provider's own words, not just its status: a quota stop and a
-        // rejected line look identical from the outside otherwise.
         const detail = await response.text().catch(() => '');
         waitSeconds = providerRetrySeconds(detail, response.headers.get('retry-after'));
         console.error('board tts failed', response.status, waitSeconds, detail.slice(0, 500));
 
         const retryable = response.status === 429 || response.status >= 500;
-        if (retryable && attempt < SPEECH_MAX_ATTEMPTS) {
-          await sleep(Math.min(waitSeconds || 3, SPEECH_MAX_WAIT_SECONDS) * 1000);
+        if (retryable && attempt < SPEECH_MAX_ATTEMPTS && waitSeconds <= maxWaitSeconds) {
+          await sleep(Math.min(waitSeconds || 3, maxWaitSeconds) * 1000);
           continue;
         }
 
-        return { audio: null, waitSeconds, status: response.status };
+        return { audio: null, waitSeconds, status: response.status, ms: Date.now() - startedAt };
       }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    const chunks: Buffer[] = [];
-    let pending = '';
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const chunks: Buffer[] = [];
+      let pending = '';
 
-    const handle = (block: string) => {
-      const lines = block
-        .split(/\r?\n/)
-        .filter(line => line.startsWith('data:'))
-        .map(line => line.slice(5).trim());
+      const handle = (block: string) => {
+        const lines = block
+          .split(/\r?\n/)
+          .filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).trim());
 
-      if (lines.length === 0) return;
+        if (lines.length === 0) return;
 
-      const payload = lines.join('\n');
-      if (!payload || payload === '[DONE]') return;
+        const payload = lines.join('\n');
+        if (!payload || payload === '[DONE]') return;
 
-      try {
-        const event = JSON.parse(payload);
-        const delta = event?.delta;
-        if (delta?.type === 'audio' && typeof delta.data === 'string') {
-          const bytes = Buffer.from(delta.data, 'base64');
-          if (bytes.length > 0) chunks.push(bytes);
+        try {
+          const event = JSON.parse(payload);
+          const delta = event?.delta;
+          if (delta?.type === 'audio' && typeof delta.data === 'string') {
+            const bytes = Buffer.from(delta.data, 'base64');
+            if (bytes.length > 0) chunks.push(bytes);
+          }
+        } catch {
+          // A partial event is dropped, never fatal: the next block parses whole.
         }
-      } catch {
-        // A partial event is dropped, never fatal: the next block parses whole.
-      }
-    };
+      };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      pending += decoder.decode(value, { stream: true });
-      pending = pending.replace(/\r\n/g, '\n');
-      let separator = pending.indexOf('\n\n');
-      while (separator !== -1) {
-        handle(pending.slice(0, separator));
-        pending = pending.slice(separator + 2);
-        separator = pending.indexOf('\n\n');
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        pending = pending.replace(/\r\n/g, '\n');
+        let separator = pending.indexOf('\n\n');
+        while (separator !== -1) {
+          handle(pending.slice(0, separator));
+          pending = pending.slice(separator + 2);
+          separator = pending.indexOf('\n\n');
+        }
       }
-    }
 
-    if (pending.trim()) handle(pending);
+      if (pending.trim()) handle(pending);
 
       if (chunks.length === 0) {
         console.error('board tts returned no audio', text.slice(0, 80));
-        return { audio: null, waitSeconds: 0, status: 200 };
+        return { audio: null, waitSeconds: 0, status: 200, ms: Date.now() - startedAt };
       }
 
-      return { audio: Buffer.concat(chunks).toString('base64'), waitSeconds: 0, status: 200 };
+      return { audio: Buffer.concat(chunks).toString('base64'), waitSeconds: 0, status: 200, ms: Date.now() - startedAt };
     } catch (error) {
       console.error('board tts error', error);
-      return { audio: null, waitSeconds: 0, status: 0 };
+      return { audio: null, waitSeconds: 0, status: 0, ms: Date.now() - startedAt };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  return { audio: null, waitSeconds, status: 0 };
+  return { audio: null, waitSeconds, status: 0, ms: Date.now() - startedAt };
 }
 
 async function writeCachedSpeech(text: string, encoded: string) {
@@ -611,26 +621,53 @@ async function writeCachedSpeech(text: string, encoded: string) {
 // stopped rather than starting the lesson over.
 const VOICE_BUDGET_MS = 40_000;
 
+// A stored lesson keeps the clips it already had: filling the gaps must never
+// take a line that was already spoken and put it back to silence.
+function mergeAudio(stored: unknown, cached: (string | null)[]): (string | null)[] {
+  const kept = Array.isArray(stored) ? stored : [];
+  return cached.map((clip, index) => {
+    if (clip) return clip;
+    const old = kept[index];
+    return typeof old === 'string' && old ? old : null;
+  });
+}
+
 async function voiceSegments(
   apiKey: string,
   segments: Segment[],
   cached: (string | null)[],
-  budgetMs = VOICE_BUDGET_MS
-): Promise<{ audio: (string | null)[]; pending: number; stopped: string }> {
+  budgetMs = VOICE_BUDGET_MS,
+  maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS
+): Promise<{
+  audio: (string | null)[];
+  pending: number;
+  stopped: string;
+  tookMs: number;
+  clips: { i: number; ms: number; status: number }[];
+}> {
   const audio = [...cached];
   const started = Date.now();
+  const clips: { i: number; ms: number; status: number }[] = [];
   let refusals = 0;
   let stopped = '';
 
   for (let index = 0; index < segments.length; index += 1) {
     if (audio[index]) continue;
 
-    if (Date.now() - started > budgetMs) {
+    const spent = Date.now() - started;
+    if (spent > budgetMs) {
       stopped = 'budget';
       break;
     }
 
-    const result = await speak(apiKey, segments[index].say);
+    const remaining = Math.max(budgetMs - spent, 0);
+    const result = await speak(
+      apiKey,
+      segments[index].say,
+      Math.min(SPEECH_REQUEST_TIMEOUT_MS, remaining + 5_000),
+      maxWaitSeconds
+    );
+    clips.push({ i: index, ms: result.ms, status: result.status });
 
     if (result.audio) {
       audio[index] = result.audio;
@@ -643,11 +680,13 @@ async function voiceSegments(
       }
     } else {
       refusals += 1;
-      if (result.waitSeconds > 0) {
-        await sleep(Math.min(result.waitSeconds, SPEECH_MAX_WAIT_SECONDS) * 1000);
+      if (result.waitSeconds > maxWaitSeconds) {
+        stopped = 'provider_wait';
+        break;
       }
-      // Three refusals in a row is the provider saying no, not a bad line: stop
-      // before the rest of the lesson is spent on the same answer.
+      if (result.waitSeconds > 0) {
+        await sleep(Math.min(result.waitSeconds, maxWaitSeconds) * 1000);
+      }
       if (refusals >= 3) {
         stopped = 'provider';
         break;
@@ -657,9 +696,8 @@ async function voiceSegments(
 
   const pending = audio.filter(clip => !clip).length;
 
-  return { audio, pending, stopped };
+  return { audio, pending, stopped, tookMs: Date.now() - started, clips };
 }
-
 
 function serviceDb() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -692,18 +730,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!sessionKey || content.session_key !== sessionKey) return sendError(res, 403, 'اللينك مش مفتوح من هنا.');
 
     const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
-    const missing = cached.filter(clip => !clip).length;
+    const kept = mergeAudio(content.audio, cached);
+    const missing = kept.filter(clip => !clip).length;
 
     if (!speechKey || missing === 0) {
       return res.status(200).json({
         total: stored.length,
-        voiced: stored.length - missing,
+        voiced: kept.length - missing,
         pending: missing,
         stopped: missing === 0 ? undefined : 'no_key',
       });
     }
 
-    const voiced = await voiceSegments(speechKey, stored, cached, 25_000);
+    const voiced = await voiceSegments(speechKey, stored, kept, 25_000, 4);
     await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', row.id);
 
     return res.status(200).json({
@@ -711,6 +750,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       voiced: stored.length - voiced.pending,
       pending: voiced.pending,
       stopped: voiced.stopped || undefined,
+      tookMs: voiced.tookMs,
+      clips: voiced.clips,
     });
   }
 
@@ -1208,7 +1249,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!row || stored.length === 0) return sendError(res, 404, 'الدرس مش موجود.');
 
     const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
-    const voiced = await voiceSegments(speechKey, stored, cached);
+    const voiced = await voiceSegments(speechKey, stored, mergeAudio(content.audio, cached));
 
     await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', lessonId);
 
