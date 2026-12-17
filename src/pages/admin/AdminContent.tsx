@@ -8,7 +8,7 @@ import { Card, Badge, StatCard } from '@/components/ui';
 import { getSubjectMeta } from '@/data/subjects';
 import {
   fetchCurricula, fetchCurriculumGrades, fetchCurriculumSubjects, fetchUnits, fetchLessons,
-  fetchCurriculumPublicationSettings,
+  fetchCurriculumPublicationSettings, fetchCurriculumContentTotals,
   type CurriculumRow, type CurriculumGradeRow, type CurriculumSubjectRow, type CurriculumUnitRow, type CurriculumLessonRow,
 } from '@/lib/db';
 import {
@@ -27,6 +27,7 @@ type Notice = { kind: 'success' | 'error'; text: string } | null;
 
 export function AdminContent(_: AdminPageProps) {
   const [curricula, setCurricula] = useState<CurriculumRow[]>([]);
+  const [contentTotals, setContentTotals] = useState({ subjects: 0, units: 0, lessons: 0 });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [expandedCurriculum, setExpandedCurriculum] = useState<string | null>(null);
@@ -94,7 +95,16 @@ export function AdminContent(_: AdminPageProps) {
   useEffect(() => {
     void refreshCurricula();
     void loadPublicationSettings();
+    void loadContentTotals();
   }, []);
+
+  async function loadContentTotals() {
+    try {
+      setContentTotals(await fetchCurriculumContentTotals());
+    } catch {
+      // A denied count is shown as zero only after this fails; the tree below still loads.
+    }
+  }
 
   function errorMessage(error: unknown) {
     return humanError(error, 'حصل خطأ غير متوقع. راجع صلاحيات Supabase.');
@@ -111,6 +121,8 @@ export function AdminContent(_: AdminPageProps) {
         kind: 'success',
         text: 'تم حفظ التغييرات بنجاح.',
       });
+
+      void loadContentTotals();
     } catch (e) {
       setNotice({
         kind: 'error',
@@ -866,20 +878,20 @@ export function AdminContent(_: AdminPageProps) {
         />
 
         <StatCard
-          label="المواد المحمّلة"
-          value={totalSubjects}
+          label="المواد"
+          value={contentTotals.subjects}
           icon={<BookOpen size={20} />}
         />
 
         <StatCard
-          label="الوحدات المحمّلة"
-          value={totalUnits}
+          label="الوحدات"
+          value={contentTotals.units}
           icon={<Layers size={20} />}
         />
 
         <StatCard
-          label="الدروس المحمّلة"
-          value={totalLessons}
+          label="الدروس"
+          value={contentTotals.lessons}
           icon={<FileText size={20} />}
         />
       </div>

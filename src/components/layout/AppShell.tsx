@@ -17,7 +17,7 @@ interface AppShellProps {
   notificationsCount?: number;
 }
 
-export function AppShell({ role, activePage, onNavigate, onSwitchRole, children, notificationsCount = 3 }: AppShellProps) {
+export function AppShell({ role, activePage, onNavigate, onSwitchRole, children, notificationsCount = 0 }: AppShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { lang, setLang, t } = useLang();
   const navItems = NAV_CONFIG[role];

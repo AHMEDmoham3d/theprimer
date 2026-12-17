@@ -44,9 +44,12 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
               <h3 className="mb-4 font-bold text-white">الإعدادات العامة</h3>
               <div className="space-y-4">
                 <Field label="اسم الشركة" value="Your prime" />
-                <Field label="البريد الرسمي" value="info@theprimer.edu" />
-                <Field label="رقم الهاتف" value="0100-123-4567" />
-                <Field label="العنوان" value="القاهرة، مصر" />
+                <Field label="البريد الرسمي" value="مش متظبط" />
+                <Field label="رقم الهاتف" value="مش متظبط" />
+                <Field label="العنوان" value="مش متظبط" />
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                  بيانات التواصل الرسمية للشركة لسه مش متظبطة. مفيش بريد أو رقم أو عنوان معتمد بيتعرض هنا لحد ما يتسجل فعلاً.
+                </p>
                 <div>
                   <label className="text-xs text-neutral-400 mb-2 block">اللغة الافتراضية</label>
                   <select className="input-base">
@@ -156,10 +159,8 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
               </p>
               <div className="space-y-3">
                 {[
-                  { name: 'Anthropic (Claude Haiku)', status: 'inactive', key: 'sk-ant-***...***' },
-                  { name: 'OpenAI (TTS-1)', status: 'inactive', key: 'sk-***...***' },
-                  { name: 'Deepgram (STT)', status: 'inactive', key: 'dg-***...***' },
-                  { name: 'WhatsApp Business', status: 'inactive', key: 'wb-***...***' },
+                  { name: 'Groq (موديل الشات)', key: 'مش معروض' },
+                  { name: 'Gemini TTS (الصوت)', key: 'مش معروض' },
                 ].map((api) => (
                   <div key={api.name} className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                     <div className="flex items-center justify-between mb-2">
@@ -167,11 +168,10 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                         <Key size={16} className="text-neutral-400" />
                         <span className="text-sm font-medium text-white">{api.name}</span>
                       </div>
-                      <Badge variant="success">{api.status === 'active' ? 'نشط' : 'متوقف'}</Badge>
+                      <Badge variant="warning">مش معروض هنا</Badge>
                     </div>
                     <div className="flex items-center gap-2">
                       <code className="flex-1 rounded-lg bg-[#0f0f0f] px-3 py-2 text-xs text-neutral-400 font-mono">{api.key}</code>
-                      <button className="btn-secondary text-xs">تغيير</button>
                     </div>
                   </div>
                 ))}
@@ -187,8 +187,8 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                   { name: 'Supabase', desc: 'قاعدة البيانات + pgvector', status: 'connected' },
                   { name: 'tldraw', desc: 'السبورة التفاعلية', status: 'connected' },
                   { name: 'KaTeX', desc: 'معادلات الرياضيات', status: 'connected' },
-                  { name: 'WhatsApp Business', desc: 'التواصل مع الأهالي', status: 'connected' },
-                  { name: 'Daily.co', desc: 'جلسات الصوت والفيديو', status: 'connected' },
+                  { name: 'WhatsApp Business', desc: 'التواصل مع الأهالي — مش متوصل بمزوّد', status: 'off' },
+                  { name: 'Daily.co', desc: 'مش مستخدم في النظام حالياً', status: 'off' },
                   { name: 'Leaflet.js', desc: 'خرائط تفاعلية', status: 'connected' },
                 ].map((int) => (
                   <div key={int.name} className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
@@ -197,7 +197,9 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                         <Database size={16} className="text-neutral-400" />
                         <span className="text-sm font-medium text-white">{int.name}</span>
                       </div>
-                      <Badge variant="success">متصل</Badge>
+                      <Badge variant={int.status === 'connected' ? 'success' : 'warning'}>
+                        {int.status === 'connected' ? 'متصل' : 'مش متوصل'}
+                      </Badge>
                     </div>
                     <p className="text-xs text-neutral-500">{int.desc}</p>
                   </div>

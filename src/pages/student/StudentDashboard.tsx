@@ -442,7 +442,7 @@ export function StudentDashboard({
             </h2>
 
             <p className="text-sm text-neutral-400 mt-1">
-              {studentGrade} — {studentSchool}
+              {studentData.school_name ? `${studentGrade} — ${studentData.school_name}` : studentGrade}
             </p>
           </div>
 

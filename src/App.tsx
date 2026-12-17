@@ -375,7 +375,7 @@ function MainApp() {
       activePage={activePage}
       onNavigate={setActivePage}
       onSwitchRole={switchRole}
-      notificationsCount={3}
+      notificationsCount={0}
     >
 
       {role === 'student' ? (

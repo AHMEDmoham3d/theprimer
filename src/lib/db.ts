@@ -385,6 +385,20 @@ export async function updateStudentCurriculum(studentId: string, curriculumId: s
   return true;
 }
 
+export async function fetchCurriculumContentTotals(): Promise<{ subjects: number; units: number; lessons: number }> {
+  const count = async (table: string) => {
+    const { count: rows, error } = await supabase.from(table).select('id', { count: 'exact', head: true });
+    if (error) throw error;
+    return rows ?? 0;
+  };
+  const [subjects, units, lessons] = await Promise.all([
+    count('curriculum_grade_subjects'),
+    count('curriculum_units'),
+    count('curriculum_lessons'),
+  ]);
+  return { subjects, units, lessons };
+}
+
 export async function fetchCurriculumSubjects(curriculumId: string, stage?: string, gradeCode?: string): Promise<CurriculumSubjectRow[]> {
   let query = supabase.from('curriculum_grade_subjects').select('*').eq('curriculum_id', curriculumId).eq('is_active', true);
   if (stage) query = query.eq('stage', stage);
@@ -1525,15 +1539,78 @@ export async function fetchApiUsageSummary(): Promise<{
       .order('date', { ascending: false })
       .limit(30);
 
-    if (!daily) {
+    if (!daily || daily.length === 0) {
+      // The rollup table is not populated on every deployment. The rows in
+      // api_usage_logs are the same facts the billing page reads, so the page
+      // reports those instead of a zero it would have to explain.
+      const { data: fallback } = await supabase
+        .from('api_usage_logs')
+        .select('student_id,student_name,interaction_type,subject,tokens_used,cost_usd,created_at')
+        .order('created_at', { ascending: false })
+        .limit(5000);
+
+      const logs = (fallback ?? []) as Array<{
+        student_id: string | null;
+        student_name: string | null;
+        interaction_type: string;
+        subject: string | null;
+        tokens_used: number;
+        cost_usd: number;
+        created_at: string;
+      }>;
+
+      if (logs.length === 0) {
+        return {
+          totalCost: 0,
+          totalTokens: 0,
+          totalRequests: 0,
+          topConsumers: [],
+          bySubject: [],
+          byType: [],
+          dailyTrend: [],
+        };
+      }
+
+      const consumers = new Map<string, { student_name: string; total_cost: number; total_tokens: number; request_count: number }>();
+      const subjects = new Map<string, { subject: string; total_cost: number; total_tokens: number }>();
+      const types = new Map<string, { interaction_type: string; total_cost: number; count: number }>();
+      const days = new Map<string, { date: string; cost: number; tokens: number }>();
+
+      for (const row of logs) {
+        const key = row.student_id ?? 'unknown';
+        const consumer = consumers.get(key) ?? { student_name: row.student_name || 'غير محدد', total_cost: 0, total_tokens: 0, request_count: 0 };
+        consumer.total_cost += Number(row.cost_usd || 0);
+        consumer.total_tokens += Number(row.tokens_used || 0);
+        consumer.request_count += 1;
+        consumers.set(key, consumer);
+
+        const subjectKey = row.subject || 'غير محدد';
+        const subject = subjects.get(subjectKey) ?? { subject: subjectKey, total_cost: 0, total_tokens: 0 };
+        subject.total_cost += Number(row.cost_usd || 0);
+        subject.total_tokens += Number(row.tokens_used || 0);
+        subjects.set(subjectKey, subject);
+
+        const typeKey = row.interaction_type || 'chat';
+        const type = types.get(typeKey) ?? { interaction_type: typeKey, total_cost: 0, count: 0 };
+        type.total_cost += Number(row.cost_usd || 0);
+        type.count += 1;
+        types.set(typeKey, type);
+
+        const day = String(row.created_at).slice(0, 10);
+        const dayRow = days.get(day) ?? { date: day, cost: 0, tokens: 0 };
+        dayRow.cost += Number(row.cost_usd || 0);
+        dayRow.tokens += Number(row.tokens_used || 0);
+        days.set(day, dayRow);
+      }
+
       return {
-        totalCost: 0,
-        totalTokens: 0,
-        totalRequests: 0,
-        topConsumers: [],
-        bySubject: [],
-        byType: [],
-        dailyTrend: [],
+        totalCost: logs.reduce((sum, row) => sum + Number(row.cost_usd || 0), 0),
+        totalTokens: logs.reduce((sum, row) => sum + Number(row.tokens_used || 0), 0),
+        totalRequests: logs.length,
+        topConsumers: Array.from(consumers.values()).sort((a, b) => b.total_cost - a.total_cost).slice(0, 10),
+        bySubject: Array.from(subjects.values()).sort((a, b) => b.total_cost - a.total_cost),
+        byType: Array.from(types.values()).sort((a, b) => b.count - a.count),
+        dailyTrend: Array.from(days.values()).sort((a, b) => (a.date < b.date ? 1 : -1)),
       };
     }
 
