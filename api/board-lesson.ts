@@ -497,8 +497,9 @@ async function speak(
   text: string,
   timeoutMs = SPEECH_REQUEST_TIMEOUT_MS,
   maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS
-): Promise<{ audio: string | null; waitSeconds: number; status: number; ms: number }> {
+): Promise<{ audio: string | null; waitSeconds: number; status: number; ms: number; detail: string }> {
   let waitSeconds = 0;
+  let detail = '';
   const startedAt = Date.now();
 
   for (let attempt = 1; attempt <= SPEECH_MAX_ATTEMPTS; attempt += 1) {
@@ -527,7 +528,7 @@ async function speak(
       });
 
       if (!response.ok || !response.body) {
-        const detail = await response.text().catch(() => '');
+        detail = await response.text().catch(() => '');
         waitSeconds = providerRetrySeconds(detail, response.headers.get('retry-after'));
         console.error('board tts failed', response.status, waitSeconds, detail.slice(0, 500));
 
@@ -537,7 +538,7 @@ async function speak(
           continue;
         }
 
-        return { audio: null, waitSeconds, status: response.status, ms: Date.now() - startedAt };
+        return { audio: null, waitSeconds, status: response.status, ms: Date.now() - startedAt, detail: detail.slice(0, 240) };
       }
 
       const reader = response.body.getReader();
@@ -585,19 +586,19 @@ async function speak(
 
       if (chunks.length === 0) {
         console.error('board tts returned no audio', text.slice(0, 80));
-        return { audio: null, waitSeconds: 0, status: 200, ms: Date.now() - startedAt };
+        return { audio: null, waitSeconds: 0, status: 200, ms: Date.now() - startedAt, detail: 'no audio in stream' };
       }
 
-      return { audio: Buffer.concat(chunks).toString('base64'), waitSeconds: 0, status: 200, ms: Date.now() - startedAt };
+      return { audio: Buffer.concat(chunks).toString('base64'), waitSeconds: 0, status: 200, ms: Date.now() - startedAt, detail: '' };
     } catch (error) {
       console.error('board tts error', error);
-      return { audio: null, waitSeconds: 0, status: 0, ms: Date.now() - startedAt };
+      return { audio: null, waitSeconds: 0, status: 0, ms: Date.now() - startedAt, detail: String((error as Error)?.message || error).slice(0, 160) };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  return { audio: null, waitSeconds, status: 0, ms: Date.now() - startedAt };
+  return { audio: null, waitSeconds, status: 0, ms: Date.now() - startedAt, detail };
 }
 
 async function writeCachedSpeech(text: string, encoded: string) {
@@ -643,11 +644,11 @@ async function voiceSegments(
   pending: number;
   stopped: string;
   tookMs: number;
-  clips: { i: number; ms: number; status: number }[];
+  clips: { i: number; ms: number; status: number; wait: number; detail: string }[];
 }> {
   const audio = [...cached];
   const started = Date.now();
-  const clips: { i: number; ms: number; status: number }[] = [];
+  const clips: { i: number; ms: number; status: number; wait: number; detail: string }[] = [];
   let refusals = 0;
   let stopped = '';
 
@@ -667,7 +668,7 @@ async function voiceSegments(
       Math.min(SPEECH_REQUEST_TIMEOUT_MS, remaining + 5_000),
       maxWaitSeconds
     );
-    clips.push({ i: index, ms: result.ms, status: result.status });
+    clips.push({ i: index, ms: result.ms, status: result.status, wait: result.waitSeconds, detail: result.detail });
 
     if (result.audio) {
       audio[index] = result.audio;
