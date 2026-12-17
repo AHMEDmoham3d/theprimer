@@ -17,14 +17,28 @@ export async function ensureStudentSession() {
   throw new Error('مش مسجل دخول. ادخل بكود الطالب من بوابة الدخول.');
 }
 
-// 'claim' and 'register' establish the student's session; every other action
-// runs on the session those two created.
-const ESTABLISHING_ACTIONS = new Set(['claim', 'register']);
+// A parent's own actions get a session when the device has none, but never
+// take one over: signing out a student to link a parent would lose the student.
+export async function ensureAnonymousSession() {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (data.session) return data.session;
+  const signed = await supabase.auth.signInAnonymously();
+  if (signed.error || !signed.data.session) throw signed.error || new Error('تعذّر بدء جلسة آمنة.');
+  return signed.data.session;
+}
+
+// 'claim' and 'register' establish the student's session; every other student
+// action runs on the session those two created.
+const STUDENT_ESTABLISHING = new Set(['claim', 'register']);
+const PARENT_ACTIONS = new Set(['parent_link', 'parent_overview']);
 
 export async function studentAccountRequest(action: string, data: unknown = {}) {
-  const session = ESTABLISHING_ACTIONS.has(action)
+  const session = STUDENT_ESTABLISHING.has(action)
     ? await startStudentSession()
-    : await ensureStudentSession();
+    : PARENT_ACTIONS.has(action)
+      ? await ensureAnonymousSession()
+      : await ensureStudentSession();
   const r = await fetch('/api/student-account', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
