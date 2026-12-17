@@ -1,0 +1,1274 @@
+import { createClient } from '@supabase/supabase-js';
+
+import { estimateCostUsd, recordUsage } from './_guard.js';
+import { buildLessonExcerpt } from './_lessonSource.js';
+import { layoutTriangleFurniture } from './_boardLayout.js';
+import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
+import { createHash, randomBytes } from 'crypto';
+
+// The demo has to open for him on a preview link, with no admin sign-in and no
+// new provider spend. Audio is served from the same cache the tutor already
+// fills; a stranger's visit can only replay a line that was spoken before.
+function cacheKey(text: string) {
+  return createHash('sha256').update(`${TTS_MODEL}|${VOICE}|${text.trim()}`).digest('hex');
+}
+
+async function readCachedSpeech(text: string): Promise<string | null> {
+  try {
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) return null;
+    const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data } = await client
+      .from('tts_audio_cache')
+      .select('audio_base64')
+      .eq('id', cacheKey(text))
+      .maybeSingle();
+    return typeof data?.audio_base64 === 'string' && data.audio_base64 ? data.audio_base64 : null;
+  } catch {
+    return null;
+  }
+}
+
+
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+// The lesson name is a title, not the lesson. The real content is the row the
+// admin already entered for that grade, term and subject; if it is not there we
+// say so instead of inventing a curriculum.
+async function findCurriculumLesson(topic: string, stage: string, term: string) {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return { found: false as const, reason: 'server-env' };
+  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+
+  const normalise = (text: string) =>
+    text
+      .replace(/[\u064B-\u0652\u0670]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const { data: exact } = await db
+    .from('curriculum_lessons')
+    .select('id, name_ar, content, source_text, unit_id')
+    .ilike('name_ar', `%${topic}%`)
+    .limit(8);
+  let rows = exact || [];
+  if (rows.length === 0) {
+    // The admin types «أنا مميز» and the curriculum row says «انا مميز»: the
+    // difference is a hamza, and a lesson must not be refused over spelling.
+    const wanted = normalise(topic);
+    const { data: pool } = await db
+      .from('curriculum_lessons')
+      .select('id, name_ar, content, source_text, unit_id')
+      .limit(400);
+    rows = (pool || []).filter(row => normalise(String(row.name_ar || '')).includes(wanted));
+  }
+  if (rows.length === 0) return { found: false as const, reason: 'no-row' };
+
+  const candidates: Array<{ content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
+  for (const row of rows) {
+    // The pasted lesson text is what the teacher actually wrote the lesson in;
+    // the structured sections are the fallback for lessons that only have those.
+    const content = String(row.source_text || row.content || '').trim();
+    if (!content) continue;
+    const { data: unit } = await db
+      .from('curriculum_units')
+      .select('name_ar, term, subject_id')
+      .eq('id', row.unit_id)
+      .maybeSingle();
+    let subject = '';
+    let grade = '';
+    if (unit?.subject_id) {
+      const { data: subjectRow } = await db
+        .from('curriculum_grade_subjects')
+        .select('subject_name_ar, grade')
+        .eq('id', unit.subject_id)
+        .maybeSingle();
+      subject = String(subjectRow?.subject_name_ar || '');
+      if (subjectRow?.grade) {
+        const { data: gradeRow } = await db
+          .from('curriculum_grades')
+          .select('grade_name_ar')
+          .eq('grade_code', subjectRow.grade)
+          .maybeSingle();
+        grade = String(gradeRow?.grade_name_ar || '');
+      }
+    }
+    candidates.push({
+      // A pasted lesson can be thousands of words; the board only needs the part
+      // that matters for the topic it was asked to draw.
+      content: buildLessonExcerpt({ text: content, question: topic }).excerpt,
+      unit: String(unit?.name_ar || ''),
+      subject,
+      grade,
+      term: String(unit?.term || ''),
+      name: String(row.name_ar || row.name || topic),
+    });
+  }
+  if (candidates.length === 0) return { found: false as const, reason: 'no-content' };
+
+  const termWord = /ثاني|second|2/i.test(term) ? 'second' : 'first';
+  const scored = candidates
+    .map(candidate => {
+      let score = 0;
+      if (stage && candidate.grade.includes(stage.replace('الصف ', '').replace(' الابتدائي', ''))) score += 2;
+      if (stage && (candidate.grade.includes('الابتدائي') === stage.includes('الابتدائي'))) score += 1;
+      if (candidate.term === termWord) score += 2;
+      return { candidate, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return { found: true as const, best: scored[0].candidate };
+}
+
+const CHAT_MODEL = 'openai/gpt-oss-120b';
+
+type Stroke = {
+  kind: 'line' | 'text' | 'circle' | 'rect' | 'arrow' | 'math' | 'mathline' | 'notes';
+  id?: string;
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  x?: number;
+  y?: number;
+  r?: number;
+  w?: number;
+  h?: number;
+  text?: string;
+  size?: number;
+  color?: string;
+  // Maths blocks: the model supplies the expression, the layout supplies x/y/w/h.
+  nodes?: import('./_boardMath.js').MathNode[];
+  lines?: import('./_boardMath.js').MathLine[];
+  emphasis?: 'new' | 'changed' | 'faded';
+  delayMs?: number;
+  durationMs?: number;
+};
+
+type Segment = { say: string; shapes: Stroke[] };
+
+const ALLOWED: Stroke['kind'][] = ['line', 'text', 'circle', 'rect', 'arrow', 'math', 'mathline', 'notes'];
+
+function sendError(res: VercelResponse, status: number, message: string) {
+  return res.status(status).json({ error: message });
+}
+
+function adminEmails(): string[] {
+  return (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map(email => email.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+async function requireAdmin(req: VercelRequest, res: VercelResponse) {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+
+  if (!url || !anonKey) {
+    sendError(res, 500, 'إعدادات الخادم ناقصة.');
+    return null;
+  }
+
+  const header = req.headers.authorization;
+  const token =
+    typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+
+  if (!token) {
+    sendError(res, 401, 'سجّل دخول الإدارة الأول.');
+    return null;
+  }
+
+  const client = createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data, error } = await client.auth.getUser(token);
+
+  if (error || !data.user) {
+    sendError(res, 401, 'الجلسة انتهت. سجّل دخول تاني.');
+    return null;
+  }
+
+  const email = String(data.user.email || '').toLowerCase();
+  const allowed = adminEmails();
+
+  if (!allowed.includes(email)) {
+    sendError(res, 403, 'الحساب ده مش من إدارة النظام.');
+    return null;
+  }
+
+  return { email };
+}
+
+// The same question as requireAdmin, asked quietly: no session or a session
+// that is not an admin answers null instead of an error. Used where a visitor
+// may or may not be signed in, such as opening a lesson link.
+async function peekAdmin(req: VercelRequest): Promise<{ email: string } | null> {
+  const header = req.headers.authorization;
+  const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) return null;
+
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) return null;
+
+  try {
+    const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data } = await client.auth.getUser(token);
+    const email = String(data?.user?.email || '').toLowerCase();
+    return adminEmails().includes(email) ? { email } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Every number the model sends is clamped into the board it will be drawn on,
+// so a wild coordinate can never push a stroke off the visible sheet.
+function clamp(value: unknown, min: number, max: number, fallback: number) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(Math.max(number, min), max);
+}
+
+// The model sometimes writes a stroke as a call string, "circle(200,1200,5)",
+// instead of an object. Same shape, different spelling: read it rather than
+// throw the whole segment away.
+function parseStrokeCall(raw: string): Record<string, unknown> | null {
+  const match = raw.trim().match(/^([a-z]+)\s*\(([^)]*)\)$/i);
+  if (!match) return null;
+  const kind = match[1].toLowerCase();
+  const args = match[2].match(/(?:[^,"']|"[^"]*"|'[^']*')+/g)?.map(value => value.trim().replace(/^["']|["']$/g, '')) ?? [];
+  const num = (index: number) => Number(args[index]);
+  if (kind === 'circle') return { kind, x: num(0), y: num(1), r: num(2) };
+  if (kind === 'line' || kind === 'arrow') return { kind, x1: num(0), y1: num(1), x2: num(2), y2: num(3) };
+  if (kind === 'rect') return { kind, x: num(0), y: num(1), w: num(2), h: num(3) };
+  if (kind === 'text') return { kind, x: num(0), y: num(1), text: args[2] ?? '', size: num(3) };
+  return null;
+}
+
+function cleanStroke(raw: unknown): Stroke | null {
+  const item = (typeof raw === 'string' ? parseStrokeCall(raw) : raw || {}) as Record<string, unknown>;
+  const kind = String(item.kind || '').toLowerCase() as Stroke['kind'];
+
+  if (!ALLOWED.includes(kind)) return null;
+
+  const color = typeof item.color === 'string' && item.color.startsWith('#') ? item.color : undefined;
+
+  // Blocks go through their own sanitizer: no coordinate the model chose for a
+  // maths or notes block ever reaches the board, only the content.
+  if (isBoardBlock(item)) {
+    const block = cleanMathBlock(item);
+    return block ? (block as unknown as Stroke) : null;
+  }
+
+  // Timing and emphasis belong to every drawn stroke: they are what turns a
+  // redrawn board into a derivation the eye can follow.
+  const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 40) : undefined;
+  const emphasis =
+    item.emphasis === 'changed' || item.emphasis === 'faded' || item.emphasis === 'new'
+      ? (item.emphasis as Stroke['emphasis'])
+      : undefined;
+  const delayMs = Number.isFinite(Number(item.delayMs)) ? Math.max(0, Number(item.delayMs)) : undefined;
+  const durationMs = Number.isFinite(Number(item.durationMs))
+    ? Math.min(Math.max(Number(item.durationMs), 120), 4000)
+    : undefined;
+  const part = Number((item as Record<string, unknown>).part);
+  const partTitle = String((item as Record<string, unknown>).partTitle ?? '').slice(0, 80);
+  const timing = { id, emphasis, delayMs, durationMs, ...(Number.isFinite(part) && part > 0 ? { part } : {}), ...(partTitle ? { partTitle } : {}) };
+
+  if (kind === 'text') {
+    const text = String(item.text ?? '').trim().slice(0, 80);
+    if (!text) return null;
+    return {
+      kind,
+      text,
+      x: clamp(item.x, 0, 1000, 60),
+      y: clamp(item.y, 0, 1400, 60),
+      size: clamp(item.size, 16, 64, 34),
+      color,
+      ...timing,
+    };
+  }
+
+  if (kind === 'circle') {
+    return {
+      kind,
+      x: clamp(item.x, 0, 1000, 500),
+      y: clamp(item.y, 0, 1400, 500),
+      r: clamp(item.r, 4, 400, 30),
+      color,
+      ...timing,
+    };
+  }
+
+  if (kind === 'rect') {
+    return {
+      kind,
+      x: clamp(item.x, 0, 1000, 400),
+      y: clamp(item.y, 0, 1400, 400),
+      w: clamp(item.w, 20, 900, 200),
+      h: clamp(item.h, 20, 900, 120),
+      color,
+      ...timing,
+    };
+  }
+
+  return {
+    kind,
+    x1: clamp(item.x1, 0, 1000, 100),
+    y1: clamp(item.y1, 0, 1400, 100),
+    x2: clamp(item.x2, 0, 1000, 400),
+    y2: clamp(item.y2, 0, 1400, 400),
+    color,
+    ...timing,
+  };
+}
+
+function cleanSegments(raw: unknown): Segment[] {
+  if (!Array.isArray(raw)) return [];
+
+  return raw
+    .map(item => {
+      const segment = (item || {}) as Record<string, unknown>;
+      const say = String(segment.say ?? '').trim().slice(0, 900);
+      const rawShapes: unknown[] = Array.isArray(segment.shapes) ? [...segment.shapes] : [];
+
+      // The model sometimes hangs the maths block off the segment itself,
+      // "math": {...}, instead of putting it in shapes. It is the same
+      // structured block, so it is read from there rather than lost.
+      for (const key of ['math', 'mathline'] as const) {
+        const loose = segment[key];
+        if (loose && typeof loose === 'object' && !rawShapes.some(shape => {
+          const s = shape as Record<string, unknown> | null;
+          return s && s.kind === key;
+        })) {
+          rawShapes.push({ ...(loose as Record<string, unknown>), kind: key });
+        }
+      }
+
+      const shapes = rawShapes.map(cleanStroke).filter((shape): shape is Stroke => Boolean(shape)).slice(0, 8);
+
+      if (!say) return null;
+
+      const part = Number(segment.part);
+      const partTitle = String(segment.partTitle ?? '').trim().slice(0, 80);
+      return {
+        say,
+        shapes,
+        ...(Number.isFinite(part) && part > 0 ? { part } : {}),
+        ...(partTitle ? { partTitle } : {}),
+      };
+    })
+    .filter((segment): segment is Segment => Boolean(segment))
+    .slice(0, 26);
+}
+
+// The fixed triangle the demo falls back to when the model returns something
+// the board cannot draw. Written as a teacher draws it: one stroke per breath.
+const TRIANGLE: { title: string; segments: Segment[] } = {
+  title: 'المثلث — من أول ضلع لآخر ضلع',
+  segments: [
+    { say: 'تعالى نرسم مثلث. أول حاجة بنحدد الرأس اللي فوق، ونسميه أ.', shapes: [
+      { kind: 'circle', x: 500, y: 210, r: 10, color: '#1f2937' },
+      { kind: 'text', x: 545, y: 222, text: 'أ', size: 40, color: '#1f2937' },
+    ] },
+    { say: 'من أ ننزل بضلع مايل على الشمال، لحد النقطة ب. ده أول ضلع.', shapes: [
+      { kind: 'line', x1: 500, y1: 210, x2: 250, y2: 720, color: '#1f2937' },
+      { kind: 'circle', x: 250, y: 720, r: 10, color: '#1f2937' },
+      { kind: 'text', x: 195, y: 780, text: 'ب', size: 40, color: '#1f2937' },
+    ] },
+    { say: 'ومن ب نمشي أفقي على اليمين، لحد النقطة ج. ده الضلع التاني.', shapes: [
+      { kind: 'line', x1: 250, y1: 720, x2: 760, y2: 720, color: '#1f2937' },
+      { kind: 'circle', x: 760, y: 720, r: 10, color: '#1f2937' },
+      { kind: 'text', x: 815, y: 780, text: 'ج', size: 40, color: '#1f2937' },
+    ] },
+    { say: 'ونقفل الشكل بضلع راجع من ج لفوق عند أ. كده المثلث اتقفل.', shapes: [
+      { kind: 'line', x1: 760, y1: 720, x2: 500, y2: 210, color: '#1f2937' },
+    ] },
+    { say: 'بقى عندنا تلات أضلاع: أ ب، و ب ج، و ج أ. وتلات رؤوس: أ و ب و ج.', shapes: [
+      { kind: 'text', x: 235, y: 880, text: 'أ ب', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 235, y: 940, text: 'ب ج', size: 34, color: '#1a3f8f' },
+      { kind: 'text', x: 235, y: 1000, text: 'ج أ', size: 34, color: '#1a3f8f' },
+    ] },
+    { say: 'وكل مثلث مجموع زواياه الداخلية مية وتمانين درجة، مهما كان شكله.', shapes: [
+      { kind: 'text', x: 300, y: 1110, text: 'مجموع الزوايا = ١٨٠°', size: 34, color: '#8a6d00' },
+    ] },
+    { say: 'لو الضلعين أ ب و ج أ طلعوا متساويين في الطول، يبقى ده مثلث متساوي الساقين.', shapes: [
+      { kind: 'line', x1: 460, y1: 640, x2: 520, y2: 620, color: '#0f766e' },
+      { kind: 'line', x1: 545, y1: 640, x2: 605, y2: 620, color: '#0f766e' },
+    ] },
+  ],
+};
+
+
+
+// Fractions and powers are cases the schema can express only one way, so the
+// answer has to use them: a circle-and-arrow sketch of a fraction is not a
+// fraction, and it is refused rather than rendered.
+function missingNotation(topic: string, segments: Segment[]): string {
+  const wantsFraction = /كسر|كسور|fraction/i.test(topic);
+  const wantsPower = /أس|اسس|قوى|power|exponent/i.test(topic);
+  const wantsEquation = /معادل|equation/i.test(topic);
+
+  // A lesson that is not maths is written, not drawn. If the topic carries no
+  // maths at all, the board has to carry notes blocks with the lesson's own
+  // content; a triangle with the lesson's name stuck at the end is refused.
+  const isMathsTopic =
+    /رياض|معادل|كسر|كسور|أس|اسس|قوى|جمع|طرح|ضرب|قسمة|مساحة|محيط|زاوية|زوايا|مثلث|مستطيل|مربع|دائرة|هندسة|عدد|أعداد|اعداد|نسبة|نسب|تقريب|طرح|graph|equation|fraction|power|geometry/i.test(
+      topic,
+    ) || /[0-9٠-٩]/.test(topic);
+
+  if (!isMathsTopic) {
+    const hasNotes = segments.some(segment =>
+      segment.shapes.some(shape => String(shape.kind || '') === 'notes'),
+    );
+    if (!hasNotes) return 'the lesson is not maths and the board carries no notes block';
+  }
+
+  // An equation is not four dots with letters next to them. If the topic asks
+  // for one to be solved, the answer has to carry a maths block the layout can
+  // place; a hand-drawn sketch of the steps is refused.
+  if (wantsEquation && !segments.some(segment => segment.shapes.some(shape => shape.kind === 'math' || shape.kind === 'mathline'))) {
+    return 'the topic is an equation and the answer drew no maths block';
+  }
+
+  if (!wantsFraction && !wantsPower) return '';
+
+  const nodes: { t?: string }[] = [];
+  for (const segment of segments) {
+    for (const shape of segment.shapes) {
+      const anyShape = shape as unknown as {
+        nodes?: { t?: string }[];
+        lines?: { left?: { t?: string }[]; right?: { t?: string }[] }[];
+      };
+      if (Array.isArray(anyShape.nodes)) nodes.push(...anyShape.nodes);
+      for (const line of anyShape.lines ?? []) {
+        nodes.push(...(line.left ?? []), ...(line.right ?? []));
+      }
+    }
+  }
+
+  if (wantsFraction && !nodes.some(node => node.t === 'frac')) {
+    return 'the topic is fractions and the answer drew none';
+  }
+  if (wantsPower && !nodes.some(node => node.t === 'sup')) {
+    return 'the topic is powers and the answer drew no power';
+  }
+  return '';
+}
+
+const TTS_MODEL = 'gemini-3.8-flash-tts';
+const VOICE = 'Leda';
+const SAMPLE_RATE = 24000;
+const DELIVERY_STYLE =
+  'A warm, clear Egyptian teacher standing at a board: unhurried, plain words, a small pause before each point that matters, never a newsreader.';
+
+// The same voice the tutor already uses, asked for one segment at a time so the
+// board can start drawing the moment that segment's first word is spoken.
+async function speak(apiKey: string, text: string): Promise<string | null> {
+  try {
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
+      body: JSON.stringify({
+        model: TTS_MODEL,
+        input: [
+          {
+            type: 'user_input',
+            content: [
+              { type: 'text', text: text.trim(), annotations: [{ type: 'speech_metadata', style: DELIVERY_STYLE }] },
+            ],
+          },
+        ],
+        response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: SAMPLE_RATE },
+        generation_config: { speech_config: [{ voice: VOICE }] },
+        stream: true,
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      // The provider's own words, not just its status: a quota stop and a
+      // rejected line look identical from the outside otherwise.
+      const detail = await response.text().catch(() => '');
+      console.error('board tts failed', response.status, detail.slice(0, 500));
+      return null;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const chunks: Buffer[] = [];
+    let pending = '';
+
+    const handle = (block: string) => {
+      const lines = block
+        .split(/\r?\n/)
+        .filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).trim());
+
+      if (lines.length === 0) return;
+
+      const payload = lines.join('\n');
+      if (!payload || payload === '[DONE]') return;
+
+      try {
+        const event = JSON.parse(payload);
+        const delta = event?.delta;
+        if (delta?.type === 'audio' && typeof delta.data === 'string') {
+          const bytes = Buffer.from(delta.data, 'base64');
+          if (bytes.length > 0) chunks.push(bytes);
+        }
+      } catch {
+        // A partial event is dropped, never fatal: the next block parses whole.
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      pending = pending.replace(/\r\n/g, '\n');
+      let separator = pending.indexOf('\n\n');
+      while (separator !== -1) {
+        handle(pending.slice(0, separator));
+        pending = pending.slice(separator + 2);
+        separator = pending.indexOf('\n\n');
+      }
+    }
+
+    if (pending.trim()) handle(pending);
+
+    if (chunks.length === 0) {
+      console.error('board tts returned no audio', text.slice(0, 80));
+      return null;
+    }
+
+    return Buffer.concat(chunks).toString('base64');
+  } catch (error) {
+    console.error('board tts error', error);
+    return null;
+  }
+}
+
+function serviceDb() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
+
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string };
+
+  // A student opening the single-use link: the lesson is consumed here, and a
+  // second open sends them to the main site instead of an error page.
+  if (body.entry) {
+    const entryToken = String(body.entry).trim();
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
+
+    const { data: row } = await db.from('trial_lessons').select('*').eq('entry_token', entryToken).maybeSingle();
+    const content = (row?.content || null) as {
+      kind?: string;
+      title?: string;
+      segments?: Segment[];
+      audio?: (string | null)[];
+      sampleRate?: number;
+      voice?: string;
+      session_key?: string;
+    } | null;
+
+    if (!row || content?.kind !== 'board' || !content.segments) {
+      return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
+    }
+
+    // An admin opening the link is reviewing, not attending: he sees the
+    // lesson and the link stays unspent, first open or tenth. Only a real
+    // student open spends it.
+    const viewer = await peekAdmin(req);
+    if (viewer) {
+      const adminAudio = content.audio || [];
+      return res.status(200).json({
+        title: content.title || '',
+        segments: applyBoardHygiene(layoutTriangleFurniture(content.segments)),
+        audio: adminAudio,
+        sampleRate: content.sampleRate || SAMPLE_RATE,
+        voice: content.voice || VOICE,
+        source: 'model',
+        model: String(row.model || CHAT_MODEL),
+        silent: content.segments
+          .map((segment, index) => (adminAudio[index] ? null : index + 1))
+          .filter((value): value is number => value !== null),
+        owner: true,
+      });
+    }
+
+    // A refresh in the same browser must not kill the lesson: the first open
+    // hands out a resume key, and only that key can read the lesson again.
+    if (row.used_at || row.status === 'used' || row.status === 'active') {
+      const resumeKey = String(body.session || '');
+
+      if (resumeKey && content.session_key && resumeKey === content.session_key) {
+        const resumeAudio = content.audio || [];
+        return res.status(200).json({
+          title: content.title || '',
+          segments: applyBoardHygiene(layoutTriangleFurniture(content.segments)),
+          audio: resumeAudio,
+          sampleRate: content.sampleRate || SAMPLE_RATE,
+          voice: content.voice || VOICE,
+          source: 'model',
+          model: String(row.model || CHAT_MODEL),
+          silent: content.segments
+            .map((segment, index) => (resumeAudio[index] ? null : index + 1))
+            .filter((value): value is number => value !== null),
+          resumed: true,
+        });
+      }
+
+      return res.status(410).json({ error: 'اللينك اتفتح خلاص.', redirect: '/' });
+    }
+
+    const sessionKey = randomBytes(16).toString('hex');
+
+    const { data: claimed } = await db
+      .from('trial_lessons')
+      .update({
+        status: 'active',
+        used_at: new Date().toISOString(),
+        content: { ...content, session_key: sessionKey },
+      })
+      .eq('id', row.id)
+      .is('used_at', null)
+      .select('id');
+
+    if (!claimed || claimed.length === 0) {
+      return res.status(410).json({ error: 'اللينك اتفتح خلاص.', redirect: '/' });
+    }
+
+    const audio = content.audio || [];
+    const silent = content.segments
+      .map((segment, index) => (audio[index] ? null : index + 1))
+      .filter((value): value is number => value !== null);
+
+    return res.status(200).json({
+      title: content.title || '',
+      segments: applyBoardHygiene(layoutTriangleFurniture(content.segments)),
+      audio,
+      sampleRate: content.sampleRate || SAMPLE_RATE,
+      voice: content.voice || VOICE,
+      source: 'model',
+      model: String(row.model || CHAT_MODEL),
+      silent,
+      once: true,
+      session: sessionKey,
+    });
+  }
+
+  // Deleting a synthetic test lesson is an admin action, done through the app
+  // so nobody has to open the shared database by hand.
+  if (body.cleanup) {
+    const who = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!who) return;
+
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أمسح الدرس.');
+
+    const token = String(body.cleanup).trim();
+    const { data: removed } = await db.from('trial_lessons').delete().eq('entry_token', token).select('id');
+
+    return res.status(200).json({ deleted: (removed || []).length });
+  }
+
+  // The board asks who is asking before it decides what to show: an admin gets
+  // the entry step, a stranger gets the fixed demo.
+  if (body.probe) {
+    const who = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!who) return;
+    return res.status(200).json({ admin: true, email: who.email });
+  }
+
+  const students = Array.isArray(body.students)
+    ? body.students.map(value => String(value)).filter(Boolean).slice(0, 12)
+    : [];
+
+  const audienceCount = Math.min(40, Math.max(1, Math.round(Number(body.students_count) || students.length || 1)));
+  const audienceNote = String(body.audience || '').slice(0, 200);
+
+  const topic = String(body.topic || 'المثلث').slice(0, 120);
+  const stageHint = String(body.stage || '').slice(0, 80);
+  const termHint = String(body.term || 'term1').slice(0, 20);
+  const subjectHint = String(body.subject || '').slice(0, 80);
+  const curriculumHint = String(body.curriculum || '').slice(0, 120);
+  const isTriangleTopic = /مثلث|triangle/i.test(topic);
+
+  // The triangle demo opens for anyone on the preview: it replays cached
+  // speech only. Any other topic needs the admin session, because it spends
+  // tokens the moment it is asked for.
+  let admin: { email: string } | null = null;
+
+  if (isTriangleTopic) {
+    const header = req.headers.authorization;
+    const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (token) admin = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!admin && res.headersSent) return;
+  } else {
+    admin = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!admin) return;
+  }
+  const apiKey = process.env.GROQ_API_KEY;
+
+  if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
+
+  // The lesson must come from the curriculum the admin already entered. A title
+  // alone is not content, and inventing a curriculum is the worst thing this
+  // product could do.
+  const pastedContent = String(body.lesson_content || '').trim().slice(0, 6000);
+  const lessonLink = String(body.lesson_url || '').trim().slice(0, 500);
+  let linkedText = '';
+  if (!pastedContent && /^https?:\/\//i.test(lessonLink)) {
+    try {
+      const page = await fetch(lessonLink, { headers: { 'User-Agent': 'primer-lesson-bot' } });
+      const html = await page.text();
+      linkedText = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 6000);
+    } catch {
+      linkedText = '';
+    }
+  }
+  const grounding = body.action === 'reissue'
+    ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+    : pastedContent || linkedText
+    ? { found: true as const, best: { content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
+    : isTriangleTopic && !admin
+      ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+      : await findCurriculumLesson(topic, stageHint, termHint);
+  if (!grounding.found && body.action !== 'reissue') {
+    return res.status(422).json({
+      error: 'مش عارف محتوى الدرس ده. حط نص الدرس أو لينك ليه في فورم الترايل (أو ضيفه في المنهج المسجل — curriculum_lessons). مش هولّد درس من عنوان بس.',
+      detail: grounding.reason,
+      topic,
+      stage: stageHint,
+    });
+  }
+  const curriculumBlock = grounding.best.content
+    ? `المحتوى الحقيقي للدرس من المنهج المسجل (ده مصدر الحقيقة الوحيد): ${grounding.best.content} | المادة: ${subjectHint || grounding.best.subject || 'غير محددة'} | الصف: ${stageHint || grounding.best.grade || 'غير محدد'} | الترم: ${termHint} | الوحدة: ${grounding.best.unit || 'غير محددة'} | المنهج: ${curriculumHint || 'غير محدد'}`
+    : '';
+
+  const prompt = [
+    'أنت مدرّس مصري قدام سبورة، بتشرح الدرس المطلوب بالمنهج والسياق اللي تحت، وبتكتب على السبورة وهو بيتكلم.',
+    `الدرس المطلوب: ${topic}.`,
+    audienceCount > 5
+      ? `الجمهور: ${audienceCount} طالب — إنت واقف قدام فصل وأولياء أمور. ابدأ بنظرة عامة سريعة، وبعدين ادخل في التفاصيل، وخلّي كل جملة مفهومة من آخر الصف.`
+      : audienceCount > 1
+        ? `الجمهور: ${audienceCount} طلاب في مجموعة. خاطبهم بصيغة الجمع، وخلّي السبورة مفهومة لكل واحد فيهم.`
+        : 'الجمهور: طالب واحد. خاطبه بصيغة المفرد.',
+    audienceNote ? `المنهج والسياق: ${audienceNote}.` : '',
+    curriculumBlock,
+    curriculumBlock
+      ? 'قاعدة صارمة: اشرح محتوى الدرس المسجل فوق بالتحديد — الحروف والقصة والأمثلة اللي فيه. ممنوع تتكلم عن عنوان الدرس كفكرة عامة، وممنوع تألّف محتوى منهج من عندك. لو المحتوى المسجل ناقص، اشرح اللي فيه وابنِ عليه أمثلة من نفس المادة والصف.'
+      : '',
+    'رجّع JSON بالشكل ده بالظبط:',
+    '{"title":"عنوان الدرس","segments":[{"say":"فقرة كاملة بالعامية المصرية","shapes":[...]}]}',
+    'شكل الدرس — ده الأهم:',
+    '- الدرس حصة كاملة، مش عنوان. من ١٦ لـ ٢٠ segment بالترتيب، مقسومة ٣ أجزاء.',
+    '- كل جزء ٦ لـ ٧ segments وكل segment فيه "part" (١ أو ٢ أو ٣) و"partTitle" (عنوان الجزء بالعربي). كل جزء بيغطي فكرة كاملة من الدرس في ٥ لـ ٧ دقايق كلام.',
+    '- آخر segment في كل جزء يلخّص الجزء في سطرين قبل ما تبدأ اللي بعده.',
+    '- كل segment فقرة شرح كاملة: من ٦ لـ ٨ جمل (١٠٠ لـ ١٤٠ كلمة)، عن محتوى الدرس نفسه من المنهج والمرحلة اللي فوق.',
+    '- كل segment لازم يكتب على السبورة حاجة مفيدة من محتوى الفقرة: بلوك notes من ٤ لـ ٦ سطور في الدرس اللي مش رياضيات، أو math/mathline في الرياضيات. ممنوع segment من غير بلوك على السبورة.',
+    '- الترتيب: أول segment يفتح الدرس ويقول إحنا هنفهم إيه النهاردة من غير ما يسأل الطالب حاجة. بعده فقرات الشرح واحد ورا التاني، كل فقرة تبني على اللي قبلها. آخر segment أو اتنين تلخيص وأسئلة تقييم.',
+    '- ممنوع أي segment في وسط الشرح يبدأ بسؤال للطالب أو يقول «عايز تبقى مميز في إيه؟» أو أي سؤال افتتاحي. الأسئلة في الآخر بس، كتقييم.',
+    '- ممنوع جمل عامة زي «النهاردة هنتكلم عن أهمية الدرس» — كل جملة لازم فيها معلومة من الدرس: تعريف، مثال، خطوة، أو غلطة شائعة.',
+    'قواعد الرسم:',
+    '- لوحة إحداثيات عرضها ١٠٠٠ وارتفاعها ١٤٠٠، نقطة الأصل فوق على الشمال.',
+    '- الأنواع المسموحة بس: line (x1,y1,x2,y2) و text (x,y,text,size) و circle (x,y,r) و rect (x,y,w,h) و arrow (x1,y1,x2,y2).',
+    '- كل segment فيه ضربة أو اتنين بالكتير، بالترتيب اللي المدرس بيرسم بيه فعلاً: النقطة الأول، وبعدين الضلع، وبعدين اللي بعده.',
+    'مثال segment واحد صح (shapes جواه objects، مش نصوص):',
+    '{"say":"هبدأ بنقطة أ فوق","shapes":[{"kind":"circle","x":500,"y":200,"r":10},{"kind":"text","x":540,"y":212,"text":"أ","size":36}]}',
+    'ممنوع تكتب الشكل كنص زي "circle(200,1200,5)" أو "line(1,2,3,4)". كل شكل لازم يكون object فيه kind والمفاتيح بتاعته.',
+    '- ممنوع ترسم الشكل النهائي مرة واحدة. ممنوع segment من غير shapes إلا لو بتتكلم بس.',
+    'قواعد الدرس اللي مش رياضيات (لغة عربية، دين، علوم، أي مادة تانية):',
+    '- الدرس بيتكتب على السبورة كلام منظم في بلوك notes، والمحرك هو اللي بيحط السطور تحت بعض في عمود.',
+    '{"kind":"notes","text":["العنوان أو الفكرة الأولى","نقطة تانية من الدرس نفسه","نقطة تالتة"]}',
+    '- ٤ لـ ٦ سطور في البلوك، وكل سطر معلومة من محتوى الدرس الحقيقي (تعريف، مثال، خطوة، غلطة شايعة) — مش سطر واحد.',
+    '- ممنوع ترسم مثلث أو نقط أو أضلاع أو أسهم في درس مش رياضيات. ممنوع تحط إحداثيات. ممنوع تكتب كلام الدرس كشكل text بإحداثيات.',
+    '- ممنوع تحشر كلمة الدرس كسطر أخير في درس مرسوم؛ الدرس كله لازم يبقى notes في الدرس غير الرياضي.',
+    'قواعد الرياضيات (المعادلات والكسور والأسس) — للدروس الرياضية بس:',
+    '- ممنوع تكتب معادلة كشكل text، وممنوع تحسب مكان المعادلة بإحداثيات. المعادلة بتتكتب بلوك math أو mathline والمحرك هو اللي بيحطها في عمود تحت بعض.',
+    '- math: تعبير واحد. mathline: أكتر من سطر متحاذي على علامة يساوي.',
+    '{"kind":"math","nodes":[{"t":"text","v":"٢س"},{"t":"op","v":"+"},{"t":"text","v":"٥"},{"t":"op","v":"="},{"t":"text","v":"١٣"}]}',
+    '{"kind":"mathline","lines":[{"left":"٢س + ٥","right":"١٣"},{"left":"٢س","right":"٨","changed":true},{"left":"س","right":"٤","changed":true}]}',
+    '- الكسر: {"t":"frac","n":"٥","d":"٢"} — الأس: {"t":"sup","v":"٢"} — الدليل تحت: {"t":"sub","v":"١"}.',
+    '- الكسر ممنوع يتكتب كنص زي «١/٢»، والأس ممنوع يتكتب زي «٢^٣»: الكسر frac node والأس sup node، ومفيش طريقة تانية.',
+    '- مثال كسر كامل: {"kind":"mathline","lines":[{"left":[{"t":"frac","n":"١","d":"٢"},{"t":"op","v":"+"},{"t":"frac","n":"١","d":"٣"}],"right":[{"t":"frac","n":"٥","d":"٦"}],"changed":true}]}',
+    '- مثال أسس: {"kind":"math","nodes":[{"t":"text","v":"٢"},{"t":"sup","v":"٣"},{"t":"op","v":"×"},{"t":"text","v":"٢"},{"t":"sup","v":"٢"},{"t":"op","v":"="},{"t":"text","v":"٢"},{"t":"sup","v":"٥"}]}',
+    '- ممنوع ترسم خطوات المعادلة نقط وحروف أو شرطات: كل خطوة بلوك math أو mathline، والشرطات القصيرة للحكاية الهندسية بس.',
+    '- السطر اللي اتغير بيتعلم changed:true، والمحرك بيحطه تحت اللي قبله ومتحاذي معاه على =. ممنوع تحسب إحداثياته.',
+    '- لو حد بيتشال من الطرفين، علّمه strike:true جوه text node في السطر، وممنوع ترسم خط بنفسك عليه.',
+    '- كل عنصر ممكن ياخد delayMs (من أول الجملة، بالميلي ثانية) و durationMs، و emphasis: "changed" أو "faded".',
+    '- مثال لحل ٢س + ٥ = ١٣ في ٤ جمل: جملة ١ math فيها المعادلة، جملة ٢ mathline فيها سطر المعادلة وسطر بعد طرح ٥، جملة ٣ mathline فيها القسمة على ٢، جملة ٤ math فيها س = ٤ مع emphasis "changed".',
+    '- البلوك بيتحط جوه shapes زي أي شكل تاني، مش مفتاح لوحده في الـ segment. مثال segment كامل: {"say":"نكتب المعادلة","shapes":[{"kind":"math","nodes":[{"t":"text","v":"٢س"},{"t":"op","v":"+"},{"t":"text","v":"٥"},{"t":"op","v":"="},{"t":"text","v":"١٣"}]}]}',
+    '- الكلام يتكلم عن اللي بيترسم في نفس اللحظة، ويقول اسم النقطة أو الضلع اللي بيرسمه.',
+    '- لو هتعلّم على ضلعين إنهم متساويين: ارسم في نفس الـ segment شرطة قصيرة (خط طوله بين ١٥ و ٣٠) على كل ضلع من الضلعين، والكلام في نفس الـ segment يذكر نفس الضلعين بنفس الحروف اللي كتبتها عند النقط (زي «أ ب» و«أ ج»).',
+    '- ممنوع تكتب أسماء النقط أو الضلعين بحروف لاتينية زي AB أو AC. الحروف اللي فوق النقط هي نفسها اللي في الكلام.',
+    '- ممنوع تكتب علامة يساوي «=» كشكل text في وسط الشكل. التساوي بيبان من الشرطة اللي على الضلعين.',
+    '- ١٦ لـ ٢٠ segment في ٣ أجزاء، والأرقام في الكلام بالحروف أو بالعربي.',
+  ].join('\n');
+
+  // A spent link can be replaced without regenerating the lesson: the content
+  // is already paid for, and a reviewer's open must not cost the school its link.
+  if (body.action === 'reissue') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أجدّد اللينك.');
+    const lessonId = String(body.lesson_id || '');
+    const oldToken = String((body as { entry_token?: string }).entry_token || '');
+    const fresh = randomBytes(16).toString('hex');
+    const { data: updated, error: updateError } = await db
+      .from('trial_lessons')
+      .update({ entry_token: fresh, status: 'live', used_at: null })
+      .eq(oldToken ? 'entry_token' : 'id', oldToken || lessonId)
+      .select('id')
+      .maybeSingle();
+    if (updateError || !updated?.id) return res.status(500).json({ error: 'مش قادر أجدّد اللينك.', detail: updateError?.message || 'no-row', lesson_id: lessonId });
+    return res.status(200).json({ link: `/board?t=${fresh}` });
+  }
+
+  // One part per request. The provider's per-minute budget cannot hold a whole
+  // three-part lesson, and a part that arrives is written down before the next
+  // one is asked for, so a cut connection costs one part, not the lesson.
+  if (body.action === 'part') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
+    const partIndex = Math.min(Math.max(Number(body.part_index) || 1, 1), 6);
+    const partPrompt = `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٦ بس: من ٤ لـ ٥ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`;
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: CHAT_MODEL,
+          messages: [{ role: 'user', content: partPrompt }],
+          temperature: 0.4,
+          max_completion_tokens: 3200,
+          response_format: { type: 'json_object' },
+          stream: false,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string };
+      } | null;
+      if (!response.ok) {
+        const message = String(data?.error?.message || '');
+        const wait = Number((message.match(/try again in ([0-9.]+)s/i) || [])[1]);
+        return res.status(response.status === 429 ? 429 : 502).json({
+          error: 'المزوّد مش راضي يرد دلوقتي.',
+          detail: message,
+          retry_after: Number.isFinite(wait) ? Math.ceil(wait) + 2 : 20,
+          part_index: partIndex,
+        });
+      }
+      const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '')) as { segments?: unknown };
+      const cleaned = cleanSegments(parsed.segments).map(segment => ({ ...segment, part: partIndex }));
+      if (cleaned.length === 0) {
+        return res.status(502).json({ error: 'الجزء ده مرجّعش فقرات صالحة.', part_index: partIndex, retry_after: 5 });
+      }
+      const chars = cleaned.reduce((total, segment) => total + segment.say.length, 0);
+      // A part is five to seven minutes of teaching. Anything shorter is the
+      // model stopping early, and asking again costs less than a thin lesson.
+      if (cleaned.length < 3 || chars < 1500) {
+        return res.status(502).json({
+          error: `الجزء ده قصير: ${cleaned.length} فقرة و${chars} حرف. محتاج ٣ فقرات و١٥٠٠ حرف على الأقل.`,
+          part_index: partIndex,
+          retry_after: 3,
+        });
+      }
+      const partTitle = String((cleaned[0] as Record<string, unknown>).partTitle || '');
+      const part = { index: partIndex, title: partTitle, segments: cleaned, chars };
+
+      let lessonId = String(body.lesson_id || '');
+      if (lessonId) {
+        const { data: existing } = await db.from('trial_lessons').select('content').eq('id', lessonId).maybeSingle();
+        const content = (existing?.content || {}) as Record<string, unknown>;
+        const parts = Array.isArray(content.parts) ? (content.parts as unknown[]) : [];
+        const next = parts.filter(item => Number((item as Record<string, unknown>).index) !== partIndex);
+        next.push(part);
+        next.sort((a, b) => Number((a as Record<string, unknown>).index) - Number((b as Record<string, unknown>).index));
+        const { error: updateError } = await db
+          .from('trial_lessons')
+          .update({
+            content: { ...content, kind: 'board-draft', parts: next },
+            tokens_used: Number(data?.usage?.prompt_tokens || 0) + Number(data?.usage?.completion_tokens || 0),
+          })
+          .eq('id', lessonId);
+        if (updateError) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
+      } else {
+        const { data: created, error: insertError } = await db
+          .from('trial_lessons')
+          .insert({
+            curriculum: String(body.curriculum || '').trim() || null,
+            stage: String(body.stage || '').trim() || null,
+            lesson_name: topic,
+            term: ['term1', 'term2', 'full'].includes(String(body.term || '')) ? String(body.term) : 'full',
+            language: body.language === 'en' ? 'en' : 'ar',
+            students_count: audienceCount,
+            prerequisites: [],
+            content: { kind: 'board-draft', parts: [part] },
+            // Not openable while it is being written: no live token, and a state
+            // the reader treats as closed until finish() flips it.
+            entry_token: randomBytes(16).toString('hex'),
+            status: 'failed',
+            model: CHAT_MODEL,
+            tokens_used: Number(data?.usage?.prompt_tokens || 0) + Number(data?.usage?.completion_tokens || 0),
+            cost_usd: estimateCostUsd(Number(data?.usage?.prompt_tokens || 0), Number(data?.usage?.completion_tokens || 0)),
+            created_by: admin.email,
+          })
+          .select('id')
+          .maybeSingle();
+        if (insertError || !created?.id) return sendError(res, 500, 'مش قادر أفتح ملف الدرس.');
+        lessonId = String(created.id);
+      }
+      return res.status(200).json({
+        lesson_id: lessonId,
+        part_index: partIndex,
+        title: partTitle,
+        segments: cleaned.length,
+        chars,
+        promptTokens: Number(data?.usage?.prompt_tokens || 0),
+        completionTokens: Number(data?.usage?.completion_tokens || 0),
+      });
+    } catch (error) {
+      return res.status(502).json({
+        error: 'الجزء ده فشل.',
+        detail: error instanceof Error ? error.message : String(error),
+        part_index: partIndex,
+        retry_after: 10,
+      });
+    }
+  }
+
+  let segments: Segment[] = [];
+  let title = TRIANGLE.title;
+  let source: 'model' | 'fallback' = 'fallback';
+  let generationError = '';
+  let shapeSample = '';
+  let model = CHAT_MODEL;
+  let promptTokens = 0;
+  let completionTokens = 0;
+
+  // One retry: the model occasionally answers with a script that never draws.
+  // A second attempt costs a chat call, and a board lesson that is really
+  // generated is worth that. It is not a loop that hammers the provider.
+  for (let attempt = 1; attempt <= 2 && segments.length === 0; attempt += 1) {
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: CHAT_MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.4,
+        max_completion_tokens: 9000,
+        response_format: { type: 'json_object' },
+        stream: false,
+      }),
+    });
+
+    const data = (await response.json().catch(() => null)) as {
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      model?: string;
+      error?: { message?: string };
+    } | null;
+
+    if (!response.ok) throw new Error(data?.error?.message || 'الموديل مش راضي يرد.');
+
+    promptTokens = Number(data?.usage?.prompt_tokens) || 0;
+    completionTokens = Number(data?.usage?.completion_tokens) || 0;
+    model = String(data?.model || CHAT_MODEL);
+
+    const text = String(data?.choices?.[0]?.message?.content || '');
+    const finishReason = String(data?.choices?.[0]?.finish_reason || '');
+    if (finishReason && finishReason !== 'stop') {
+      // A cut-off answer is not a bad schema: it is a budget that ran out, and
+      // the provider's own validator reports it as invalid JSON.
+      generationError = `attempt ${attempt}: the model stopped at ${finishReason} after ${text.length} characters`;
+      shapeSample = text.slice(-160);
+      continue;
+    }
+    const parsed = JSON.parse(text) as { title?: string; segments?: unknown };
+    const cleaned = cleanSegments(parsed.segments);
+    const drawn = cleaned.filter(segment => segment.shapes.length > 0);
+
+    // A script that talks but never draws is not a board lesson, neither is a
+    // fractions or powers answer that avoided the one node it had to use, and
+    // nothing that adds up wrong is allowed onto a board at all.
+    const notationGap = missingNotation(topic, cleaned);
+    const arithmetic = notationGap ? { ok: true as const } : checkArithmetic(cleaned);
+    const arithmeticGap = arithmetic.ok ? '' : `the arithmetic is wrong: ${arithmetic.reason}`;
+
+    const spoken = cleaned.reduce((total, segment) => total + segment.say.length, 0);
+    const parts = new Set(cleaned.map(segment => (segment as Record<string, unknown>).part).filter(Boolean));
+    const longEnough = cleaned.length >= 14 && spoken >= 9000 && parts.size >= 3;
+    if (drawn.length >= 14 && longEnough && !notationGap && !arithmeticGap) {
+      segments = cleaned;
+      title = String(parsed.title || TRIANGLE.title).slice(0, 80);
+      source = 'model';
+    } else {
+      generationError = notationGap
+        ? `attempt ${attempt}: ${notationGap}`
+        : arithmeticGap
+          ? `attempt ${attempt}: ${arithmeticGap}`
+          : `attempt ${attempt}: the model answered ${cleaned.length} segments in ${parts.size} parts (${drawn.length} drawing, ${spoken} characters of speech), which is not a full lesson`;
+      shapeSample = text.slice(0, 160);
+    }
+  } catch (error) {
+    generationError = `attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}`;
+    console.error('board-lesson generation failed', error);
+  }
+  }
+
+  if (body.action === 'finish') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أقرأ الدرس.');
+    const lessonId = String(body.lesson_id || '');
+    const { data: row } = await db.from('trial_lessons').select('content').eq('id', lessonId).maybeSingle();
+    const content = (row?.content || {}) as Record<string, unknown>;
+    const parts = (Array.isArray(content.parts) ? content.parts : []) as Array<Record<string, unknown>>;
+    const assembled = parts.flatMap(part => (Array.isArray(part.segments) ? (part.segments as Segment[]) : []));
+    const spokenChars = assembled.reduce((total, segment) => total + segment.say.length, 0);
+    if (parts.length < 6 || assembled.length < 18 || spokenChars < 9000) {
+      return res.status(422).json({
+        error: 'الدرس لسه مش كامل: محتاج ٦ أجزاء على الأقل ومجموع كلام أكبر.',
+        parts: parts.length,
+        segments: assembled.length,
+        chars: spokenChars,
+      });
+    }
+    segments = assembled;
+    title = topic.slice(0, 80);
+    source = 'model';
+    await db.from('trial_lessons').delete().eq('id', lessonId);
+  }
+
+  // The provider's per-minute token budget cannot hold a whole three-part
+  // lesson in one answer, so when the single call comes back short each part is
+  // asked for on its own, with a pause between them. Only the joined result,
+  // checked as a whole, may reach the board.
+  if (segments.length === 0 && !isTriangleTopic && curriculumBlock) {
+    const partSegments: Segment[] = [];
+    for (let partIndex = 1; partIndex <= 3; partIndex += 1) {
+      if (partIndex > 1) await new Promise(resolve => setTimeout(resolve, 14000));
+      try {
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: CHAT_MODEL,
+            messages: [
+              {
+                role: 'user',
+                content: `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٣ بس: من ٥ لـ ٦ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`,
+              },
+            ],
+            temperature: 0.4,
+            max_completion_tokens: 3000,
+            response_format: { type: 'json_object' },
+            stream: false,
+          }),
+        });
+        const data = (await response.json().catch(() => null)) as {
+          choices?: { message?: { content?: string } }[];
+          usage?: { prompt_tokens?: number; completion_tokens?: number };
+          error?: { message?: string };
+        } | null;
+        if (!response.ok) throw new Error(data?.error?.message || 'part failed');
+        promptTokens += Number(data?.usage?.prompt_tokens) || 0;
+        completionTokens += Number(data?.usage?.completion_tokens) || 0;
+        const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '')) as { segments?: unknown };
+        partSegments.push(...cleanSegments(parsed.segments).map(segment => ({ ...segment, part: partIndex })));
+      } catch (error) {
+        generationError = `part ${partIndex}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    const spokenParts = partSegments.reduce((total, segment) => total + segment.say.length, 0);
+    const partCount = new Set(partSegments.map(segment => (segment as Record<string, unknown>).part)).size;
+    if (partSegments.length >= 14 && spokenParts >= 8000 && partCount >= 3) {
+      segments = partSegments;
+      title = topic.slice(0, 80);
+      source = 'model';
+    }
+  }
+
+  // The fixed triangle is only for the demo that opens on a preview link with
+  // no admin and no delivery: it replays cached speech and is never saved as a
+  // lesson. Anything an admin asked for has to be really generated: a fallback
+  // lesson that looks generated is worse than an error, because it is filed,
+  // invoiced and sent to a student as if the model had written it.
+  if (segments.length === 0) {
+    const isTriangle = /مثلث|triangle/i.test(topic);
+    const wantsRealLesson = Boolean(body.deliver) || Boolean(admin);
+
+    if (wantsRealLesson) {
+      return res.status(502).json({
+        error: 'الموديل مرجّعش درس صالح، فمفيش درس اتسجل ومفيش لينك. جرّب تولّد تاني.',
+        detail: generationError || 'empty response',
+        sample: shapeSample || undefined,
+        source: 'failed',
+      });
+    }
+
+    if (!isTriangle) {
+      return res.status(422).json({
+        error: 'السبورة لسه مش بتعرف ترسم الموضوع ده. جرّب موضوع فيه أشكال هندسية أو خطوات.',
+        source: 'refused',
+      });
+    }
+
+    segments = TRIANGLE.segments;
+    title = TRIANGLE.title;
+  }
+
+  // Ticks and side labels are placed from the triangle that was drawn, not from
+  // the coordinates the model guessed for them. Maths blocks are placed in a
+  // column by the layout, never by a coordinate the model chose.
+  segments = applyBoardHygiene(layoutMathFlow(layoutTriangleFurniture(segments)));
+
+  // A dry run answers the drawing question without spending a speech request:
+  // the admin gets the segments the model wrote, laid out exactly as the board
+  // would draw them, and nothing is saved.
+  if (body.dry && admin) {
+    return res.status(200).json({
+      title,
+      segments,
+      source,
+      model,
+      dry: true,
+      promptTokens,
+      completionTokens,
+      cost_usd: estimateCostUsd(promptTokens, completionTokens),
+      detail: generationError || undefined,
+    });
+  }
+
+  const speechKey = process.env.GEMINI_API_KEY;
+  let audio: (string | null)[] = segments.map(() => null);
+
+  // Tonight the demo has to speak for him on a phone with no account, so the
+  // triangle path may voice a line the first time and replay it after that.
+  const maySpeak = Boolean(speechKey) && (Boolean(admin) || isTriangleTopic);
+  // A limited key voices fewer paragraphs than the lesson has. The rest stay
+  // silent on purpose: the board reads them as text and keeps going.
+  const audioLimit = Math.max(0, Math.min(Number(body.audio_limit) || segments.length, segments.length));
+
+  if (maySpeak && speechKey) {
+    // What was already spoken is reused before anything is asked of the provider:
+    // a stranger's visit replays the cache and never spends a synthesis call.
+    const cached = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
+
+    if (admin) {
+      const fresh = await Promise.all(
+        segments.map((segment, index) =>
+          cached[index] || index >= audioLimit ? Promise.resolve(cached[index] || null) : speak(speechKey, segment.say)
+        )
+      );
+      audio = fresh;
+
+      await Promise.all(segments.map(async (segment, index) => {
+        const encoded = fresh[index];
+        if (!encoded || cached[index]) return;
+        try {
+          const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          if (!url || !key) return;
+          const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+          await client.from('tts_audio_cache').upsert({
+            id: cacheKey(segment.say),
+            model: TTS_MODEL,
+            voice: VOICE,
+            text_preview: segment.say.slice(0, 160),
+            byte_size: Math.round((encoded.length * 3) / 4),
+            audio_base64: encoded,
+          }, { onConflict: 'id' });
+        } catch {
+          // A cache that will not write never stops the lesson from playing.
+        }
+      }));
+    } else {
+      audio = cached;
+    }
+  } else {
+    // Anonymous visit: replay what was already spoken, never call the provider.
+    audio = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
+  }
+
+  if (promptTokens + completionTokens > 0) {
+    try {
+      await recordUsage({
+        studentId: null,
+        studentName: students.length > 0 ? students.join('، ') : 'تجربة السبورة — مثلث',
+        type: 'board_lesson',
+        subject: 'الرياضيات',
+        promptTokens,
+        completionTokens,
+        model,
+      });
+    } catch (error) {
+      console.warn('board lesson usage logging skipped', error);
+    }
+  }
+
+  const silent = audio.map((clip, index) => (clip ? null : index + 1)).filter((value): value is number => value !== null);
+
+  // An admin lesson that cannot speak is a failure, not a quiet board: say so
+  // instead of drawing along with no voice.
+  if (admin && silent.length === audio.length) {
+    return sendError(res, 502, 'الصوت مش راضي يتولد دلوقتي. السبورة مش هتشتغل من غير كلام.');
+  }
+
+  // The admin flow ends in a link he can send: one lesson, one open, then dead.
+  if (body.deliver && admin) {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أحفظ الدرس عشان اللينك.');
+
+    const entryToken = randomBytes(16).toString('hex');
+
+    const { error: insertError } = await db.from('trial_lessons').insert({
+      // What the admin chose in the form is the record of what was asked; it
+      // is not decoration, it is how the lesson is found and audited later.
+      curriculum: String(body.curriculum || '').trim() || null,
+      stage: String(body.stage || '').trim() || null,
+      lesson_name: topic,
+      // term is NOT NULL on trial_lessons (check: term1|term2|full); a board lesson is not term-bound.
+      term: ['term1', 'term2', 'full'].includes(String(body.term || '')) ? String(body.term) : 'full',
+      language: body.language === 'en' ? 'en' : 'ar',
+      students_count: audienceCount,
+      prerequisites: [],
+      content: { kind: 'board', title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, students },
+      entry_token: entryToken,
+      status: 'live',
+      model,
+      tokens_used: promptTokens + completionTokens,
+      // The invoice line is the tokens that were really spent at the model's
+      // published rate, not a zero placeholder.
+      cost_usd: estimateCostUsd(promptTokens, completionTokens),
+      created_by: admin.email,
+    });
+
+    if (insertError) return sendError(res, 500, 'مش قادر أحفظ الدرس عشان اللينك.');
+
+    return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent, link: `/board?t=${entryToken}` });
+  }
+
+  return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent });
+}

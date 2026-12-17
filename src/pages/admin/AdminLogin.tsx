@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import {
@@ -61,9 +62,7 @@ export function AdminLogin({
       onSuccess();
     } catch (loginError) {
       setError(
-        loginError instanceof Error
-          ? loginError.message
-          : 'تعذر تسجيل الدخول.'
+        humanError(loginError, 'تعذر تسجيل الدخول.')
       );
     } finally {
       setLoading(false);
@@ -90,7 +89,7 @@ export function AdminLogin({
         </div>
 
         <h1 className="text-2xl font-bold">
-          دخول إدارة The Primer
+          دخول إدارة Your prime
         </h1>
 
         <p className="mt-2 text-sm leading-6 text-neutral-400">

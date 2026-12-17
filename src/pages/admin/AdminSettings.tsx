@@ -43,10 +43,13 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
             <Card>
               <h3 className="mb-4 font-bold text-white">الإعدادات العامة</h3>
               <div className="space-y-4">
-                <Field label="اسم الشركة" value="The Primer" />
-                <Field label="البريد الرسمي" value="info@theprimer.edu" />
-                <Field label="رقم الهاتف" value="0100-123-4567" />
-                <Field label="العنوان" value="القاهرة، مصر" />
+                <Field label="اسم الشركة" value="Your prime" />
+                <Field label="البريد الرسمي" value="مش متظبط" />
+                <Field label="رقم الهاتف" value="مش متظبط" />
+                <Field label="العنوان" value="مش متظبط" />
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                  بيانات التواصل الرسمية للشركة لسه مش متظبطة. مفيش بريد أو رقم أو عنوان معتمد بيتعرض هنا لحد ما يتسجل فعلاً.
+                </p>
                 <div>
                   <label className="text-xs text-neutral-400 mb-2 block">اللغة الافتراضية</label>
                   <select className="input-base">
@@ -70,14 +73,17 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'security' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">إعدادات الأمان</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                القائمة دي مقترحة ولسه مش موصولة بالنظام. مفيش 2FA ولا حظر IP ولا نسخ احتياطي مطبق دلوقتي، والمفاتيح بتتظبط من إعدادات المشروع.
+              </p>
               <div className="space-y-3">
                 {[
-                  { label: 'تفعيل المصادقة الثنائية (2FA)', enabled: true },
-                  { label: 'تشفير قاعدة البيانات', enabled: true },
-                  { label: 'سياسة كلمات المرور القوية', enabled: true },
+                  { label: 'تفعيل المصادقة الثنائية (2FA)', enabled: false },
+                  { label: 'تشفير قاعدة البيانات (مطبق من مزود القاعدة)', enabled: false },
+                  { label: 'سياسة كلمات المرور القوية', enabled: false },
                   { label: 'تسجيل خروج تلقائي بعد ساعة', enabled: false },
-                  { label: 'حظر IP بعد 5 محاولات فاشلة', enabled: true },
-                  { label: 'نسخ احتياطي يومي', enabled: true },
+                  { label: 'حظر IP بعد 5 محاولات فاشلة', enabled: false },
+                  { label: 'نسخ احتياطي يومي', enabled: false },
                 ].map((s) => (
                   <div key={s.label} className="flex items-center justify-between rounded-xl bg-[#141414] p-4">
                     <span className="text-sm text-white">{s.label}</span>
@@ -91,13 +97,16 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'notifications' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">إعدادات الإشعارات</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                القائمة دي مقترحة ولسه مش موصولة. مفيش إشعار بريد ولا واتساب ولا تقارير بتتبعت تلقائيًا دلوقتي.
+              </p>
               <div className="space-y-3">
                 {[
-                  { label: 'إشعارات البريد الإلكتروني', enabled: true },
-                  { label: 'إشعارات واتساب', enabled: true },
-                  { label: 'إشعارات داخل التطبيق', enabled: true },
+                  { label: 'إشعارات البريد الإلكتروني', enabled: false },
+                  { label: 'إشعارات واتساب', enabled: false },
+                  { label: 'إشعارات داخل التطبيق', enabled: false },
                   { label: 'تقرير يومي', enabled: false },
-                  { label: 'تقرير أسبوعي', enabled: true },
+                  { label: 'تقرير أسبوعي', enabled: false },
                 ].map((s) => (
                   <div key={s.label} className="flex items-center justify-between rounded-xl bg-[#141414] p-4">
                     <span className="text-sm text-white">{s.label}</span>
@@ -111,6 +120,9 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'billing' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">إعدادات الدفع</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                مفيش بوابة دفع متصلة بالمنتج. Paymob وفوري مش متوصلين، والأرقام تحت للعرض مش مصدرها النظام — الأسعار الفعلية على صفحة الأسعار.
+              </p>
               <div className="space-y-4">
                 <div className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                   <div className="flex items-center justify-between mb-3">
@@ -118,9 +130,9 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                       <CreditCard size={20} className="text-white" />
                       <span className="text-sm font-medium text-white">Paymob</span>
                     </div>
-                    <Badge variant="success">متصل</Badge>
+                    <Badge variant="warning">مش متوصل</Badge>
                   </div>
-                  <p className="text-xs text-neutral-500">بوابة الدفع الرئيسية للسوق المصري</p>
+                  <p className="text-xs text-neutral-500">بوابة الدفع الرئيسية للسوق المصري — مش مربوطة</p>
                 </div>
                 <div className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                   <div className="flex items-center justify-between mb-3">
@@ -128,13 +140,13 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                       <CreditCard size={20} className="text-white" />
                       <span className="text-sm font-medium text-white">Fawry</span>
                     </div>
-                    <Badge variant="success">متصل</Badge>
+                    <Badge variant="warning">مش متوصل</Badge>
                   </div>
-                  <p className="text-xs text-neutral-500">بوابة دفع بديلة — شبكة فوري</p>
+                  <p className="text-xs text-neutral-500">بوابة دفع بديلة — شبكة فوري — مش مربوطة</p>
                 </div>
                 <Field label="سعر الاشتراك الشهري" value="299 جنيه" />
-                <Field label="سعر كورس الصيف" value="300 جنيه" />
-                <Field label="عمولة المدرسة لكل طالب" value="80 جنيه" />
+                <Field label="سعر كورس الصيف" value="399 جنيه" />
+                <Field label="عمولة المدرسة لكل طالب" value="بتتحدد من صف المدرسة (schools)" />
               </div>
             </Card>
           )}
@@ -142,12 +154,13 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
           {tab === 'api' && (
             <Card>
               <h3 className="mb-4 font-bold text-white">مفاتيح API</h3>
+              <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
+                المفاتيح الحقيقية متخزنة في إعدادات المشروع على Vercel، والقائمة دي للعرض بس. المفاتيح اللي تحت وهمية ومش بتستخدم في أي حاجة.
+              </p>
               <div className="space-y-3">
                 {[
-                  { name: 'Anthropic (Claude Haiku)', status: 'active', key: 'sk-ant-***...***' },
-                  { name: 'OpenAI (TTS-1)', status: 'active', key: 'sk-***...***' },
-                  { name: 'Deepgram (STT)', status: 'active', key: 'dg-***...***' },
-                  { name: 'WhatsApp Business', status: 'active', key: 'wb-***...***' },
+                  { name: 'Groq (موديل الشات)', key: 'مش معروض' },
+                  { name: 'Gemini TTS (الصوت)', key: 'مش معروض' },
                 ].map((api) => (
                   <div key={api.name} className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                     <div className="flex items-center justify-between mb-2">
@@ -155,11 +168,10 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                         <Key size={16} className="text-neutral-400" />
                         <span className="text-sm font-medium text-white">{api.name}</span>
                       </div>
-                      <Badge variant="success">{api.status === 'active' ? 'نشط' : 'متوقف'}</Badge>
+                      <Badge variant="warning">مش معروض هنا</Badge>
                     </div>
                     <div className="flex items-center gap-2">
                       <code className="flex-1 rounded-lg bg-[#0f0f0f] px-3 py-2 text-xs text-neutral-400 font-mono">{api.key}</code>
-                      <button className="btn-secondary text-xs">تغيير</button>
                     </div>
                   </div>
                 ))}
@@ -175,8 +187,8 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                   { name: 'Supabase', desc: 'قاعدة البيانات + pgvector', status: 'connected' },
                   { name: 'tldraw', desc: 'السبورة التفاعلية', status: 'connected' },
                   { name: 'KaTeX', desc: 'معادلات الرياضيات', status: 'connected' },
-                  { name: 'WhatsApp Business', desc: 'التواصل مع الأهالي', status: 'connected' },
-                  { name: 'Daily.co', desc: 'جلسات الصوت والفيديو', status: 'connected' },
+                  { name: 'WhatsApp Business', desc: 'التواصل مع الأهالي — مش متوصل بمزوّد', status: 'off' },
+                  { name: 'Daily.co', desc: 'مش مستخدم في النظام حالياً', status: 'off' },
                   { name: 'Leaflet.js', desc: 'خرائط تفاعلية', status: 'connected' },
                 ].map((int) => (
                   <div key={int.name} className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
@@ -185,7 +197,9 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
                         <Database size={16} className="text-neutral-400" />
                         <span className="text-sm font-medium text-white">{int.name}</span>
                       </div>
-                      <Badge variant="success">متصل</Badge>
+                      <Badge variant={int.status === 'connected' ? 'success' : 'warning'}>
+                        {int.status === 'connected' ? 'متصل' : 'مش متوصل'}
+                      </Badge>
                     </div>
                     <p className="text-xs text-neutral-500">{int.desc}</p>
                   </div>

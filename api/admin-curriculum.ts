@@ -6,6 +6,7 @@ import type {
 } from '@vercel/node';
 
 import { createClient } from '@supabase/supabase-js';
+import { arabicServerError } from './_arabic-error.js';
 
 type Resource =
   | 'curricula'
@@ -25,7 +26,9 @@ type Action =
   | 'update_student_content_access'
   | 'summer_list'
   | 'summer_generate'
-  | 'summer_set_status';
+  | 'summer_set_status'
+  | 'subscription_requests_list'
+  | 'subscription_request_decide';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -70,6 +73,7 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'name',
     'name_ar',
     'content',
+    'source_text',
     'sort_order',
   ],
 };
@@ -153,6 +157,27 @@ function sanitizePayload(
   ) {
     throw new Error(
       'Lesson content must be text.'
+    );
+  }
+
+  // The pasted lesson text. A teacher may paste a whole book chapter, so the
+  // only ceiling is a guard against an accidental multi-megabyte paste.
+  if (
+    'source_text' in payload &&
+    payload.source_text !== null &&
+    typeof payload.source_text !== 'string'
+  ) {
+    throw new Error(
+      'Lesson source text must be text or null.'
+    );
+  }
+
+  if (
+    typeof payload.source_text === 'string' &&
+    payload.source_text.length > 400000
+  ) {
+    throw new Error(
+      'Lesson source text is too long.'
     );
   }
 
@@ -342,7 +367,7 @@ export default async function handler(
         .from('summer_course_recommendations')
         .select('*')
         .order('updated_at', { ascending: false });
-      if (error) return sendError(res, 400, error.message);
+      if (error) return sendError(res, 400, arabicServerError(error));
       return res.status(200).json({ data: data || [] });
     }
 
@@ -358,7 +383,7 @@ export default async function handler(
         .eq('id', body.id)
         .select('*')
         .single();
-      if (error) return sendError(res, 400, error.message);
+      if (error) return sendError(res, 400, arabicServerError(error));
       return res.status(200).json({ data });
     }
 
@@ -504,6 +529,68 @@ export default async function handler(
       return res.status(200).json({ data: { generated, skipped, kept, total: ids.length } });
     }
 
+    // ==========================================
+    // SUBSCRIPTION REQUESTS (from the landing page)
+    // ==========================================
+
+    if (body.action === 'subscription_requests_list') {
+      const { data, error } = await adminClient
+        .from('subscription_requests')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error) return sendError(res, 400, arabicServerError(error));
+      return res.status(200).json({ data: data || [] });
+    }
+
+    if (body.action === 'subscription_request_decide') {
+      if (typeof body.id !== 'string') return sendError(res, 400, 'A request id is required.');
+      const decision = body.status;
+      if (decision !== 'contacted' && decision !== 'activated' && decision !== 'cancelled') {
+        return sendError(res, 400, 'Invalid status');
+      }
+
+      const found = await adminClient
+        .from('subscription_requests')
+        .select('*')
+        .eq('id', body.id)
+        .maybeSingle();
+      if (found.error) return sendError(res, 400, arabicServerError(found.error));
+      if (!found.data) return sendError(res, 404, 'Request not found');
+
+      // Activating a request must change a real account, so an unlinked
+      // request cannot be activated: the admin links the student first.
+      if (decision === 'activated') {
+        if (!found.data.student_id) {
+          return sendError(res, 400, 'الطلب مش مربوط بحساب طالب. اربط الحساب الأول أو فعّله من قائمة الطلبة.');
+        }
+        const days = found.data.plan === 'summer' ? 56 : 30;
+        const end = new Date();
+        end.setDate(end.getDate() + days);
+        const updated = await adminClient
+          .from('students')
+          .update({
+            subscription_status: 'active',
+            subscription_end_date: end.toISOString().slice(0, 10),
+          })
+          .eq('id', found.data.student_id);
+        if (updated.error) return sendError(res, 400, arabicServerError(updated.error));
+      }
+
+      const decided = await adminClient
+        .from('subscription_requests')
+        .update({
+          status: decision,
+          decided_at: new Date().toISOString(),
+          decided_by: userEmail,
+        })
+        .eq('id', body.id)
+        .select('*')
+        .single();
+      if (decided.error) return sendError(res, 400, arabicServerError(decided.error));
+      return res.status(200).json({ data: decided.data });
+    }
+
     // Fetch real students from Supabase.
     if (body.action === 'list_students') {
 
@@ -533,11 +620,7 @@ export default async function handler(
         });
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(200).json({
@@ -606,11 +689,7 @@ export default async function handler(
         .maybeSingle();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       if (!data) {
@@ -680,11 +759,7 @@ export default async function handler(
         .single();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(200).json({
@@ -761,11 +836,7 @@ export default async function handler(
         .single();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(201).json({
@@ -800,11 +871,7 @@ export default async function handler(
         .single();
 
       if (error) {
-        return sendError(
-          res,
-          400,
-          error.message
-        );
+        return sendError(res, 400, arabicServerError(error));
       }
 
       return res.status(200).json({
@@ -821,11 +888,7 @@ export default async function handler(
       .eq('id', body.id as string);
 
     if (error) {
-      return sendError(
-        res,
-        400,
-        error.message
-      );
+      return sendError(res, 400, arabicServerError(error));
     }
 
     return res.status(200).json({
@@ -837,9 +900,7 @@ export default async function handler(
     return sendError(
       res,
       400,
-      error instanceof Error
-        ? error.message
-        : 'Invalid request.'
+      arabicServerError(error, 'طلب غير صالح.')
     );
   }
 }

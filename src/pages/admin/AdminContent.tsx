@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, Plus, ChevronLeft, ChevronDown, Search, Loader2,
@@ -7,7 +8,7 @@ import { Card, Badge, StatCard } from '@/components/ui';
 import { getSubjectMeta } from '@/data/subjects';
 import {
   fetchCurricula, fetchCurriculumGrades, fetchCurriculumSubjects, fetchUnits, fetchLessons,
-  fetchCurriculumPublicationSettings,
+  fetchCurriculumPublicationSettings, fetchCurriculumContentTotals,
   type CurriculumRow, type CurriculumGradeRow, type CurriculumSubjectRow, type CurriculumUnitRow, type CurriculumLessonRow,
 } from '@/lib/db';
 import {
@@ -26,6 +27,7 @@ type Notice = { kind: 'success' | 'error'; text: string } | null;
 
 export function AdminContent(_: AdminPageProps) {
   const [curricula, setCurricula] = useState<CurriculumRow[]>([]);
+  const [contentTotals, setContentTotals] = useState({ subjects: 0, units: 0, lessons: 0 });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [expandedCurriculum, setExpandedCurriculum] = useState<string | null>(null);
@@ -93,12 +95,19 @@ export function AdminContent(_: AdminPageProps) {
   useEffect(() => {
     void refreshCurricula();
     void loadPublicationSettings();
+    void loadContentTotals();
   }, []);
 
+  async function loadContentTotals() {
+    try {
+      setContentTotals(await fetchCurriculumContentTotals());
+    } catch {
+      // A denied count is shown as zero only after this fails; the tree below still loads.
+    }
+  }
+
   function errorMessage(error: unknown) {
-    return error instanceof Error
-      ? error.message
-      : 'حصل خطأ غير متوقع. راجع صلاحيات Supabase.';
+    return humanError(error, 'حصل خطأ غير متوقع. راجع صلاحيات Supabase.');
   }
 
   async function runAction(action: () => Promise<void>) {
@@ -112,6 +121,8 @@ export function AdminContent(_: AdminPageProps) {
         kind: 'success',
         text: 'تم حفظ التغييرات بنجاح.',
       });
+
+      void loadContentTotals();
     } catch (e) {
       setNotice({
         kind: 'error',
@@ -680,7 +691,7 @@ export function AdminContent(_: AdminPageProps) {
   function addLesson(unit: CurriculumUnitRow) {
     setLessonModal({
       title: 'درس جديد',
-      initial: { name_ar: '', name: '', objectives: '', explanation: '', examples: '', notes: '' },
+      initial: { name_ar: '', name: '', objectives: '', explanation: '', examples: '', notes: '', source_text: '' },
       onSave: async (d) => {
         await runAction(async () => {
           await adminCreateLesson({
@@ -688,6 +699,7 @@ export function AdminContent(_: AdminPageProps) {
             name: d.name,
             name_ar: d.name_ar.trim(),
             content: composeLessonContent(d),
+            source_text: d.source_text.trim() || null,
             sort_order: (lessons[unit.id]?.length || 0) + 1,
           });
           await loadLessons(unit.id);
@@ -703,6 +715,7 @@ export function AdminContent(_: AdminPageProps) {
       initial: {
         name_ar: row.name_ar || row.name,
         name: row.name,
+        source_text: row.source_text || '',
         ...parseLessonContent(row.content),
       },
       onSave: async (d) => {
@@ -711,6 +724,7 @@ export function AdminContent(_: AdminPageProps) {
             name: d.name,
             name_ar: d.name_ar.trim(),
             content: composeLessonContent(d),
+            source_text: d.source_text.trim() || null,
           });
           await loadLessons(row.unit_id);
         });
@@ -864,20 +878,20 @@ export function AdminContent(_: AdminPageProps) {
         />
 
         <StatCard
-          label="المواد المحمّلة"
-          value={totalSubjects}
+          label="المواد"
+          value={contentTotals.subjects}
           icon={<BookOpen size={20} />}
         />
 
         <StatCard
-          label="الوحدات المحمّلة"
-          value={totalUnits}
+          label="الوحدات"
+          value={contentTotals.units}
           icon={<Layers size={20} />}
         />
 
         <StatCard
-          label="الدروس المحمّلة"
-          value={totalLessons}
+          label="الدروس"
+          value={contentTotals.lessons}
           icon={<FileText size={20} />}
         />
       </div>

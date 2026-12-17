@@ -24,7 +24,13 @@ import { ParentReports } from '@/pages/parent/ParentReports';
 import { ParentBilling } from '@/pages/parent/ParentBilling';
 
 import { LegalPage } from '@/pages/LegalPage';
+import { SubscribeRoute } from '@/pages/SubscribePage';
+import TrialSession from '@/pages/TrialSession';
+import BoardLesson from '@/pages/BoardLesson';
+import BoardPreview from '@/dev/board-preview';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
+import { TeacherLogin } from '@/pages/teacher/TeacherLogin';
+import { SchoolLogin } from '@/pages/school/SchoolLogin';
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminUsers } from '@/pages/admin/AdminUsers';
 import { AdminSchools } from '@/pages/admin/AdminSchools';
@@ -32,6 +38,7 @@ import { AdminTeachers } from '@/pages/admin/AdminTeachers';
 import { AdminContent } from '@/pages/admin/AdminContent';
 import { AdminAnalytics } from '@/pages/admin/AdminAnalytics';
 import { AdminFinance } from '@/pages/admin/AdminFinance';
+import { AdminBilling } from '@/pages/admin/AdminBilling';
 import { AdminNotifications } from '@/pages/admin/AdminNotifications';
 import { AdminSettings } from '@/pages/admin/AdminSettings';
 import { AdminWhatsApp } from '@/pages/admin/AdminWhatsApp';
@@ -42,6 +49,8 @@ import { AdminSummerCourses } from '@/pages/admin/AdminSummerCourses';
 import { AdminSubscriptions } from '@/pages/admin/AdminSubscriptions';
 import { AdminApiUsage } from '@/pages/admin/AdminApiUsage';
 import { AdminExams } from '@/pages/admin/AdminExams';
+import { AdminPaperExams } from '@/pages/admin/AdminPaperExams';
+import AdminTrials from '@/pages/admin/AdminTrials';
 
 import { SchoolPortalDashboard } from '@/pages/school/SchoolPortalDashboard';
 import { SchoolPortalStudents } from '@/pages/school/SchoolPortalStudents';
@@ -56,6 +65,8 @@ type AppState =
   | 'portal'
   | 'app'
   | 'admin-login'
+  | 'teacher-login'
+  | 'school-login'
   | 'admin-checking';
 
 function MainApp() {
@@ -182,6 +193,63 @@ function MainApp() {
     setAppState('landing');
   };
 
+  // The board lesson: voice first, the writing drawn stroke by stroke with it.
+  if (window.location.pathname === '/board' || window.location.pathname === '/board/') {
+    return <BoardLesson />;
+  }
+
+  // Local drawing check for the board's blocks: a real dry run, no audio.
+  if (window.location.pathname === '/dev/board-preview') {
+    return <BoardPreview />;
+  }
+
+  // The teacher's door has its own address so it can be sent as a link.
+  if ((window.location.pathname === '/teacher' || window.location.pathname === '/teacher/') && appState !== 'app') {
+    return (
+      <TeacherLogin
+        onSuccess={() => {
+          window.history.replaceState(null, '', '/');
+          setRole('teacher');
+          setSchoolId(undefined);
+          setStudentId(undefined);
+          setActivePage('dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
+  // The school admin's door. /school?school=<slug> is the link the platform
+  // owner hands to a school; it lands on the sign-in and, once in, on that
+  // school's own portal.
+  if ((window.location.pathname === '/school' || window.location.pathname === '/school/') && appState !== 'app') {
+    return (
+      <SchoolLogin
+        onSuccess={(school) => {
+          window.history.replaceState(null, '', '/');
+          setRole('school');
+          setSchoolId(school.id);
+          setStudentId(undefined);
+          setActivePage('portal-dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
+  // Public single-use trial lesson page (/trial?t=...). No shell, no auth.
+  if (window.location.pathname === '/trial' || window.location.pathname === '/trial/') {
+    return <TrialSession />;
+  }
+
   // Admin access verification screen.
   if (appState === 'admin-checking') {
     return (
@@ -221,14 +289,72 @@ function MainApp() {
     );
   }
 
+  // The teacher's door: email + password, and the first sign-in claims the
+  // teacher row the admin created.
+  if (appState === 'teacher-login') {
+    return (
+      <TeacherLogin
+        onSuccess={() => {
+          setRole('teacher');
+          setSchoolId(undefined);
+          setStudentId(undefined);
+          setActivePage('dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
+  if (appState === 'school-login') {
+    return (
+      <SchoolLogin
+        onSuccess={(school) => {
+          setRole('school');
+          setSchoolId(school.id);
+          setStudentId(undefined);
+          setActivePage('portal-dashboard');
+          setAppState('app');
+        }}
+        onBack={() => {
+          window.history.replaceState(null, '', '/');
+          setAppState('landing');
+        }}
+      />
+    );
+  }
+
   if (appState === 'landing') {
-    return <LandingPage onEnter={() => setAppState('portal')} />;
+    return (
+      <LandingPage
+        onEnter={(role) =>
+          setAppState(
+            role === 'teacher' ? 'teacher-login' : role === 'school' ? 'school-login' : 'portal'
+          )
+        }
+      />
+    );
   }
 
   if (appState === 'portal') {
     return (
       <SmartPortal
-        onChoose={enterApp}
+        onChoose={(selectedRole, selectedId) => {
+          // A teacher's door is the sign-in page, not the app shell.
+          if (selectedRole === 'teacher') {
+            setAppState('teacher-login');
+            return;
+          }
+          // A school's door is its own sign-in too, not the app shell.
+          if (selectedRole === 'school') {
+            setAppState('school-login');
+            return;
+          }
+          enterApp(selectedRole, selectedId);
+        }}
         onBack={goLanding}
       />
     );
@@ -249,7 +375,7 @@ function MainApp() {
       activePage={activePage}
       onNavigate={setActivePage}
       onSwitchRole={switchRole}
-      notificationsCount={3}
+      notificationsCount={0}
     >
 
       {role === 'student' ? (
@@ -398,6 +524,12 @@ function renderPage(
       case 'exams':
         return <AdminExams onNavigate={onNavigate} />;
 
+      case 'paper-exams':
+        return <AdminPaperExams onNavigate={onNavigate} />;
+
+      case 'trial':
+        return <AdminTrials onNavigate={onNavigate} />;
+
       case 'whatsapp':
         return <AdminWhatsApp onNavigate={onNavigate} />;
 
@@ -425,6 +557,9 @@ function renderPage(
       case 'finance':
         return <AdminFinance onNavigate={onNavigate} />;
 
+      case 'billing':
+        return <AdminBilling onNavigate={onNavigate} />;
+
       case 'notifications':
         return <AdminNotifications onNavigate={onNavigate} />;
 
@@ -443,6 +578,7 @@ function App() {
   const legalPath = window.location.pathname.replace(/\/$/, '');
   if (legalPath === '/privacy') return <LegalPage kind="privacy" />;
   if (legalPath === '/terms') return <LegalPage kind="terms" />;
+  if (legalPath === '/subscribe') return <SubscribeRoute />;
   return <MainApp />;
 }
 

@@ -188,7 +188,7 @@ export function StudentExams({
     if (!activeStudentId) {
       setStudent(null);
       setDynamicExams([]);
-      setErrorMessage('لم يتم العثور على حساب الطالب. سجل الدخول مرة أخرى.');
+      setErrorMessage('مش لاقي حساب الطالب. سجّل دخول تاني.');
       setLoading(false);
       return;
     }
@@ -202,7 +202,7 @@ export function StudentExams({
       if (!data) {
         setStudent(null);
         setDynamicExams([]);
-        setErrorMessage('تعذر تحميل بيانات الطالب أو لم يتم العثور عليه.');
+        setErrorMessage('تعذّر تحميل بيانات الطالب أو مش موجود.');
         return;
       }
 
@@ -220,17 +220,17 @@ export function StudentExams({
       setDynamicExams(exams);
 
       if (!data.student.curriculum_id) {
-        setErrorMessage('لم يتم ربط حسابك بمنهج دراسي حتى الآن.');
+        setErrorMessage('حسابك لسه مش مربوط بمنهج دراسي.');
       } else if (data.subjects.length === 0) {
-        setErrorMessage('لا توجد مواد دراسية مفعّلة في منهجك حتى الآن.');
+        setErrorMessage('مفيش مواد مفعّلة في منهجك لسه.');
       } else if (exams.length === 0) {
         setErrorMessage(
-          'لا توجد دروس منشورة لها امتحانات في الترم الحالي حتى الآن.'
+          'مفيش دروس منشورة عليها امتحانات في الترم ده لسه.'
         );
       }
     } catch (error) {
       console.error('Failed to load student exams:', error);
-      setErrorMessage('حدث خطأ أثناء تحميل الامتحانات. حاول مرة أخرى.');
+      setErrorMessage('حصل خطأ أثناء تحميل الامتحانات. جرّب تاني.');
     } finally {
       setLoading(false);
     }
@@ -620,7 +620,7 @@ function ExamRunner({
     } catch (error) {
       console.error('Failed to save exam result:', error);
       setSaveError(
-        'حصل خطأ أثناء حفظ النتيجة. حاول تسليم الامتحان مرة أخرى.'
+        'حصل خطأ أثناء حفظ النتيجة. جرّب تسليم الامتحان تاني.'
       );
     } finally {
       setSubmitting(false);
@@ -675,7 +675,7 @@ function ExamRunner({
 
           <p className="mt-4 text-sm text-neutral-400">
             {passed
-              ? 'تم تحديث تقدمك بنجاح، والدرس التالي أصبح متاحاً إذا كان موجوداً في مسارك التعليمي.'
+              ? 'تم تحديث تقدّمك، والدرس اللي بعده بقى متاح لو موجود في مسارك.'
               : `لازم تجيب ${EXAM_PASS_THRESHOLD}% علشان تعدّي. راجع الدرس وامتحن تاني.`}
           </p>
 

@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useState, useEffect } from 'react';
 import { Sun, Eye, EyeOff, CheckCircle2, Sparkles, Brain, TrendingUp, Clock, Target, ChevronDown, GraduationCap, RefreshCw } from 'lucide-react';
 import { Card, Badge, Avatar } from '@/components/ui';
@@ -23,7 +24,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
       setRecommendations(recs);
       setStudents(st);
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'تعذّر تحميل التوصيات.');
+      setMessage(humanError(e, 'تعذّر تحميل التوصيات.'));
     } finally {
       setLoading(false);
     }
@@ -45,7 +46,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
       );
       await load();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'فشل توليد التوصيات.');
+      setMessage(humanError(e, 'فشل توليد التوصيات.'));
     } finally {
       setGenerating(false);
     }
@@ -56,7 +57,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
       const row = await adminSetSummerStatus<SummerCourseRecommendation>(id, status);
       setRecommendations((prev) => prev.map((r) => (r.id === id ? { ...r, ...row } : r)));
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'تعذّر تحديث الحالة.');
+      setMessage(humanError(e, 'تعذّر تحديث الحالة.'));
     }
   };
 
@@ -79,7 +80,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
             <p className="text-sm text-neutral-400 mt-1">اقتراحات مبنية على بيانات الطالب الفعلية (إتقان الدروس والامتحانات) — مع شرح السبب والأدلة</p>
           </div>
           <button onClick={handleGenerate} disabled={generating} className="btn-secondary text-xs mr-auto">
-            <RefreshCw size={16} className={generating ? 'animate-spin' : ''} /> {generating ? 'جاري التوليد...' : 'توليد التوصيات'}
+            <RefreshCw size={16} className={generating ? 'animate-spin' : ''} /> {generating ? 'جارٍ التوليد...' : 'توليد التوصيات'}
           </button>
         </div>
       </Card>
@@ -101,7 +102,7 @@ export function AdminSummerCourses({}: AdminPageProps) {
 
       {message && <Card className="text-sm text-neutral-300">{message}</Card>}
 
-      {loading && <p className="text-center text-neutral-500 py-8">جاري تحليل بيانات الطلاب...</p>}
+      {loading && <p className="text-center text-neutral-500 py-8">جارٍ تحليل بيانات الطلاب...</p>}
 
       {!loading && recommendations.length === 0 && (
         <Card className="text-center py-12">

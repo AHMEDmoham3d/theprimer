@@ -238,7 +238,7 @@ export function StudentProgress({
         selectedSubjectRow.subject_name
       )
     : {
-        labelAr: 'لا توجد مادة محددة',
+        labelAr: 'مفيش مادة محددة',
         accent: '#34d399',
         accentSoft: 'rgba(52, 211, 153, 0.15)',
         icon: BookOpen,
@@ -390,7 +390,7 @@ export function StudentProgress({
                         ))
                       ) : (
                         <span className="text-[10px] text-neutral-500">
-                          جاري التقييم...
+                          جارٍ التقييم...
                         </span>
                       )}
                     </div>

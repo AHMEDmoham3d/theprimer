@@ -16,7 +16,10 @@ export function AdminSchools(_: AdminPageProps) {
   useEffect(() => { load(); }, []);
 
   const copyLink = (schoolId: string, slug: string, type: 'student' | 'teacher') => {
-    const link = `https://theprimer.edu/${type === 'teacher' ? 'teachers' : 'portal'}/${slug}`;
+    // The link has to point at the app that exists. theprimer.edu is not a
+    // registered domain, so the copied link went nowhere.
+    const base = typeof window !== 'undefined' ? window.location.origin : '';
+    const link = `${base}/?school=${encodeURIComponent(slug)}&as=${type}`;
     navigator.clipboard?.writeText(link).catch(() => {});
     setCopiedId(schoolId);
     setCopiedType(type);
@@ -151,6 +154,7 @@ function AddSchoolModal({ onClose, onCreated }: { onClose: () => void; onCreated
   const [schoolType, setSchoolType] = useState<'international' | 'national' | 'private'>('national');
   const [contractStatus, setContractStatus] = useState<'active' | 'pending' | 'trial'>('trial');
   const [referralPerStudent, setReferralPerStudent] = useState(80);
+  const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -165,7 +169,7 @@ function AddSchoolModal({ onClose, onCreated }: { onClose: () => void; onCreated
   const submit = async () => {
     if (!name.trim() || !nameEn.trim()) { setError('اكتب اسم المدرسة بالعربي والإنجليزي'); return; }
     setSubmitting(true);
-    const school = await createSchool({ name, name_en: nameEn, location, school_type: schoolType, contract_status: contractStatus, referral_per_student: referralPerStudent });
+    const school = await createSchool({ name, name_en: nameEn, location, school_type: schoolType, contract_status: contractStatus, referral_per_student: referralPerStudent, email });
     setSubmitting(false);
     if (school) { onCreated(); } else { setError('حصل خطأ. حاول تاني.'); }
   };
@@ -214,10 +218,14 @@ function AddSchoolModal({ onClose, onCreated }: { onClose: () => void; onCreated
             <input type="number" value={referralPerStudent} onChange={(e) => setReferralPerStudent(Number(e.target.value))} className="input-base" />
           </div>
 
+          <div>
+            <label className="text-xs text-neutral-400 mb-1.5 block">إيميل إدارة المدرسة (بيدخل بيه)</label>
+            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@school.com" className="input-base" dir="ltr" />
+          </div>
+
           <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3">
             <p className="text-xs text-neutral-400 mb-1">معاينة الروابط:</p>
-            <code className="text-xs text-blue-300 block">theprimer.edu/portal/{slugPreview}</code>
-            <code className="text-xs text-green-300 block">theprimer.edu/teachers/{slugPreview}</code>
+            <code className="text-xs text-blue-300 block" dir="ltr">{window.location.origin}/school?school={slugPreview}</code>
           </div>
 
           {error && <p className="text-sm text-red-400">{error}</p>}
@@ -225,7 +233,7 @@ function AddSchoolModal({ onClose, onCreated }: { onClose: () => void; onCreated
 
         <button onClick={submit} disabled={submitting} className="btn-primary w-full mt-5 disabled:opacity-50">
           {submitting ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-          {submitting ? 'جاري الإضافة...' : 'إضافة المدرسة'}
+          {submitting ? 'جارٍ الإضافة...' : 'إضافة المدرسة'}
         </button>
       </div>
     </div>

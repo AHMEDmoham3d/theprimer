@@ -4,7 +4,7 @@ import {
   CheckCircle2, MessageSquare, PenTool, GraduationCap,
   Shield, Zap, Heart, PlayCircle, ChevronLeft, Globe,
   Trophy, TrendingUp, Lightbulb, Eye, Target, Rocket,
-  Sun, Moon, Layers, Award, Telescope, Flame,
+  Sun, Moon, Layers, Award, Telescope, Flame, Menu, X,
 } from 'lucide-react';
 import { FAQS, FAQS_EN, PLAN_TIERS, PLAN_TIERS_EN, SAMPLE_WHITEBOARDS, SAMPLE_WHITEBOARDS_EN } from '@/data/mockData';
 import { Whiteboard } from '@/components/whiteboard/Whiteboard';
@@ -22,6 +22,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
   const { t, lang, setLang } = useLang();
   const [openFaq, setOpenFaq] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>('dark');
+  const [navOpen, setNavOpen] = useState(false);
   const isAr = lang === 'ar';
   const isDark = theme === 'dark';
 
@@ -45,7 +46,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
   const bigNumColor = isDark ? 'text-neutral-800/50' : 'text-neutral-200';
 
   const stats = [
-    { icon: Users, value: '24/7', label: isAr ? 'متاح دائماً' : 'Always Available' },
+    { icon: Users, value: '٢٤/٧', label: isAr ? 'متاح دائماً' : 'Always Available' },
     { icon: BookOpen, value: '7', label: isAr ? 'مواد دراسية' : 'Subjects' },
     { icon: Brain, value: '∞', label: isAr ? 'أسئلة بلا حدود' : 'Unlimited Questions' },
     { icon: Flame, value: '2', label: isAr ? 'أسابيع مجانية' : 'Weeks Free' },
@@ -74,7 +75,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
   ];
 
   const trustBadges = isAr ? [
-    { icon: Shield, text: 'بياناتك مشفّرة بالكامل' },
+    { icon: Shield, text: 'بياناتك مشفّرة أثناء النقل وفي التخزين' },
     { icon: Award, text: 'مخصص للمنهج المصري 2026' },
     { icon: Heart, text: 'مصنوع في مصر — بمصريين' },
     { icon: Target, text: 'تقرير مهني في آخر الترم' },
@@ -94,7 +95,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             <Logo size={36} />
             <div className="flex flex-col">
               <span className="text-lg font-bold leading-none">{t.appName}</span>
-              <span className={cn('text-[10px]', mutedText)}>{t.appTagline}</span>
+              <span className={cn('hidden text-[10px] sm:block', mutedText)}>{t.appTagline}</span>
             </div>
           </div>
           <div className={cn('hidden items-center gap-6 md:flex', subtleText)}>
@@ -106,6 +107,14 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             <a href="#faq" className={cn('text-sm hover:text-current transition', isDark ? 'hover:text-white' : 'hover:text-neutral-900')}>{isAr ? 'الأسئلة الشائعة' : 'FAQ'}</a>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setNavOpen(open => !open)}
+              aria-label={isAr ? 'القائمة' : 'Menu'}
+              aria-expanded={navOpen}
+              className={cn('flex items-center justify-center rounded-xl border px-3 py-2 text-xs transition md:hidden', borderCard, cardBgAlt, subtleText)}
+            >
+              {navOpen ? <X size={16} /> : <Menu size={16} />}
+            </button>
             <button
               onClick={toggleTheme}
               className={cn('flex items-center justify-center rounded-xl border px-3 py-2 text-xs transition', borderCard, cardBgAlt, subtleText, isDark ? 'hover:border-white hover:text-white' : 'hover:border-neutral-900 hover:text-neutral-900')}
@@ -119,11 +128,36 @@ export function LandingPage({ onEnter }: LandingPageProps) {
             >
               <Globe size={14} /> {lang === 'ar' ? 'EN' : 'ع'}
             </button>
-            <button onClick={() => onEnter('student')} className="btn-primary text-xs">
+            <button onClick={() => onEnter('student')} className="btn-primary hidden text-xs sm:inline-flex">
               {t.startNow} <ArrowLeft size={16} />
             </button>
           </div>
         </div>
+
+        {/* The same links on a phone, where the wide row is hidden. */}
+        {navOpen && (
+          <div className={cn('md:hidden border-t px-4 py-3', border, navBg)}>
+            <div className="flex flex-col gap-1">
+              {[
+                { href: '#features', label: isAr ? 'المميزات' : 'Features' },
+                { href: '#how', label: isAr ? 'كيف يعمل' : 'How It Works' },
+                { href: '#why-us', label: isAr ? 'ليه معانا' : 'Why Us' },
+                { href: '#subjects', label: isAr ? 'المواد' : 'Subjects' },
+                { href: '#pricing', label: isAr ? 'الأسعار' : 'Pricing' },
+                { href: '#faq', label: isAr ? 'الأسئلة الشائعة' : 'FAQ' },
+              ].map(link => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setNavOpen(false)}
+                  className={cn('rounded-lg px-2 py-2.5 text-sm', subtleText)}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </nav>
 
       {/* Hero */}
@@ -138,16 +172,24 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                 <Sparkles size={14} className="animate-pulse" />
                 {t.heroBadge}
               </div>
-              <h1 className="text-4xl font-bold leading-[1.15] md:text-6xl">
+              <h1 className="text-4xl font-bold leading-[1.35] md:text-6xl md:leading-[1.2]">
                 {t.heroTitle1}
                 <br />
-                <span className={cn('bg-clip-text text-transparent', isDark ? 'bg-gradient-to-r from-white via-neutral-200 to-neutral-500' : 'bg-gradient-to-r from-neutral-900 via-neutral-700 to-neutral-400')}>
+                {/* inline-block + padding: a gradient text clip eats the
+                    descenders of Arabic letters on a phone. */}
+                <span className={cn('inline-block pb-1 bg-clip-text text-transparent', isDark ? 'bg-gradient-to-r from-white via-neutral-200 to-neutral-500' : 'bg-gradient-to-r from-neutral-900 via-neutral-700 to-neutral-400')}>
                   {t.heroTitle2}
                 </span>
               </h1>
               <p className={cn('mt-6 max-w-lg text-lg leading-relaxed', subtleText)}>
                 {t.heroSubtitle}
               </p>
+              <div className="mt-4 flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span className={cn('text-sm font-semibold tracking-wide', isDark ? 'text-emerald-400' : 'text-emerald-700')}>
+                  {t.appTagline}
+                </span>
+              </div>
               <div className="mt-8 flex flex-wrap gap-3">
                 <button onClick={() => onEnter('student')} className="btn-primary">
                   <PlayCircle size={18} /> {t.tryTwoWeeks}
@@ -192,7 +234,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                     </div>
                     <div>
                       <p className="text-xs font-bold">{isAr ? 'تقدّم متواصل' : 'On track'}</p>
-                      <p className={cn('text-[10px]', mutedText)}>{isAr ? '3 أيام متتالية' : '3 day streak'}</p>
+                      <p className={cn('text-[10px]', mutedText)}>{isAr ? '٣ أيام متتالية' : '3 day streak'}</p>
                     </div>
                     <div className={cn('ml-2 rounded-lg px-2 py-1 text-[10px] font-bold', isDark ? 'bg-white/10 text-white' : 'bg-neutral-100 text-neutral-700')}>
                       +85%
@@ -203,7 +245,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                 {/* AI proactive message bubble */}
                 <div className={cn('absolute -top-6 -right-4 hidden rounded-2xl border px-4 py-3 shadow-xl sm:block animate-fade-in-up max-w-[220px]', borderCard, cardBg)} style={{ animationDelay: '0.6s' }}>
                   <div className="flex items-start gap-2">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-black text-xs font-bold">P</div>
+                    <Logo size={28} className="shrink-0" />
                     <div>
                       <p className={cn('text-[11px] leading-relaxed', subtleText)}>
                         {isAr ? 'محتاج مساعدة في cos؟ خليني أرسمهولك الآن 📐' : 'Need help with cos? Let me draw it for you 📐'}
@@ -290,7 +332,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
           <div className="mb-14 text-center">
             <div className={cn('mb-4 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs', isDark ? 'border-emerald-500/20 bg-emerald-500/5 text-emerald-300' : 'border-emerald-600/20 bg-emerald-50 text-emerald-700')}>
               <Target size={14} />
-              {isAr ? 'ليه The Primer مش مدرّس تقليدي' : 'Why The Primer is not a traditional tutor'}
+              {isAr ? 'ليه Your prime مش مدرّس تقليدي' : 'Why Your prime is not a traditional tutor'}
             </div>
             <h2 className="text-3xl font-bold md:text-4xl">{isAr ? 'ليه تذاكر معانا؟' : 'Why study with us?'}</h2>
             <p className={cn('mt-4 max-w-2xl mx-auto leading-relaxed', subtleText)}>
@@ -305,7 +347,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
               <div className={cn('mb-4 flex h-12 w-12 items-center justify-center rounded-xl', isDark ? 'bg-emerald-500/10 text-emerald-400' : 'bg-emerald-50 text-emerald-600')}>
                 <Target size={24} />
               </div>
-              <h3 className="text-lg font-bold mb-2">{isAr ? 'ضمان الدرجات الأعلى' : 'Higher Grades Guarantee'}</h3>
+              <h3 className="text-lg font-bold mb-2">{isAr ? 'متابعة مستواك خطوة بخطوة' : 'Step-by-step progress tracking'}</h3>
               <p className={cn('text-sm leading-relaxed', subtleText)}>
                 {isAr ? 'النظام بيرصد كل سؤال وكل غلطة. لما يحس إنك ضعيف في موضوع، بيركز عليه أكتر.' : 'The system tracks every question and mistake.'}
               </p>
@@ -405,7 +447,7 @@ export function LandingPage({ onEnter }: LandingPageProps) {
               >
                 {plan.highlight && (
                   <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-emerald-500 px-4 py-1 text-xs font-bold text-black">
-                    {isAr ? 'الأكثر شيوعاً' : 'Most Popular'}
+                    {isAr ? 'الأكثر شيوعًا' : 'Most Popular'}
                   </span>
                 )}
                 <h3 className="text-lg font-bold">{plan.name}</h3>
@@ -421,12 +463,21 @@ export function LandingPage({ onEnter }: LandingPageProps) {
                     </li>
                   ))}
                 </ul>
-                <button
-                  onClick={() => onEnter('student')}
-                  className={`mt-6 w-full ${plan.highlight ? 'btn-primary' : isDark ? 'btn-secondary' : 'font-medium rounded-xl px-5 py-3 text-sm border border-neutral-200 bg-white text-neutral-900 transition-all hover:bg-neutral-50 hover:border-neutral-300 active:scale-95 inline-flex items-center justify-center gap-2'}`}
-                >
-                  {plan.price === 0 ? (isAr ? 'ابدأ التجربة' : 'Start Trial') : (isAr ? 'اشترك الآن' : 'Subscribe')}
-                </button>
+                {plan.price === 0 ? (
+                  <button
+                    onClick={() => onEnter('student')}
+                    className={`mt-6 w-full ${plan.highlight ? 'btn-primary' : isDark ? 'btn-secondary' : 'font-medium rounded-xl px-5 py-3 text-sm border border-neutral-200 bg-white text-neutral-900 transition-all hover:bg-neutral-50 hover:border-neutral-300 active:scale-95 inline-flex items-center justify-center gap-2'}`}
+                  >
+                    {isAr ? 'ابدأ التجربة' : 'Start Trial'}
+                  </button>
+                ) : (
+                  <a
+                    href={`/subscribe?plan=${plan.id === 'summer' ? 'summer' : 'monthly'}`}
+                    className={`mt-6 w-full ${plan.highlight ? 'btn-primary' : isDark ? 'btn-secondary' : 'font-medium rounded-xl px-5 py-3 text-sm border border-neutral-200 bg-white text-neutral-900 transition-all hover:bg-neutral-50 hover:border-neutral-300 active:scale-95 inline-flex items-center justify-center gap-2'}`}
+                  >
+                    {isAr ? 'اشترك الآن' : 'Subscribe'}
+                  </a>
+                )}
               </div>
             ))}
           </div>

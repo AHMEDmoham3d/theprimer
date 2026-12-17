@@ -8,6 +8,9 @@ export interface LessonDraft {
   explanation: string;
   examples: string;
   notes: string;
+  // The lesson's own text, pasted from the book. Stored on its own column and
+  // never packed into `content`.
+  source_text: string;
 }
 
 const SECTIONS: { key: keyof LessonDraft; heading: string }[] = [
@@ -107,6 +110,32 @@ export function LessonEditorModal({
             <span className="mb-1 block text-xs text-neutral-400">ملاحظات للمدرس الذكي (أخطاء شائعة، طريقة الشرح)</span>
             <textarea className={field} rows={3} value={d.notes} onChange={(e) => set('notes', e.target.value)} />
           </label>
+
+          <div className="rounded-lg border border-[#2f2f2f] bg-[#101010] p-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-neutral-200">
+                نص الدرس (المحتوى الحقيقي اللي المدرّس هيشرح منه) *
+              </span>
+              <span className="mb-2 block text-[11px] leading-5 text-neutral-500">
+                الصق هنا الدرس زي ما هو من الكتاب أو الملزمة. مفيش حد أقصى للطول، وخانة الشرح فوق بتفضل
+                للتلخيص القصير. السبورة والمدرّس الذكي بيستخدموا النص ده كمصدر أساسي، ولو النص اتغيّر
+                الإجابات القديمة المتخزنة بتتلغي لوحدها.
+              </span>
+              <textarea
+                className={`${field} min-h-[280px] leading-7`}
+                rows={14}
+                dir="rtl"
+                placeholder="الصق نص الدرس هنا…"
+                value={d.source_text}
+                onChange={(e) => set('source_text', e.target.value)}
+              />
+              <span className="mt-1 block text-[11px] text-neutral-500">
+                {d.source_text.trim()
+                  ? `${d.source_text.trim().length.toLocaleString('ar-EG')} حرف`
+                  : 'فاضي — الدرس ده مش هيتشرح لحد ما تحط النص'}
+              </span>
+            </label>
+          </div>
         </div>
 
         <div className="mt-4 flex justify-start gap-2">

@@ -129,7 +129,7 @@ const whiteboardChemistry: StepAnimation[] = [
   {
     id: 'c2',
     label: 'ذرات الهيدروجين',
-    narration: 'دلوقتي نظيف ذرتي الهيدروجين، واحدة على كل جانب.',
+    narration: 'دلوقتي نضيف ذرتي الهيدروجين، واحدة على كل جانب.',
     durationMs: 3000,
     shapes: [{ kind: 'circle', color: '#2563eb', x1: 180, y1: 120, radius: 18, delayMs: 500 }, { kind: 'circle', color: '#2563eb', x1: 320, y1: 120, radius: 18 }, { kind: 'text', color: '#1f2937', x1: 174, y1: 116, text: 'H', fontSize: 14 }, { kind: 'text', color: '#1f2937', x1: 314, y1: 116, text: 'H', fontSize: 14 }],
   },
@@ -153,7 +153,7 @@ const whiteboardBiology: StepAnimation[] = [
   {
     id: 'b1',
     label: 'الخلية الأم',
-    narration: 'الانقسام المتساوي بيبدأ بخلية أم واحدة بت contain النواة.',
+    narration: 'الانقسام المتساوي بيبدأ بخلية أم واحدة بتحتوي على النواة.',
     durationMs: 3000,
     shapes: [{ kind: 'circle', color: '#16a34a', x1: 250, y1: 180, radius: 60, delayMs: 0 }, { kind: 'circle', color: '#0891b2', x1: 250, y1: 180, radius: 25 }],
   },
@@ -364,7 +364,7 @@ export const NOTIFICATIONS: SystemNotification[] = [
 ];
 
 export const FAQS_EN: FAQ[] = [
-  { id: 'f1', question: 'What\'s the difference between The Primer and ChatGPT?', answer: 'ChatGPT waits for the student to come to it. The Primer proactively reaches out — it messages the student, remembers their name and history across sessions, and generates reports for parents. It\'s also built specifically for the Egyptian curriculum.' },
+  { id: 'f1', question: 'What\'s the difference between Your prime and ChatGPT?', answer: 'ChatGPT waits for the student to come to it. Your prime proactively reaches out — it messages the student, remembers their name and history across sessions, and generates reports for parents. It\'s also built specifically for the Egyptian curriculum.' },
   { id: 'f2', question: 'Will the system replace the teacher?', answer: 'No — quite the opposite. The teacher gets a weekly dashboard showing who understands and who is struggling, so they enter class better prepared. The AI is a tool for the teacher, not a replacement.' },
   { id: 'f3', question: 'How will my child use the system?', answer: 'The student writes or sends a voice message anytime — the system responds instantly with text or an interactive drawing. The system also suggests full sessions when it senses the student needs one.' },
   { id: 'f4', question: 'How much does the subscription cost?', answer: '299 EGP per month per student, and the Summer Course is 399 EGP. For comparison, a single private lesson in Egypt costs about 120 to 500 EGP, so the whole month costs less than one lesson. The first two weeks are completely free, with no commitment. Online payment methods are coming soon.' },
@@ -378,16 +378,16 @@ export const PLAN_TIERS_EN: PlanTier[] = [
 ];
 
 export const FAQS: FAQ[] = [
-  { id: 'f1', question: 'إيه الفرق بين The Primer و ChatGPT؟', answer: 'ChatGPT بيقعد ينتظر الطالب يجيله. The Primer بيبادر هو — بيرسل للطالب، بيتذكر اسمه وتاريخه من جلسة لجلسة، وبيولّد تقارير لولي الأمر. كمان بنخصص للمنهج المصري تحديداً.' },
-  { id: 'f2', question: 'هل النظام ه يستبدل المدرّس؟', answer: 'لأ — بالعكس. المدرّس بياخد داشبورد أسبوعي بيقوله مين فاهم ومين متعثر، فيدخل الحصة مستعد أكتر. الـ AI أداة للمدرّس، مش بديل.' },
+  { id: 'f1', question: 'إيه الفرق بين Your prime و ChatGPT؟', answer: 'ChatGPT بيقعد ينتظر الطالب يجيله. Your prime بيبادر هو — بيرسل للطالب، بيتذكر اسمه وتاريخه من جلسة لجلسة، وبيولّد تقارير لولي الأمر. كمان بنخصص للمنهج المصري تحديداً.' },
+  { id: 'f2', question: 'هل النظام هيستبدل المدرّس؟', answer: 'لأ — بالعكس. المدرّس بياخد داشبورد أسبوعي بيقوله مين فاهم ومين متعثر، فيدخل الحصة مستعد أكتر. الذكاء الاصطناعي أداة للمدرّس، مش بديل.' },
   { id: 'f3', question: 'ابني هيستخدم النظام إزاي؟', answer: 'الطالب بيكتب أو يبعت صوت في أي وقت — النظام بيرد فوراً بنص أو رسم تفاعلي. كمان النظام نفسه بيقترح جلسات كاملة لما يحس إن الطالب محتاجها.' },
   { id: 'f4', question: 'الاشتراك بكم؟', answer: '299 جنيه شهرياً لكل طالب، وكورس الصيف 399 جنيه. للمقارنة: الحصة الخصوصية الواحدة في مصر بتبدأ من 120 جنيه وبتوصل 500، يعني الاشتراك الشهري كله أرخص من حصة واحدة. أول أسبوعين مجانية تماماً، ومن غير أي التزام. طرق الدفع الإلكتروني هتتفعّل قريب.' },
   { id: 'f5', question: 'هل بيانات ابني آمنة؟', answer: 'بيانات كل طالب محمية بصلاحيات على مستوى الحساب، فمفيش طالب يقدر يشوف بيانات غيره. بنخزن أقل قدر ممكن من البيانات، ومش بنبيعها لأي جهة.' },
 ];
 
 export const PLAN_TIERS: PlanTier[] = [
-  { id: 'trial', name: 'تجربة مجانية', price: 0, currency: 'جنيه', period: 'أسبوعين', features: ['وصول كامل لكل الميزات', 'رسائل نصية 24/7', 'جلسات تفاعلية', 'تقرير أولي لولي الأمر'], highlight: false },
-  { id: 'monthly', name: 'الاشتراك الشهري', price: 299, currency: 'جنيه', period: 'شهرياً', features: ['رسائل نصية وصوتية 24/7', 'جلسات تفاعلية غير محدودة', 'سبورة تفاعلية لكل المواد', 'تقارير أسبوعية لولي الأمر', 'تقرير نهاية الترم + اكتشاف المهارة', 'كورس صيفي مخصص'], highlight: true },
+  { id: 'trial', name: 'تجربة مجانية', price: 0, currency: 'جنيه', period: 'أسبوعين', features: ['وصول كامل لكل الميزات', 'رسائل نصية ٢٤/٧', 'جلسات تفاعلية', 'تقرير أولي لولي الأمر'], highlight: false },
+  { id: 'monthly', name: 'الاشتراك الشهري', price: 299, currency: 'جنيه', period: 'شهريًا', features: ['رسائل نصية وصوتية ٢٤/٧', 'جلسات تفاعلية غير محدودة', 'سبورة تفاعلية لكل المواد', 'تقارير أسبوعية لولي الأمر', 'تقرير نهاية الترم + اكتشاف المهارة', 'كورس صيفي مخصص'], highlight: true },
   { id: 'summer', name: 'كورس الصيف', price: 399, currency: 'جنيه', period: 'برنامج كامل', features: ['8 أسابيع مخصصة لكل طالب', 'مبنية على بيانات الترم', 'بناء مهارة عملية', 'تقرير نهائي بمسار مهني مقترح'], highlight: false },
 ];
 
@@ -498,12 +498,12 @@ export const WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
   },
   {
     id: 'wt9', trigger: 'welcome', recipient: 'student',
-    template: 'أهلاً بيك يا {studentName} في The Primer! أنا مدرّسك الشخصي — هكون معاك 24/7. اكتبلي في أي وقت أي سؤال.',
+    template: 'أهلاً بيك يا {studentName} في Your prime! أنا مدرّسك الشخصي — هكون معاك 24/7. اكتبلي في أي وقت أي سؤال.',
     enabled: true, variables: ['studentName'],
   },
   {
     id: 'wt10', trigger: 'welcome', recipient: 'parent',
-    template: 'أهلاً بيك يا {parentName}! ابنك {studentName} انضم لـ The Primer. هتوصلك تقارير دورية عن تقدمه. أول أسبوعين مجانية.',
+    template: 'أهلاً بيك يا {parentName}! ابنك {studentName} انضم لـ Your prime. هتوصلك تقارير دورية عن تقدمه. أول أسبوعين مجانية.',
     enabled: true, variables: ['parentName', 'studentName'],
   },
   {

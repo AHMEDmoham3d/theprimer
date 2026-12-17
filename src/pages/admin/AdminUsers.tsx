@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -176,9 +177,7 @@ export function AdminUsers(_: AdminPageProps) {
       setNotice({
         type: 'error',
         text:
-          error instanceof Error
-            ? error.message
-            : 'تعذر تحميل الطلاب.',
+          humanError(error, 'تعذر تحميل الطلاب.'),
       });
 
     } finally {
@@ -287,9 +286,7 @@ export function AdminUsers(_: AdminPageProps) {
       setNotice({
         type: 'error',
         text:
-          error instanceof Error
-            ? error.message
-            : 'تعذر تحديث صلاحية الطالب.',
+          humanError(error, 'تعذر تحديث صلاحية الطالب.'),
       });
 
     } finally {
@@ -459,7 +456,7 @@ export function AdminUsers(_: AdminPageProps) {
               />
 
               <p className="text-sm">
-                جاري تحميل الطلاب من قاعدة البيانات...
+                جارٍ تحميل الطلاب (students)...
               </p>
 
             </div>
@@ -469,7 +466,7 @@ export function AdminUsers(_: AdminPageProps) {
             <EmptyState
               icon={<UserCircle size={28} />}
               title="لا يوجد طلاب مسجلون"
-              description="سيظهر هنا الطلاب المسجلون في قاعدة البيانات."
+              description="سيظهر هنا الطلاب المسجلون (students)."
             />
 
           ) : filteredStudents.length === 0 ? (
@@ -697,7 +694,7 @@ export function AdminUsers(_: AdminPageProps) {
                                   className="animate-spin"
                                 />
 
-                                جاري الحفظ...
+                                جارٍ الحفظ...
 
                               </span>
 

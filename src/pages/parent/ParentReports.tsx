@@ -12,9 +12,9 @@ export function ParentReports() {
       <h2 className="text-xl font-bold text-white">التقارير</h2>
       {children.map((child) => (
         <Card key={child.id}>
-          <h3 className="mb-4 font-bold text-white">{child.name}: نتايج الدروس</h3>
+          <h3 className="mb-4 font-bold text-white">{child.name}: نتائج الدروس</h3>
           {child.mastery.length === 0 ? (
-            <p className="text-sm text-neutral-500">لسه مفيش نتايج. هتظهر هنا بعد أول درس وامتحان.</p>
+            <p className="text-sm text-neutral-500">لسه مفيش نتائج. هتظهر هنا بعد أول درس وامتحان.</p>
           ) : (
             <div className="space-y-3">
               {child.mastery.map((m, i) => (

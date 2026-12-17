@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { useState } from 'react';
 import { Users } from 'lucide-react';
 import { Card } from '@/components/ui';
@@ -15,7 +16,7 @@ export function ParentCodeCard() {
       const result = await studentAccountRequest('parent_code');
       setCode(String(result?.code ?? ''));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر إنشاء الكود.');
+      setError(humanError(e, 'تعذّر إنشاء الكود.'));
     } finally {
       setBusy(false);
     }

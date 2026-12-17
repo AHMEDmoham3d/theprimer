@@ -110,9 +110,18 @@ export type ShapeInstruction = {
   durationMs?: number;
 };
 
+// What the tutor writes on the board, in order, with no coordinates: the
+// renderer decides where everything goes.
+export type BoardBlock = {
+  kind: 'title' | 'line' | 'box' | 'arrow';
+  text?: string;
+  highlight?: boolean;
+};
+
 export type StepAnimation = {
   id: string;
   label: string;
+  blocks?: BoardBlock[];
   shapes: ShapeInstruction[];
   narration: string;
   durationMs: number;

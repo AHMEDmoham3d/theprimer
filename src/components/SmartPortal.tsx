@@ -1,3 +1,4 @@
+import { humanError } from '@/lib/errors';
 import { studentAccountRequest } from '@/lib/studentAuth';
 
 import { useState, useEffect } from 'react';
@@ -9,6 +10,8 @@ import {
   Sparkles,
   Loader2,
   Users,
+  Presentation,
+  Building2,
   ArrowRight,
   Zap,
 } from 'lucide-react';
@@ -67,7 +70,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       const student = await studentAccountRequest('claim', { code: claimCode.trim() });
       localStorage.setItem('current_student_id', student.id);
       onChoose('student', student.id);
-    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الدخول.'); }
+    } catch (e) { setError(humanError(e, 'تعذّر الدخول.')); }
     finally { setSubmitting(false); }
   }
 
@@ -254,7 +257,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
     if (!selectedGrade) {
       setError(
         lang === 'ar'
-          ? 'مفيش صف دراسي صالح للاختيار في المنهج ده. راجع الصفوف المسجلة في قاعدة البيانات.'
+          ? 'مفيش صف دراسي متاح في المنهج ده دلوقتي. جرّب منهج تاني أو كلّم الدعم.'
           : 'No valid grade is available for this curriculum. Check the grades in the database.'
       );
       return;
@@ -331,8 +334,8 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
               <div className="rounded-2xl rounded-tr-sm border border-[#2a2a2a] bg-[#141414] p-4">
                 <p className="text-sm text-neutral-200 leading-relaxed">
                   {lang === 'ar'
-                    ? 'أهلاً بيك! أنا The Primer — مدرّسك الشخصي الذكي. عشان أقدر أساعدك صح، محتاج أعرف إنت مين. اختار اللي يناسبك تحت.'
-                    : "Welcome! I'm The Primer — your personal AI tutor. To help you the right way, I need to know who you are. Choose what fits you below."}
+                    ? 'أهلاً بيك! أنا Your prime — مدرّسك الشخصي الذكي. عشان أقدر أساعدك صح، محتاج أعرف إنت مين. اختار اللي يناسبك تحت.'
+                    : "Welcome! I'm Your prime — your personal AI tutor. To help you the right way, I need to know who you are. Choose what fits you below."}
                 </p>
               </div>
             </div>
@@ -373,6 +376,50 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                 <div className="flex-1">
                   <h3 className="text-base font-bold text-white">{t.parent}</h3>
                   <p className="text-xs text-neutral-400 mt-1">{t.parentDesc}</p>
+                </div>
+                {lang === 'ar' ? (
+                  <ArrowLeft size={20} className="text-neutral-600 group-hover:text-white transition" />
+                ) : (
+                  <ArrowRight size={20} className="text-neutral-600 group-hover:text-white transition" />
+                )}
+              </button>
+
+              <button
+                onClick={() => onChoose('school')}
+                className="group flex w-full items-center gap-4 rounded-2xl border border-[#2a2a2a] bg-gradient-to-l from-[#141414] to-[#0f0f0f] p-5 text-right transition hover:border-white hover:from-[#1a1a1a]"
+              >
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-neutral-800 text-white transition group-hover:bg-white group-hover:text-black">
+                  <Building2 size={26} />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-base font-bold text-white">{lang === 'ar' ? 'أنا مدرسة' : "I'm a school"}</h3>
+                  <p className="text-xs text-neutral-400 mt-1">
+                    {lang === 'ar'
+                      ? 'ادخل بإيميل المدرسة اللي الشركة سجّلته.'
+                      : 'Sign in with the school email registered for you.'}
+                  </p>
+                </div>
+                {lang === 'ar' ? (
+                  <ArrowLeft size={20} className="text-neutral-600 group-hover:text-white transition" />
+                ) : (
+                  <ArrowRight size={20} className="text-neutral-600 group-hover:text-white transition" />
+                )}
+              </button>
+
+              <button
+                onClick={() => onChoose('teacher')}
+                className="group flex w-full items-center gap-4 rounded-2xl border border-[#2a2a2a] bg-gradient-to-l from-[#141414] to-[#0f0f0f] p-5 text-right transition hover:border-white hover:from-[#1a1a1a]"
+              >
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-neutral-800 text-white transition group-hover:bg-white group-hover:text-black">
+                  <Presentation size={26} />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-base font-bold text-white">{lang === 'ar' ? 'أنا مدرّس' : "I'm a teacher"}</h3>
+                  <p className="text-xs text-neutral-400 mt-1">
+                    {lang === 'ar'
+                      ? 'ادخل بإيميل المدرسة اللي الإدارة سجّلتك بيه.'
+                      : 'Sign in with the school email your admin registered.'}
+                  </p>
                 </div>
                 {lang === 'ar' ? (
                   <ArrowLeft size={20} className="text-neutral-600 group-hover:text-white transition" />
@@ -478,7 +525,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                         <option value="">
                           {loadingGrades
                             ? lang === 'ar'
-                              ? 'جاري تحميل المراحل...'
+                              ? 'جارٍ تحميل المراحل...'
                               : 'Loading stages...'
                             : lang === 'ar'
                               ? 'اختار المنهج الأول'
@@ -514,7 +561,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                       {loadingGrades && (
                         <option value="">
                           {lang === 'ar'
-                            ? 'جاري تحميل الصفوف...'
+                            ? 'جارٍ تحميل الصفوف...'
                             : 'Loading grades...'}
                         </option>
                       )}
@@ -522,7 +569,7 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                       {!loadingGrades && gradeOptions.length === 0 && (
                         <option value="">
                           {lang === 'ar'
-                            ? 'لا توجد صفوف متاحة'
+                            ? 'مفيش صفوف متاحة'
                             : 'No grades available'}
                         </option>
                       )}

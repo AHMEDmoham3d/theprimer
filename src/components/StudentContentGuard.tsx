@@ -104,7 +104,7 @@ export function StudentContentGuard({
           />
 
           <p className="text-sm text-neutral-400">
-            جاري التحقق من صلاحية الوصول...
+            جارٍ التحقق من صلاحية الوصول...
           </p>
         </div>
       </div>
@@ -128,7 +128,7 @@ export function StudentContentGuard({
 
           <p className="text-sm leading-7 text-neutral-400">
             تم إيقاف صلاحية الوصول إلى المحتوى التعليمي
-            لهذا الحساب بواسطة إدارة The Primer.
+            لهذا الحساب بواسطة إدارة Your prime.
             برجاء التواصل مع الإدارة لمعرفة التفاصيل.
           </p>
 

@@ -160,7 +160,7 @@ function AddTeacherModal({ schools, onClose, onCreated }: { schools: SchoolRow[]
 
         <button onClick={submit} disabled={submitting} className="btn-primary w-full mt-5 disabled:opacity-50">
           {submitting ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-          {submitting ? 'جاري الإضافة...' : 'إضافة المدرّس'}
+          {submitting ? 'جارٍ الإضافة...' : 'إضافة المدرّس'}
         </button>
       </div>
     </div>

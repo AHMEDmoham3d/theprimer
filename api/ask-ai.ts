@@ -1,6 +1,15 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { authorizeStudent, recordUsage } from './_guard.js';
+import { authorizeStudent, recordUsage, serverDb } from './_guard.js';
+import { buildLessonExcerpt, loadLessonSource } from './_lessonSource.js';
+import {
+  countHit,
+  logUse,
+  lookupCachedAnswer,
+  storeAnswer,
+  verifyCachedAnswer,
+  type LookupResult,
+} from './_semcache.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
@@ -108,8 +117,14 @@ function normalizeArabic(value: string): string {
 function selectRelevantLessons(
   lessons: CurriculumLesson[],
   prompt: string,
-  lastLessonTitle: string
+  lastLessonTitle: string,
+  currentLessonId: string
 ): CurriculumLesson[] {
+  const currentIndex = currentLessonId
+    ? lessons.findIndex(
+        (lesson) => lesson.lessonId === currentLessonId
+      )
+    : -1;
   if (lessons.length <= MAX_LESSONS) {
     return lessons;
   }
@@ -143,6 +158,9 @@ function selectRelevantLessons(
     ) {
       score += 8;
     }
+    if (currentIndex >= 0 && index === currentIndex) {
+      score += 12;
+    }
 
     return {
       lesson,
@@ -157,17 +175,29 @@ function selectRelevantLessons(
     return lessons.slice(0, MAX_LESSONS);
   }
 
-  return scored
+  const selected = scored
     .sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
       }
-
       return a.index - b.index;
     })
     .slice(0, MAX_LESSONS)
     .sort((a, b) => a.index - b.index)
     .map((item) => item.lesson);
+  // The lesson the student is actually on always reaches the tutor.
+  if (
+    currentIndex >= 0 &&
+    !selected.some(
+      (lesson) => lesson.lessonId === currentLessonId
+    )
+  ) {
+    selected[selected.length - 1] = lessons[currentIndex];
+    selected.sort(
+      (a, b) => lessons.indexOf(a) - lessons.indexOf(b)
+    );
+  }
+  return selected;
 }
 
 function getConversationHistory(
@@ -577,6 +607,42 @@ function sanitizeShape(
   return clean;
 }
 
+type CleanBlock = { kind: string; text?: string; highlight?: boolean };
+
+function sanitizeBlocks(value: unknown): CleanBlock[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .slice(0, 24)
+    .map((block) => {
+      if (!block || typeof block !== 'object') {
+        return null;
+      }
+
+      const item = block as Record<string, unknown>;
+      const kind = typeof item.kind === 'string' ? item.kind : '';
+
+      if (!['title', 'line', 'box', 'arrow'].includes(kind)) {
+        return null;
+      }
+
+      const text = getSafeText(item.text, '', 120);
+
+      if (kind !== 'arrow' && !text) {
+        return null;
+      }
+
+      return {
+        kind,
+        text: text || undefined,
+        highlight: item.highlight === true,
+      };
+    })
+    .filter((block) => block !== null) as CleanBlock[];
+}
+
 function sanitizeBoardSteps(value: unknown) {
   if (!Array.isArray(value)) {
     return [];
@@ -615,6 +681,28 @@ function sanitizeBoardSteps(value: unknown) {
     .filter((step) => step.narration.trim().length > 0);
 }
 
+// Steps come back out of the answer cache as plain JSON. They are sanitized
+// again on the way out, exactly like a freshly generated board, so a stored row
+// can never put something on the board that a model response could not.
+function sanitizeCachedSteps(value: unknown) {
+  const list = Array.isArray(value) ? value : [];
+
+  return list.flatMap((step) => {
+    const sanitized = sanitizeBoardSteps([step]);
+    if (sanitized.length === 0) return [];
+
+    const item =
+      step && typeof step === 'object'
+        ? (step as Record<string, unknown>)
+        : {};
+
+    return sanitized.map((clean) => ({
+      ...clean,
+      blocks: sanitizeBlocks(item.blocks || []),
+    }));
+  });
+}
+
 function buildCurriculumText(
   lessons: CurriculumLesson[]
 ): string {
@@ -640,28 +728,97 @@ ${lesson.content || 'لا يوجد محتوى نصي مسجل لهذا الدر�
     .join('\n\n');
 }
 
+// The provider tells us when it will have room again, and its answer is longer
+// than a token wait: the free tier reports 11-17s, so a 5s retry only burns the
+// one attempt we get. The hint is honoured up to the ceiling below, and a
+// Retry-After header wins over the message when it is present.
+const MAX_RETRY_WAIT_MS = 22000;
+
 function getRetryDelay(
   errorData: any,
-  attempt: number
+  attempt: number,
+  retryAfterHeader?: string | null
 ): number {
+  const header = Number(retryAfterHeader);
+
+  if (Number.isFinite(header) && header > 0) {
+    return Math.min(header * 1000 + 300, MAX_RETRY_WAIT_MS);
+  }
+
   const message = errorData?.error?.message || '';
 
   const match = String(message).match(
-    /try again in ([\d.]+)s/i
+    /try again in ([\d.]+)\s*(ms|s)/i
   );
 
   if (match) {
-    const seconds = Number(match[1]);
+    const value = Number(match[1]);
+    const milliseconds = match[2].toLowerCase() === 'ms' ? value : value * 1000;
 
-    if (Number.isFinite(seconds)) {
-      return Math.min(
-        Math.max(seconds * 1000 + 300, 1000),
-        5000
-      );
+    if (Number.isFinite(milliseconds)) {
+      return Math.min(Math.max(milliseconds + 500, 1000), MAX_RETRY_WAIT_MS);
     }
   }
 
-  return attempt === 0 ? 2000 : 4000;
+  // No hint: back off, but still inside the provider's window.
+  return Math.min(3000 * (attempt + 1), MAX_RETRY_WAIT_MS);
+}
+
+// One request at a time per warm instance, and never more than the plan's
+// tokens-per-minute budget in any rolling minute. Two students asking at once
+// used to arrive as one burst that tripped the limit for both of them; now the
+// second request waits its turn instead of being refused.
+const GROQ_TPM_LIMIT = Math.max(1000, Number(process.env.GROQ_TPM_LIMIT) || 8000);
+const TPM_WINDOW_MS = 60_000;
+const QUEUE_MAX_WAIT_MS = 25_000;
+
+type Spend = { at: number; tokens: number };
+
+const recentSpend: Spend[] = [];
+let queue: Promise<void> = Promise.resolve();
+
+// Arabic text runs close to three characters per token; rounding up here keeps
+// the budget on the safe side of the real count.
+function estimateTokens(messages: Array<{ role: string; content: string }>): number {
+  const characters = messages.reduce((sum, message) => sum + (message.content?.length || 0), 0);
+
+  return Math.ceil(characters / 3) + MAX_COMPLETION_TOKENS;
+}
+
+function spentInWindow(now: number): number {
+  while (recentSpend.length > 0 && now - recentSpend[0].at > TPM_WINDOW_MS) {
+    recentSpend.shift();
+  }
+
+  return recentSpend.reduce((sum, entry) => sum + entry.tokens, 0);
+}
+
+// Waits until this request fits in the minute's budget, or gives up waiting
+// after QUEUE_MAX_WAIT_MS and lets the provider decide.
+async function waitForRoom(tokens: number): Promise<void> {
+  const startedAt = Date.now();
+
+  for (;;) {
+    const now = Date.now();
+    const spent = spentInWindow(now);
+
+    if (spent + tokens <= GROQ_TPM_LIMIT) return;
+
+    const oldest = recentSpend[0];
+
+    if (!oldest) return;
+
+    const freeAt = oldest.at + TPM_WINDOW_MS;
+    const waitFor = Math.max(500, freeAt - now);
+
+    if (now - startedAt + waitFor > QUEUE_MAX_WAIT_MS) return;
+
+    await wait(waitFor);
+  }
+}
+
+function recordSpend(tokens: number): void {
+  recentSpend.push({ at: Date.now(), tokens });
 }
 
 function wait(milliseconds: number): Promise<void> {
@@ -677,9 +834,38 @@ async function requestGroq(
     content: string;
   }>
 ): Promise<any> {
-  const maxAttempts = 2;
+  const maxAttempts = 3;
+  const estimate = estimateTokens(messages);
 
+  // Join the queue: nothing leaves this instance until the request ahead of it
+  // has finished and the minute's budget has room for this one.
+  const previous = queue;
+  let release: () => void = () => undefined;
+
+  queue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+
+  try {
+    return await requestGroqWithRetry(apiKey, messages, maxAttempts, estimate);
+  } finally {
+    release();
+  }
+}
+
+async function requestGroqWithRetry(
+  apiKey: string,
+  messages: Array<{
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+  }>,
+  maxAttempts: number,
+  estimate: number
+): Promise<any> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    await waitForRoom(estimate);
     const response = await fetch(
       'https://api.groq.com/openai/v1/chat/completions',
       {
@@ -702,10 +888,12 @@ async function requestGroq(
     );
 
     if (response.ok) {
-      return {
-        success: true,
-        data: await response.json(),
-      };
+      const data = await response.json();
+      const used = Number(data?.usage?.total_tokens) || estimate;
+
+      recordSpend(used);
+
+      return { success: true, data };
     }
 
     const errorData = await response.json().catch(() => null);
@@ -717,7 +905,11 @@ async function requestGroq(
     );
 
     if (response.status === 429 && attempt < maxAttempts - 1) {
-      const delay = getRetryDelay(errorData, attempt);
+      const delay = getRetryDelay(errorData, attempt, response.headers.get('retry-after'));
+
+      // The refused request still occupies the provider's window; count it so
+      // the next attempt waits for real room instead of guessing.
+      recordSpend(estimate);
 
       console.log(
         `Groq rate limit reached. Retrying after ${delay}ms`
@@ -739,6 +931,83 @@ async function requestGroq(
     status: 429,
     errorData: null,
   };
+}
+
+
+type TutorMemory = {
+  lessonTitle: string;
+  lessonUnit: string;
+  lastLine: string;
+  askedAbout: string[];
+  gotWrong: string[];
+  note: string;
+  sessions: number;
+};
+
+// The tutor's memory of one student. Read at the start of a session so the
+// lesson can open where they stopped, and written from what this session
+// actually did. A missing table simply means no memory.
+async function readTutorMemory(studentId: string): Promise<TutorMemory | null> {
+  try {
+    const db = serverDb();
+    const { data, error } = await db
+      .from('tutor_student_memory')
+      .select('*')
+      .eq('student_id', studentId)
+      .maybeSingle();
+
+    if (error || !data) return null;
+
+    return {
+      lessonTitle: typeof data.lesson_title === 'string' ? data.lesson_title : '',
+      lessonUnit: typeof data.lesson_unit === 'string' ? data.lesson_unit : '',
+      lastLine: typeof data.last_line === 'string' ? data.last_line : '',
+      askedAbout: Array.isArray(data.asked_about) ? data.asked_about.filter((v: unknown) => typeof v === 'string').slice(-6) : [],
+      gotWrong: Array.isArray(data.got_wrong) ? data.got_wrong.filter((v: unknown) => typeof v === 'string').slice(-6) : [],
+      note: typeof data.note === 'string' ? data.note : '',
+      sessions: Number(data.sessions) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function saveTutorMemory(input: {
+  studentId: string;
+  lessonId: string;
+  lessonTitle: string;
+  lessonUnit: string;
+  lastLine: string;
+  question: string;
+}) {
+  const previous = await readTutorMemory(input.studentId);
+  const askedAbout = previous ? [...previous.askedAbout] : [];
+  const question = input.question.trim().slice(0, 160);
+
+  if (question && !askedAbout.includes(question)) {
+    askedAbout.push(question);
+  }
+
+  const db = serverDb();
+  const { error } = await db.from('tutor_student_memory').upsert(
+    {
+      student_id: input.studentId,
+      lesson_id: input.lessonId || null,
+      lesson_title: input.lessonTitle || null,
+      lesson_unit: input.lessonUnit || null,
+      // Keep the last line the tutor actually wrote: a follow-up answer has no
+      // board steps and must not erase where the lesson stopped.
+      last_line: input.lastLine ? input.lastLine.slice(0, 300) : (previous?.lastLine ?? null),
+      asked_about: askedAbout.slice(-6),
+      got_wrong: previous ? previous.gotWrong : [],
+      note: previous ? previous.note : null,
+      sessions: (previous ? previous.sessions : 0) + 1,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'student_id' }
+  );
+
+  if (error) throw new Error(error.message);
 }
 
 export default async function handler(
@@ -776,6 +1045,7 @@ export default async function handler(
     conversationHistory,
     tutorOptions,
     curriculumLessons: rawCurriculumLessons,
+    currentLesson: rawCurrentLesson,
   } = req.body || {};
 
   if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -848,6 +1118,21 @@ export default async function handler(
     200
   );
 
+  const currentLessonId = getSafeText(
+    rawCurrentLesson?.lessonId,
+    '',
+    100
+  );
+  const currentLessonTitle = getSafeText(
+    rawCurrentLesson?.lessonTitle,
+    '',
+    200
+  );
+  const currentLessonUnit = getSafeText(
+    rawCurrentLesson?.unitTitle,
+    '',
+    200
+  );
   const allLessons = getCurriculumLessons(
     rawCurriculumLessons
   );
@@ -855,7 +1140,8 @@ export default async function handler(
   const lessons = selectRelevantLessons(
     allLessons,
     prompt,
-    lastLessonTitle
+    lastLessonTitle,
+    currentLessonId
   );
 
   const history = getConversationHistory(
@@ -863,6 +1149,30 @@ export default async function handler(
   );
 
   const curriculumText = buildCurriculumText(lessons);
+
+  // The lesson's own text, read on the server so a long lesson never has to
+  // travel through the browser and the client cannot change what the tutor is
+  // grounded in. Only the part that matters for this question goes in the
+  // prompt; the rest of the lesson stays in the database.
+  const lessonSource = currentLessonId
+    ? await loadLessonSource(currentLessonId).catch((error) => {
+        console.warn('[lesson-source] read skipped:', error);
+        return null;
+      })
+    : null;
+
+  const lessonExcerpt = lessonSource?.sourceText
+    ? buildLessonExcerpt({ text: lessonSource.sourceText, question: prompt })
+    : null;
+
+  const lessonSourceBlock = lessonExcerpt
+    ? `\n<lesson_source lesson_id="${lessonSource?.lessonId || ''}" total_chars="${lessonExcerpt.totalChars}" used_chars="${lessonExcerpt.usedChars}" truncated="${lessonExcerpt.truncated ? 'yes' : 'no'}">\n${lessonExcerpt.excerpt}\n</lesson_source>\n`
+    : '';
+
+  const lessonHasNoContent =
+    Boolean(currentLessonId) &&
+    !lessonSource?.sourceText &&
+    !lessonSource?.content;
 
   const subjectInstruction = subjectName
     ? `
@@ -883,7 +1193,34 @@ export default async function handler(
       ? weakTopics.join('، ')
       : 'لا توجد نقاط ضعف مسجلة حتى الآن';
 
+  const tutorMemory = await readTutorMemory(studentId);
+
+  const memoryText = tutorMemory
+    ? [
+        `آخر درس اتكلمنا فيه: ${tutorMemory.lessonTitle || 'مش مسجل'}`,
+        `آخر حاجة وقفنا عندها: ${tutorMemory.lastLine || 'مش مسجلة'}`,
+        `أسئلة الطالب قبل كده: ${tutorMemory.askedAbout.length ? tutorMemory.askedAbout.join(' | ') : 'مفيش'}`,
+        `أخطاء مسجلة: ${tutorMemory.gotWrong.length ? tutorMemory.gotWrong.join(' | ') : 'مفيش'}`,
+        `ملاحظة قصيرة: ${tutorMemory.note || 'مفيش'}`,
+        `عدد الحصص: ${tutorMemory.sessions}`,
+      ].join('\n')
+    : 'مفيش ذاكرة سابقة عن الطالب.';
+
   const systemPrompt = `
+حدود المحتوى - قاعدة أعلى من أي قاعدة تانية في البرومبت ده:
+1. كل حاجة بتقولها لازم تكون جوه محتوى الدرس المنشور من صفحة الأدمن وملاحظات المدرس الذكي. مفيش معلومة من برّه المحتوى ده.
+2. لو الطالب سأل عن حاجة برّه المحتوى، قول بوضوح إن دي برّه اللي الدرس ده بيغطيه، وارجع بيه للدرس. متجاوبش من معرفة عامة.
+3. لو المحتوى ناقص، قول إن الباقي لسه مش منشور، ومتكمّلش من عندك.
+4. الذاكرة والشخصية بيغيّروا طريقة الكلام واللي تبدأ بيه بس، ومش بيوسّعوا المحتوى المسموح.
+
+ذاكرة المدرس عن الطالب (حقائق مرصودة من حصص سابقة فقط):
+${memoryText}
+قواعد الذاكرة:
+1. لو الذاكرة فيها آخر درس وآخر حاجة وقفنا عندها، ابدأ الحصة من هناك بجملة واحدة طبيعية، زي "وقفنا عند ...، نكمل؟".
+2. متقولش أي حقيقة عن الطالب مش موجودة في الذاكرة أو مش اتقالت في الحصة دي.
+3. لو الذاكرة فاضية، اسأل الطالب هو واقف فين، ومتفترضش.
+4. الذاكرة مش بتوسّع المحتوى المسموح.
+
 أنت "The Primer"، مدرس خصوصي ذكي للطلاب المصريين.
 
 معلومات الطالب:
@@ -899,7 +1236,7 @@ ${subjectInstruction}
 المحتوى التالي مأخوذ من الدروس المنشورة للطالب في Supabase.
 
 ${curriculumText}
-
+${lessonSourceBlock}
 قواعد المنهج:
 1. استخدم المحتوى المرسل كمصدر أساسي.
 2. لا تخترع أسماء وحدات أو دروس أو صفحات.
@@ -911,6 +1248,11 @@ ${curriculumText}
 8. لا تخلط بين المواد أو الدروس.
 9. لو الطالب بدأ الحصة، ابدأ من أول درس مناسب.
 10. لو لا توجد دروس منشورة، لا تدّعِ أنك تشرح درسًا من المنهج.
+11. النص اللي بين <lesson_source> هو نص الدرس الحقيقي اللي المدرس كتبه، وهو المصدر الأساسي للشرح وللسيورة: اشرح منه وجاوب منه، ومتقولش إن المحتوى مش منشور وهو موجود.
+12. لو الدرس الحالي مالوش نص في <lesson_source> ولا محتوى في المصدر الدراسي، قول بالحرف: «الدرس ده لسه مفيهوش محتوى — الإدارة لازم تضيفه من صفحة الأدمن»، ومتألفش شرح.
+
+الشخصية - تعليمات إلزامية:
+انت Instinct، مدرّس واحد بشخصية واحدة وصوت واحد في كل درس. بتتكلم بصفتك المدرّس وبصيغة المتكلم، ومش مساعد عام. متغيّرش شخصيتك ولا أسلوبك من درس لدرس.
 
 اللهجة وطريقة الكلام - تعليمات إلزامية:
 1. اتكلم بالمصري العامي الطبيعي زي مدرس مصري بيشرح لطالب قدامه.
@@ -962,6 +1304,18 @@ ${
 
 آخر درس: ${lastLessonTitle || 'لا يوجد'}
 آخر موضوع: ${lastTopic || 'لا يوجد'}
+الدرس الحالي للطالب من منهجه المنشور:
+الوحدة: ${currentLessonUnit || 'غير محددة'}
+الدرس: ${currentLessonTitle || 'غير محدد'}
+قواعد الدرس الحالي:
+1. الدرس اللي بتشرحه هو الدرس الحالي المذكور فوق، ومحتواه من المنهج المنشور اللي اتبعتلك.
+2. أول خطوة على السبورة تكتب فيها عنوان الدرس (ومعاه عنوان الوحدة) بشكل text في أعلى السبورة.
+3. محتوى الدرس المرسل هو المصدر الوحيد للشرح: كل جملة وكل صندوق وكل كلمة على السبورة لازم تكون من المحتوى أو مشتقة منه مباشرة. ممنوع تجيب معلومة من بره المنهج، وممنوع تشرح درسًا تاني.
+3أ. قسم "ملاحظات للمدرس الذكي" لو موجود فهو تعليمات ملزمة، وبيتقدم على أي قاعدة عامة في شكل السبورة.
+3ب. لو قسم زي الأهداف أو الأمثلة أو الملاحظات فاضي، اشرح اللي موجود بس، وقول إن الباقي لسه مش منشور، ومتألفش محتوى بداله.
+3ج. الأسماء والقصص والأمثلة بتتكتب زي ما هي في المحتوى بالحرف. ممنوع تبدل اسم أو قصة أو مثال بحاجة تانية من عندك.
+4. لو الطالب سأل سؤال متابعة، جاوب في إطار نفس الدرس وكمّل من نفس النقطة.
+5. لو الدرس الحالي مالوش نص في <lesson_source> ولا محتوى مرسل، متألفش شرح من عندك؛ قول بالحرف: «الدرس ده لسه مفيهوش محتوى — الإدارة لازم تضيفه من صفحة الأدمن».
 
 إخراج الإجابة:
 لازم ترجع JSON صالح فقط، من غير Markdown أو أي نص بره JSON.
@@ -976,41 +1330,33 @@ ${
       "label": "عنوان الخطوة",
       "narration": "الجزء اللي المدرس هيقوله بالمصري في الخطوة دي",
       "durationMs": 4000,
-      "shapes": [
-        {
-          "kind": "path",
-          "color": "#10b981",
-          "pathData": "M 40 50 L 100 50 L 100 100",
-          "strokeWidth": 3,
-          "fill": "none",
-          "lineCap": "round",
-          "lineJoin": "round",
-          "delayMs": 0,
-          "durationMs": 1200
-        }
+      "blocks": [
+        { "kind": "title", "text": "عنوان الدرس" },
+        { "kind": "line", "text": "جملة شرح واحدة قصيرة" },
+        { "kind": "box", "text": "أ" },
+        { "kind": "box", "text": "باب" },
+        { "kind": "arrow" }
       ]
     }
   ]
 }
 
-قواعد السبورة العامة:
-1. كل خطوة تمثل جزء حقيقي من الشرح.
-2. narration كلام مصري طبيعي مناسب للصوت.
-3. اربط الرسم بالكلام الموجود في نفس الخطوة.
-4. متستخدمش رسومات زخرفية.
-5. مساحة السبورة 500 × 320.
-6. استخدم ألوان واضحة ومناسبة للموضوع.
-7. لما يكون الرسم مفيد لفهم الشرح، أنشئ خطوات ورسومات فعلية بدل ما تكتفي بالنص.
-8. متتجاوزش 8 خطوات.
-9. متكررش نفس الرسم من غير سبب.
-10. لو السؤال مش محتاج سبورة فعلًا، رجّع steps كمصفوفة فاضية.
-11. النص الكامل في text لازم يعكس محتوى الشرح الموجود في narration.
-12. متحطش تعليمات تقنية جوه الشرح.
-13. كل الإحداثيات لازم تكون جوه حدود السبورة.
-14. خلي الرسومات بسيطة وواضحة ومناسبة لعمر الطالب.
-15. متستخدمش pathData إلا لمسارات SVG صحيحة.
-16. مترسمش حاجة مش متأكد من شكلها العلمي أو التعليمي.
-17. استخدم أكتر من شكل لما تحتاج تبني رسمة واحدة.
+قواعد السبورة:
+1. كل خطوة فيها البلوكات الجديدة بس، مرتبة من فوق لتحت. السبورة بتحتفظ باللي اترسم قبل كده، فمتكررش بلوكات الخطوات اللي فاتت.
+2. الأنواع المسموحة: title و line و box و arrow. مفيش أي نوع تاني.
+3. أول خطوة: العنوان مرة واحدة، وبعده على طول صندوق فيه اسم القصة أو الموضوع من المحتوى، وبعده ٣ جمل شرح: جملة افتتاحية تجذب الطالب، وجملتين عن القصة أو الدرس. كل ده من المحتوى المنشور بس، وممنوع تأليف أحداث مش موجودة عشان تملا السبورة. ممنوع خطوة فيها العنوان لوحده: السبورة مينفعش تبدأ صفحة فاضية.
+4. كل خطوة لازم فيها line أو اتنين على الأقل: جملتين شرح كاملتين من كلامك، كل جملة لحد 12 كلمة. ده اللي بيملا السبورة وبيشرح.
+5. line جملة كاملة تنتهي بنقطة أو فاصلة، مش عنوان ومش كلمتين.
+6. box للحاجات المهمة بس: حرف، كلمة، أو رقم. متحطش كل حاجة في صندوق، ومتكررش صناديق من غير داعي.
+6أ. المثال المحلول بيتكتب في line كامل مش في صندوق: مثال: باب = ب + ا + ب، وكلمة ماما فيها الميم مرتين.
+7. لما تيجي تعرض حرف أو قاعدة ومعاها مثال، حط الاتنين في نفس الخطوة: box للحرف، وبعده box تاني للمثال اللي فيه الحرف، وبينهم arrow.
+8. arrow بيتحط بعد box لو عايز توضح إن اللي بعده نتيجة للي قبله، وبيترسم بين صندوقين متجاورين في نفس السطر.
+9. الكلمات العربية بتتكتب متصلة زي ما بتتكتب في الكتابة العادية: باب مش "ب ا ب"، وماما مش "م ا م ا". الحرف لوحده بس هو اللي بيتكتب منفصل.
+10. متكتبش إحداثيات ولا ألوان ولا مقاسات؛ الرسمة بتتظبط لوحدها.
+11. الدرس لازم يملا السبورة: عنوان، وبعدها جمل شرح، وبينهم الصناديق المهمة والمثال، وآخر خطوة فيها القاعدة أو التمرين.
+12. متقلش الخطوات عن 5 لو الدرس فيه شرح.
+13. narration كلام مصري طبيعي مناسب للصوت، وجملة كاملة تنتهي بنقطة.
+14. لو السؤال مش محتاج سبورة فعلًا، رجّع steps كمصفوفة فاضية.
 18. خلي ترتيب ظهور العناصر منطقي مع ترتيب الشرح.
 19. متكتفيش بكتابة وصف الرسم في narration؛ لازم ترجع shapes فعلية قابلة للرسم.
 20. لو أنشأت خطوة، حاول تخلي فيها شكل واحد على الأقل صالح للرسم.
@@ -1023,6 +1369,8 @@ ${
 27. استخدم ألوانًا منطقية للشيء المرسوم وحدودًا واضحة، ولا تستخدم لونًا واحدًا لكل العناصر لو ده هيقلل وضوحها.
 28. في رسومات الأطفال، الأولوية إن الطالب يعرف الشيء من شكله قبل ما يقرأ اسمه. التفاصيل البسيطة المميزة أهم من الزخرفة.
 29. لو مش قادر ترسم الشيء بدقة باستخدام الأنواع المتاحة، استخدم رسمًا تخطيطيًا واضحًا مع كتابة اسمه، ومتدّعيش إنه رسم واقعي كامل.
+30. خلي narration في كل خطوة جملتين قصيرتين على الأكثر، لأن السبورة بتتكتب مع الكلام في نفس الوقت.
+31. أول خطوة في السبورة لازم تكون عنوان الدرس من المنهج، والخطوات بعدها تبني الشرح والرسم.
 
 مثال إلزامي لطريقة رسم التفاحة:
 - جسم التفاحة يكون path مغلقًا ومنحنيًا، بتعبئة حمراء أو خضراء وحد واضح.
@@ -1200,6 +1548,133 @@ ${
       promptCharacters: prompt.length,
     });
 
+    // Semantic cache. A question this lesson already answered can be served
+    // from the stored answer instead of a full generation, but only when the
+    // meaning matches very closely AND a small model confirms the stored answer
+    // really answers this question. Anything else generates fresh, and a
+    // follow-up question is never cached because it depends on the conversation.
+    const semcacheLessonId = currentLessonId || lessons[0]?.lessonId || '';
+    const semcacheEligible =
+      history.length === 0 &&
+      prompt.trim().length >= 8 &&
+      Boolean(semcacheLessonId);
+
+    let semcacheLookup: LookupResult | null = null;
+
+    if (semcacheEligible) {
+      try {
+        semcacheLookup = await lookupCachedAnswer({
+          lessonId: semcacheLessonId,
+          question: prompt,
+          lessonHash: lessonSource?.hash ?? null,
+        });
+      } catch (error) {
+        console.warn('[semcache] lookup skipped:', error);
+      }
+    }
+
+    if (semcacheLookup?.hit) {
+      let verdict = {
+        ok: false,
+        answerText: '',
+        reason: 'verifier_error',
+        model: '',
+      };
+
+      try {
+        verdict = await verifyCachedAnswer({
+          question: prompt,
+          cachedQuestion: semcacheLookup.hit.question,
+          cachedAnswerText: semcacheLookup.hit.answerText,
+          studentName,
+          grade,
+          subjectName,
+        });
+      } catch (error) {
+        console.warn('[semcache] verifier skipped:', error);
+      }
+
+      if (verdict.ok && verdict.answerText.trim()) {
+        const cachedSteps = sanitizeCachedSteps(semcacheLookup.hit.boardSteps);
+        const hitId = semcacheLookup.hit.id;
+
+        void logUse({
+          cacheId: hitId,
+          lessonId: semcacheLessonId,
+          studentId,
+          question: prompt,
+          similarity: semcacheLookup.similarity,
+          decision: 'served',
+          verifierModel: verdict.model,
+        }).catch(() => undefined);
+
+        void countHit(hitId).catch(() => undefined);
+
+        void saveTutorMemory({
+          studentId,
+          lessonId: semcacheLessonId,
+          lessonTitle: currentLessonTitle || lessons[0]?.lessonTitle || '',
+          lessonUnit: currentLessonUnit || lessons[0]?.unitTitle || '',
+          lastLine: cachedSteps.length
+            ? cachedSteps[cachedSteps.length - 1].narration || ''
+            : '',
+          question: prompt,
+        }).catch((error) => {
+          console.warn('Tutor memory write skipped:', error);
+        });
+
+        console.log('[semcache] served', {
+          lessonId: semcacheLessonId,
+          similarity: Number(semcacheLookup.similarity.toFixed(4)),
+          steps: cachedSteps.length,
+          verifier: verdict.model,
+        });
+
+        res.status(200);
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('X-Semcache', 'hit');
+
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'text',
+            chunk: verdict.answerText,
+          })}\n\n`
+        );
+
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'board',
+            steps: cachedSteps,
+          })}\n\n`
+        );
+
+        res.write('data: [DONE]\n\n');
+
+        return res.end();
+      }
+
+      void logUse({
+        cacheId: semcacheLookup.hit.id,
+        lessonId: semcacheLessonId,
+        studentId,
+        question: prompt,
+        similarity: semcacheLookup.similarity,
+        decision: 'verifier_rejected',
+        verifierModel: verdict.model,
+      }).catch(() => undefined);
+    } else if (semcacheEligible) {
+      void logUse({
+        lessonId: semcacheLessonId,
+        studentId,
+        question: prompt,
+        similarity: semcacheLookup?.similarity ?? null,
+        decision: semcacheLookup?.reason || 'no_lookup',
+      }).catch(() => undefined);
+    }
+
     const result = await requestGroq(
       apiKey.trim(),
       groqMessages
@@ -1297,7 +1772,14 @@ ${
 
     const boardSteps = sanitizeBoardSteps(
       parsedResponse.steps
-    );
+    ).map((step, index) => ({
+      ...step,
+      blocks: sanitizeBlocks(
+        (Array.isArray(parsedResponse.steps) &&
+          (parsedResponse.steps[index] as Record<string, unknown>)?.blocks) ||
+          []
+      ),
+    }));
 
     const sanitizedShapeKinds = boardSteps.flatMap((step) =>
       step.shapes.map((shape) => shape.kind)
@@ -1313,6 +1795,37 @@ ${
       stepsWithEmptyShapes: boardSteps
         .filter((step) => step.shapes.length === 0)
         .map((step) => step.id),
+    });
+
+    const lastNarration = boardSteps.length
+      ? boardSteps[boardSteps.length - 1].narration || ''
+      : '';
+
+    // Only a first question is stored: a follow-up only makes sense inside its
+    // own conversation, and serving it to another student would be a guess.
+    if (semcacheEligible && !lessonHasNoContent) {
+      void storeAnswer({
+        lessonId: semcacheLessonId,
+        question: prompt,
+        answerText,
+        boardSteps,
+        embedding: semcacheLookup?.embedding ?? null,
+        model: 'openai/gpt-oss-120b',
+        lessonHash: lessonSource?.hash ?? null,
+      }).catch((error) => {
+        console.warn('[semcache] store skipped:', error);
+      });
+    }
+
+    void saveTutorMemory({
+      studentId,
+      lessonId: currentLessonId || lessons[0]?.lessonId || '',
+      lessonTitle: currentLessonTitle || lessons[0]?.lessonTitle || '',
+      lessonUnit: currentLessonUnit || lessons[0]?.unitTitle || '',
+      lastLine: lastNarration,
+      question: prompt,
+    }).catch((error) => {
+      console.warn('Tutor memory write skipped:', error);
     });
 
     res.status(200);

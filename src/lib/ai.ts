@@ -1,5 +1,6 @@
 
-import type { StepAnimation, ShapeInstruction } from '@/types';
+import type { BoardBlock, StepAnimation, ShapeInstruction } from '@/types';
+import { blocksToShapes } from '@/lib/boardLayout';
 import { supabase } from '@/lib/supabase';
 
 export interface StudentContext {
@@ -25,6 +26,12 @@ export interface TutorLessonContext {
   order: number;
 }
 
+export interface TutorCurrentLesson {
+  lessonId: string;
+  lessonTitle: string;
+  unitTitle?: string;
+}
+
 export interface TutorAIOptions {
   conversationHistory?: TutorAIMessage[];
   isFirstMessage?: boolean;
@@ -33,6 +40,9 @@ export interface TutorAIOptions {
 
   // Actual lessons published for the student's selected curriculum.
   curriculumLessons?: TutorLessonContext[];
+
+  // The lesson the student is actually on, so the board writes that lesson.
+  currentLesson?: TutorCurrentLesson | null;
 
   // Receives structured whiteboard steps from the AI backend.
   onBoardSteps?: (steps: StepAnimation[]) => void;
@@ -250,11 +260,40 @@ function isValidBoardSteps(value: unknown): value is StepAnimation[] {
       typeof item.narration === 'string' &&
       typeof item.durationMs === 'number' &&
       Number.isFinite(item.durationMs) &&
-      Array.isArray(item.shapes) &&
-      item.shapes.length <= 12 &&
-      item.shapes.every((shape) => isValidShape(shape))
+      Array.isArray(item.blocks) &&
+      item.blocks.length > 0
+        ? true
+        : Array.isArray(item.shapes) &&
+          item.shapes.length <= 12 &&
+          item.shapes.every((shape) => isValidShape(shape))
     );
   });
+}
+
+// A lesson must never open on an empty board. If the model sends the title on
+// its own, it is folded into the next step so the board starts with content.
+function foldOpeningTitle(list: StepAnimation[]): StepAnimation[] {
+  const opening = list[0];
+
+  if (list.length < 2 || !opening) return list;
+
+  const hasContent = (opening.blocks ?? []).some(
+    (block) => block.kind !== 'title' && (block.text ?? '').trim()
+  );
+
+  if (hasContent) return list;
+
+  const [, next, ...rest] = list;
+
+  return [
+    {
+      ...next,
+      blocks: [...(opening.blocks ?? []), ...(next.blocks ?? [])],
+      narration: [opening.narration, next.narration].filter(Boolean).join(' '),
+      durationMs: (opening.durationMs ?? 0) + (next.durationMs ?? 0),
+    },
+    ...rest,
+  ];
 }
 
 export async function askAITutor(
@@ -266,6 +305,7 @@ export async function askAITutor(
   const {
     onBoardSteps,
     curriculumLessons,
+    currentLesson,
     ...tutorOptions
   } = options || {};
 
@@ -292,6 +332,7 @@ export async function askAITutor(
         lastTopic: tutorOptions.lastTopic || null,
       },
       curriculumLessons: curriculumLessons || [],
+      currentLesson: currentLesson || null,
     }),
   });
 
@@ -360,7 +401,17 @@ export async function askAITutor(
                 }))
               );
 
-              onBoardSteps?.(event.steps);
+              // The model returns blocks without coordinates; the board's own
+              // layout turns them into shapes so nothing can overlap.
+              onBoardSteps?.(
+                foldOpeningTitle(event.steps).map((step: StepAnimation) => ({
+                  ...step,
+                  shapes:
+                    step.blocks && step.blocks.length > 0
+                      ? blocksToShapes(step.blocks as BoardBlock[])
+                      : step.shapes,
+                }))
+              );
             } else {
               console.warn(
                 'Whiteboard event received but its steps are invalid:',
