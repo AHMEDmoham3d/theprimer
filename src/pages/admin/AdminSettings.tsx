@@ -155,7 +155,7 @@ export function AdminSettings({ onNavigate }: AdminPageProps) {
             <Card>
               <h3 className="mb-4 font-bold text-white">مفاتيح API</h3>
               <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-6 text-amber-200">
-                المفاتيح الحقيقية متخزنة في إعدادات المشروع على Vercel، والقائمة دي للعرض بس. المفاتيح اللي تحت وهمية ومش بتستخدم في أي حاجة.
+                المفاتيح الحقيقية متخزنة في إعدادات المشروع على Vercel، والصفحة دي مش بتقراها ومش بتعرضها. اللي تحت بيقول اسم المزوّد وحالته بس، مش المفتاح نفسه.
               </p>
               <div className="space-y-3">
                 {[
