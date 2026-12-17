@@ -1,6 +1,14 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authorizeStudent, recordUsage, serverDb } from './_guard.js';
+import {
+  countHit,
+  logUse,
+  lookupCachedAnswer,
+  storeAnswer,
+  verifyCachedAnswer,
+  type LookupResult,
+} from './_semcache.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
@@ -670,6 +678,28 @@ function sanitizeBoardSteps(value: unknown) {
       };
     })
     .filter((step) => step.narration.trim().length > 0);
+}
+
+// Steps come back out of the answer cache as plain JSON. They are sanitized
+// again on the way out, exactly like a freshly generated board, so a stored row
+// can never put something on the board that a model response could not.
+function sanitizeCachedSteps(value: unknown) {
+  const list = Array.isArray(value) ? value : [];
+
+  return list.flatMap((step) => {
+    const sanitized = sanitizeBoardSteps([step]);
+    if (sanitized.length === 0) return [];
+
+    const item =
+      step && typeof step === 'object'
+        ? (step as Record<string, unknown>)
+        : {};
+
+    return sanitized.map((clean) => ({
+      ...clean,
+      blocks: sanitizeBlocks(item.blocks || []),
+    }));
+  });
 }
 
 function buildCurriculumText(
@@ -1491,6 +1521,132 @@ ${
       promptCharacters: prompt.length,
     });
 
+    // Semantic cache. A question this lesson already answered can be served
+    // from the stored answer instead of a full generation, but only when the
+    // meaning matches very closely AND a small model confirms the stored answer
+    // really answers this question. Anything else generates fresh, and a
+    // follow-up question is never cached because it depends on the conversation.
+    const semcacheLessonId = currentLessonId || lessons[0]?.lessonId || '';
+    const semcacheEligible =
+      history.length === 0 &&
+      prompt.trim().length >= 8 &&
+      Boolean(semcacheLessonId);
+
+    let semcacheLookup: LookupResult | null = null;
+
+    if (semcacheEligible) {
+      try {
+        semcacheLookup = await lookupCachedAnswer({
+          lessonId: semcacheLessonId,
+          question: prompt,
+        });
+      } catch (error) {
+        console.warn('[semcache] lookup skipped:', error);
+      }
+    }
+
+    if (semcacheLookup?.hit) {
+      let verdict = {
+        ok: false,
+        answerText: '',
+        reason: 'verifier_error',
+        model: '',
+      };
+
+      try {
+        verdict = await verifyCachedAnswer({
+          question: prompt,
+          cachedQuestion: semcacheLookup.hit.question,
+          cachedAnswerText: semcacheLookup.hit.answerText,
+          studentName,
+          grade,
+          subjectName,
+        });
+      } catch (error) {
+        console.warn('[semcache] verifier skipped:', error);
+      }
+
+      if (verdict.ok && verdict.answerText.trim()) {
+        const cachedSteps = sanitizeCachedSteps(semcacheLookup.hit.boardSteps);
+        const hitId = semcacheLookup.hit.id;
+
+        void logUse({
+          cacheId: hitId,
+          lessonId: semcacheLessonId,
+          studentId,
+          question: prompt,
+          similarity: semcacheLookup.similarity,
+          decision: 'served',
+          verifierModel: verdict.model,
+        }).catch(() => undefined);
+
+        void countHit(hitId).catch(() => undefined);
+
+        void saveTutorMemory({
+          studentId,
+          lessonId: semcacheLessonId,
+          lessonTitle: currentLessonTitle || lessons[0]?.lessonTitle || '',
+          lessonUnit: currentLessonUnit || lessons[0]?.unitTitle || '',
+          lastLine: cachedSteps.length
+            ? cachedSteps[cachedSteps.length - 1].narration || ''
+            : '',
+          question: prompt,
+        }).catch((error) => {
+          console.warn('Tutor memory write skipped:', error);
+        });
+
+        console.log('[semcache] served', {
+          lessonId: semcacheLessonId,
+          similarity: Number(semcacheLookup.similarity.toFixed(4)),
+          steps: cachedSteps.length,
+          verifier: verdict.model,
+        });
+
+        res.status(200);
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('X-Semcache', 'hit');
+
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'text',
+            chunk: verdict.answerText,
+          })}\n\n`
+        );
+
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'board',
+            steps: cachedSteps,
+          })}\n\n`
+        );
+
+        res.write('data: [DONE]\n\n');
+
+        return res.end();
+      }
+
+      void logUse({
+        cacheId: semcacheLookup.hit.id,
+        lessonId: semcacheLessonId,
+        studentId,
+        question: prompt,
+        similarity: semcacheLookup.similarity,
+        decision: 'verifier_rejected',
+        verifierModel: verdict.model,
+      }).catch(() => undefined);
+    } else if (semcacheEligible) {
+      void logUse({
+        lessonId: semcacheLessonId,
+        studentId,
+        question: prompt,
+        similarity: semcacheLookup?.similarity ?? null,
+        decision: semcacheLookup?.reason || 'no_lookup',
+      }).catch(() => undefined);
+    }
+
     const result = await requestGroq(
       apiKey.trim(),
       groqMessages
@@ -1616,6 +1772,21 @@ ${
     const lastNarration = boardSteps.length
       ? boardSteps[boardSteps.length - 1].narration || ''
       : '';
+
+    // Only a first question is stored: a follow-up only makes sense inside its
+    // own conversation, and serving it to another student would be a guess.
+    if (semcacheEligible) {
+      void storeAnswer({
+        lessonId: semcacheLessonId,
+        question: prompt,
+        answerText,
+        boardSteps,
+        embedding: semcacheLookup?.embedding ?? null,
+        model: 'openai/gpt-oss-120b',
+      }).catch((error) => {
+        console.warn('[semcache] store skipped:', error);
+      });
+    }
 
     void saveTutorMemory({
       studentId,
