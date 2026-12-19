@@ -6,6 +6,8 @@ import {
   countHit,
   logUse,
   lookupCachedAnswer,
+  readStudentCopy,
+  saveStudentCopy,
   storeAnswer,
   verifyCachedAnswer,
   type LookupResult,
@@ -1559,6 +1561,50 @@ ${
       prompt.trim().length >= 8 &&
       Boolean(semcacheLessonId);
 
+    // The student's own copy first: this student already asked this question
+    // and the answer was already said in their way, so saying it again costs
+    // nothing at all.
+    if (semcacheEligible && studentId) {
+      try {
+        const own = await readStudentCopy({
+          studentId,
+          lessonId: semcacheLessonId,
+          question: prompt,
+        });
+
+        if (own) {
+          const ownSteps = sanitizeCachedSteps(own.boardSteps);
+
+          void logUse({
+            lessonId: semcacheLessonId,
+            studentId,
+            question: prompt,
+            similarity: 1,
+            decision: 'student_copy',
+          }).catch(() => undefined);
+
+          res.status(200);
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('X-Semcache', 'student-copy');
+
+          res.write(
+            `data: ${JSON.stringify({ type: 'text', chunk: own.answerText })}\n\n`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'board', steps: ownSteps })}\n\n`
+          );
+          res.write('data: [DONE]\n\n');
+
+          return res.end();
+        }
+      } catch (error) {
+        console.warn('[semcache] student copy skipped:', error);
+      }
+    }
+
     let semcacheLookup: LookupResult | null = null;
 
     if (semcacheEligible) {
@@ -1609,6 +1655,17 @@ ${
         }).catch(() => undefined);
 
         void countHit(hitId).catch(() => undefined);
+
+        // Keep this student's own version next to the shared answer: the next
+        // time they ask it, it comes back word for word without a model call.
+        void saveStudentCopy({
+          studentId,
+          lessonId: semcacheLessonId,
+          question: prompt,
+          answerText: verdict.answerText,
+          boardSteps: cachedSteps,
+          sourceCacheId: hitId,
+        }).catch(() => undefined);
 
         void saveTutorMemory({
           studentId,
