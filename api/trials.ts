@@ -522,7 +522,9 @@ export default async function handler(
           term,
           language,
           students_count: studentsCount,
-          prerequisites: asStringList(parsed.prerequisites),
+          prerequisites: asStringList(
+            (content as Record<string, unknown>).prerequisites
+          ),
           content,
           entry_token: libraryKey,
           status: 'library',
