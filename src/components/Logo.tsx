@@ -2,29 +2,40 @@ interface LogoProps {
   size?: number;
   className?: string;
   variant?: 'light' | 'dark';
-  /** Overrides the mark shown. Defaults to the ?mark= query value, then 'prime'. */
+  /** Overrides the mark shown. Defaults to the ?mark= query value, then 'stroke'. */
   mark?: MarkId;
 }
 
-export type MarkId = 'prime' | 'y' | 'tick' | 'arc' | 'rise' | 'sweep';
+export type MarkId = 'stroke' | 'prime' | 'y' | 'tick' | 'arc' | 'rise' | 'sweep';
 
-export const MARK_IDS: MarkId[] = ['prime', 'y', 'tick', 'arc', 'rise', 'sweep'];
+export const MARK_IDS: MarkId[] = ['stroke', 'prime', 'y', 'tick', 'arc', 'rise', 'sweep'];
 
 function resolveMark(explicit?: MarkId): MarkId {
   if (explicit) return explicit;
-  if (typeof window === 'undefined') return 'prime';
+  if (typeof window === 'undefined') return 'stroke';
   const q = new URLSearchParams(window.location.search).get('mark');
-  const ok: MarkId[] = ['y', 'tick', 'arc', 'rise', 'sweep'];
-  return ok.includes(q as MarkId) ? (q as MarkId) : 'prime';
+  const ok: MarkId[] = ['prime', 'y', 'tick', 'arc', 'rise', 'sweep'];
+  return ok.includes(q as MarkId) ? (q as MarkId) : 'stroke';
 }
 
 /**
- * The product mark. 'prime' is the mark currently shipped; the other three are
- * candidate redraws kept behind ?mark= so they can be compared in place.
+ * The product mark. 'stroke' is the mark currently shipped (Prime stroke: a Y
+ * whose right arm runs long and carries the prime). The older marks stay
+ * reachable through ?mark= so they can still be compared in place.
  */
 export function Logo({ size = 36, className = '', variant = 'light', mark }: LogoProps) {
   const id = resolveMark(mark);
   const ink = variant === 'light' ? '#ffffff' : '#0a0a0a';
+
+  if (id === 'stroke') {
+    // Prime stroke. Single path drawn on a 32-unit grid; the viewBox crops the
+    // glyph so it optically matches the wordmark's cap height at any size.
+    return (
+      <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime">
+        <path d="M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z" fill="currentColor" />
+      </svg>
+    );
+  }
 
   if (id === 'prime') {
     const tile = variant === 'light' ? '#0a0a0a' : '#ffffff';
