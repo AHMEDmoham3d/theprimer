@@ -529,7 +529,10 @@ export default async function handler(
           ),
           content,
           entry_token: libraryKey,
-          status: 'library',
+          // trial_lessons.status has a CHECK of live|active|used|revoked|failed,
+          // so a library row cannot carry its own status. It is marked by the
+          // lib_ token prefix and kept 'used' so no link can ever open it.
+          status: 'used',
           model: generation.model,
           tokens_used: generation.promptTokens + generation.completionTokens,
           cost_usd: cost,
@@ -556,7 +559,7 @@ export default async function handler(
       const { data, error } = await db
         .from('trial_lessons')
         .select('*')
-        .neq('status', 'library')
+        .not('entry_token', 'like', 'lib_*')
         .order('created_at', { ascending: false })
         .limit(50);
 
@@ -605,7 +608,7 @@ export default async function handler(
       if (lesson.status === 'revoked') {
         return sendError(res, 403, 'اللينك ده ملغي.');
       }
-      if (lesson.status === 'library') {
+      if (entryToken.startsWith('lib_')) {
         return sendError(res, 404, 'اللينك غير موجود.');
       }
       if (lesson.used_at || lesson.status === 'used') {
