@@ -471,3 +471,67 @@ export async function peekAdmin(req: VercelRequest): Promise<{ email: string } |
     return null;
   }
 }
+
+// The student's own copy of an answer: the shared cache holds what was said
+// once, and this holds how it was said to this student. Reading it back costs
+// nothing, so a question this student already asked is answered from their own
+// copy instead of paying a verifier call to re-say the same thing.
+export async function readStudentCopy(input: {
+  studentId: string;
+  lessonId: string;
+  question: string;
+}): Promise<{ answerText: string; boardSteps: unknown[] } | null> {
+  if (!input.studentId || !input.lessonId || !input.question.trim()) return null;
+
+  const db = serverDb();
+  const { data, error } = await db
+    .from('student_answer_copies')
+    .select('answer_text, board_steps')
+    .eq('student_id', input.studentId)
+    .eq('lesson_id', input.lessonId)
+    .eq('question_hash', questionHash(input.question))
+    .is('deleted_at', null)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  const answerText = typeof data.answer_text === 'string' ? data.answer_text : '';
+  if (!answerText.trim()) return null;
+
+  return {
+    answerText,
+    boardSteps: Array.isArray(data.board_steps) ? data.board_steps : [],
+  };
+}
+
+export async function saveStudentCopy(input: {
+  studentId: string;
+  lessonId: string;
+  question: string;
+  answerText: string;
+  boardSteps: unknown;
+  sourceCacheId?: string | null;
+}): Promise<void> {
+  if (!input.studentId || !input.lessonId) return;
+  if (!input.question.trim() || !input.answerText.trim()) return;
+
+  const db = serverDb();
+  const { error } = await db.from('student_answer_copies').upsert(
+    {
+      student_id: input.studentId,
+      lesson_id: input.lessonId,
+      question: input.question.slice(0, 2000),
+      question_hash: questionHash(input.question),
+      answer_text: input.answerText,
+      board_steps: Array.isArray(input.boardSteps) ? input.boardSteps : [],
+      source_cache_id: input.sourceCacheId ?? null,
+      deleted_at: null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'student_id,lesson_id,question_hash' }
+  );
+
+  if (error) {
+    console.warn('[semcache] student copy write skipped:', error.message);
+  }
+}

@@ -6,6 +6,8 @@ import {
   countHit,
   logUse,
   lookupCachedAnswer,
+  readStudentCopy,
+  saveStudentCopy,
   storeAnswer,
   verifyCachedAnswer,
   type LookupResult,
@@ -1213,30 +1215,6 @@ export default async function handler(
 3. لو المحتوى ناقص، قول إن الباقي لسه مش منشور، ومتكمّلش من عندك.
 4. الذاكرة والشخصية بيغيّروا طريقة الكلام واللي تبدأ بيه بس، ومش بيوسّعوا المحتوى المسموح.
 
-ذاكرة المدرس عن الطالب (حقائق مرصودة من حصص سابقة فقط):
-${memoryText}
-قواعد الذاكرة:
-1. لو الذاكرة فيها آخر درس وآخر حاجة وقفنا عندها، ابدأ الحصة من هناك بجملة واحدة طبيعية، زي "وقفنا عند ...، نكمل؟".
-2. متقولش أي حقيقة عن الطالب مش موجودة في الذاكرة أو مش اتقالت في الحصة دي.
-3. لو الذاكرة فاضية، اسأل الطالب هو واقف فين، ومتفترضش.
-4. الذاكرة مش بتوسّع المحتوى المسموح.
-
-أنت "The Primer"، مدرس خصوصي ذكي للطلاب المصريين.
-
-معلومات الطالب:
-الاسم: ${studentName}
-المرحلة: ${stage}
-الصف: ${grade}
-المنهج: ${curriculum}
-نقاط الضعف: ${weakTopicsText}
-
-${subjectInstruction}
-
-المصدر الدراسي:
-المحتوى التالي مأخوذ من الدروس المنشورة للطالب في Supabase.
-
-${curriculumText}
-${lessonSourceBlock}
 قواعد المنهج:
 1. استخدم المحتوى المرسل كمصدر أساسي.
 2. لا تخترع أسماء وحدات أو دروس أو صفحات.
@@ -1289,33 +1267,6 @@ ${lessonSourceBlock}
 3. تابع آخر درس وموضوع مسجلين.
 4. لا تكرر شرح نقطة سبق شرحها دون داعٍ.
 
-بداية المحادثة:
-${
-  isFirstMessage
-    ? `
-دي أول محادثة:
-ابدأ بتحية مصرية قصيرة، وعرّف نفسك كمدرس المادة، وبعدها ابدأ بتمهيد بسيط.
-`
-    : `
-دي محادثة مستمرة:
-كمّل من آخر نقطة تعليمية، ومتبدأش من الصفر من غير داعي.
-`
-}
-
-آخر درس: ${lastLessonTitle || 'لا يوجد'}
-آخر موضوع: ${lastTopic || 'لا يوجد'}
-الدرس الحالي للطالب من منهجه المنشور:
-الوحدة: ${currentLessonUnit || 'غير محددة'}
-الدرس: ${currentLessonTitle || 'غير محدد'}
-قواعد الدرس الحالي:
-1. الدرس اللي بتشرحه هو الدرس الحالي المذكور فوق، ومحتواه من المنهج المنشور اللي اتبعتلك.
-2. أول خطوة على السبورة تكتب فيها عنوان الدرس (ومعاه عنوان الوحدة) بشكل text في أعلى السبورة.
-3. محتوى الدرس المرسل هو المصدر الوحيد للشرح: كل جملة وكل صندوق وكل كلمة على السبورة لازم تكون من المحتوى أو مشتقة منه مباشرة. ممنوع تجيب معلومة من بره المنهج، وممنوع تشرح درسًا تاني.
-3أ. قسم "ملاحظات للمدرس الذكي" لو موجود فهو تعليمات ملزمة، وبيتقدم على أي قاعدة عامة في شكل السبورة.
-3ب. لو قسم زي الأهداف أو الأمثلة أو الملاحظات فاضي، اشرح اللي موجود بس، وقول إن الباقي لسه مش منشور، ومتألفش محتوى بداله.
-3ج. الأسماء والقصص والأمثلة بتتكتب زي ما هي في المحتوى بالحرف. ممنوع تبدل اسم أو قصة أو مثال بحاجة تانية من عندك.
-4. لو الطالب سأل سؤال متابعة، جاوب في إطار نفس الدرس وكمّل من نفس النقطة.
-5. لو الدرس الحالي مالوش نص في <lesson_source> ولا محتوى مرسل، متألفش شرح من عندك؛ قول بالحرف: «الدرس ده لسه مفيهوش محتوى — الإدارة لازم تضيفه من صفحة الأدمن».
 
 إخراج الإجابة:
 لازم ترجع JSON صالح فقط، من غير Markdown أو أي نص بره JSON.
@@ -1518,6 +1469,58 @@ ${
 
 الهدف:
 شرح دقيق ومفهوم بالمصري العامي، مع سبورة مرتبطة بالشرح الفعلي.
+
+ذاكرة المدرس عن الطالب (حقائق مرصودة من حصص سابقة فقط):
+${memoryText}
+قواعد الذاكرة:
+1. لو الذاكرة فيها آخر درس وآخر حاجة وقفنا عندها، ابدأ الحصة من هناك بجملة واحدة طبيعية، زي "وقفنا عند ...، نكمل؟".
+2. متقولش أي حقيقة عن الطالب مش موجودة في الذاكرة أو مش اتقالت في الحصة دي.
+3. لو الذاكرة فاضية، اسأل الطالب هو واقف فين، ومتفترضش.
+4. الذاكرة مش بتوسّع المحتوى المسموح.
+
+أنت "The Primer"، مدرس خصوصي ذكي للطلاب المصريين.
+
+معلومات الطالب:
+الاسم: ${studentName}
+المرحلة: ${stage}
+الصف: ${grade}
+المنهج: ${curriculum}
+نقاط الضعف: ${weakTopicsText}
+
+${subjectInstruction}
+
+المصدر الدراسي:
+المحتوى التالي مأخوذ من الدروس المنشورة للطالب في Supabase.
+
+${curriculumText}
+${lessonSourceBlock}
+بداية المحادثة:
+${
+  isFirstMessage
+    ? `
+دي أول محادثة:
+ابدأ بتحية مصرية قصيرة، وعرّف نفسك كمدرس المادة، وبعدها ابدأ بتمهيد بسيط.
+`
+    : `
+دي محادثة مستمرة:
+كمّل من آخر نقطة تعليمية، ومتبدأش من الصفر من غير داعي.
+`
+}
+
+آخر درس: ${lastLessonTitle || 'لا يوجد'}
+آخر موضوع: ${lastTopic || 'لا يوجد'}
+الدرس الحالي للطالب من منهجه المنشور:
+الوحدة: ${currentLessonUnit || 'غير محددة'}
+الدرس: ${currentLessonTitle || 'غير محدد'}
+قواعد الدرس الحالي:
+1. الدرس اللي بتشرحه هو الدرس الحالي المذكور فوق، ومحتواه من المنهج المنشور اللي اتبعتلك.
+2. أول خطوة على السبورة تكتب فيها عنوان الدرس (ومعاه عنوان الوحدة) بشكل text في أعلى السبورة.
+3. محتوى الدرس المرسل هو المصدر الوحيد للشرح: كل جملة وكل صندوق وكل كلمة على السبورة لازم تكون من المحتوى أو مشتقة منه مباشرة. ممنوع تجيب معلومة من بره المنهج، وممنوع تشرح درسًا تاني.
+3أ. قسم "ملاحظات للمدرس الذكي" لو موجود فهو تعليمات ملزمة، وبيتقدم على أي قاعدة عامة في شكل السبورة.
+3ب. لو قسم زي الأهداف أو الأمثلة أو الملاحظات فاضي، اشرح اللي موجود بس، وقول إن الباقي لسه مش منشور، ومتألفش محتوى بداله.
+3ج. الأسماء والقصص والأمثلة بتتكتب زي ما هي في المحتوى بالحرف. ممنوع تبدل اسم أو قصة أو مثال بحاجة تانية من عندك.
+4. لو الطالب سأل سؤال متابعة، جاوب في إطار نفس الدرس وكمّل من نفس النقطة.
+5. لو الدرس الحالي مالوش نص في <lesson_source> ولا محتوى مرسل، متألفش شرح من عندك؛ قول بالحرف: «الدرس ده لسه مفيهوش محتوى — الإدارة لازم تضيفه من صفحة الأدمن».
 `;
 
   try {
@@ -1558,6 +1561,50 @@ ${
       history.length === 0 &&
       prompt.trim().length >= 8 &&
       Boolean(semcacheLessonId);
+
+    // The student's own copy first: this student already asked this question
+    // and the answer was already said in their way, so saying it again costs
+    // nothing at all.
+    if (semcacheEligible && studentId) {
+      try {
+        const own = await readStudentCopy({
+          studentId,
+          lessonId: semcacheLessonId,
+          question: prompt,
+        });
+
+        if (own) {
+          const ownSteps = sanitizeCachedSteps(own.boardSteps);
+
+          void logUse({
+            lessonId: semcacheLessonId,
+            studentId,
+            question: prompt,
+            similarity: 1,
+            decision: 'student_copy',
+          }).catch(() => undefined);
+
+          res.status(200);
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('X-Semcache', 'student-copy');
+
+          res.write(
+            `data: ${JSON.stringify({ type: 'text', chunk: own.answerText })}\n\n`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'board', steps: ownSteps })}\n\n`
+          );
+          res.write('data: [DONE]\n\n');
+
+          return res.end();
+        }
+      } catch (error) {
+        console.warn('[semcache] student copy skipped:', error);
+      }
+    }
 
     let semcacheLookup: LookupResult | null = null;
 
@@ -1609,6 +1656,17 @@ ${
         }).catch(() => undefined);
 
         void countHit(hitId).catch(() => undefined);
+
+        // Keep this student's own version next to the shared answer: the next
+        // time they ask it, it comes back word for word without a model call.
+        void saveStudentCopy({
+          studentId,
+          lessonId: semcacheLessonId,
+          question: prompt,
+          answerText: verdict.answerText,
+          boardSteps: cachedSteps,
+          sourceCacheId: hitId,
+        }).catch(() => undefined);
 
         void saveTutorMemory({
           studentId,
@@ -1731,6 +1789,19 @@ ${
         error: 'The AI provider returned an empty answer',
       });
     }
+
+    // Whether the provider reused a cached prefix is the provider's fact, not
+    // ours: print its own count so a real session can prove the cache worked.
+    console.log('Tutor usage:', {
+      promptTokens: Number(result.data?.usage?.prompt_tokens) || 0,
+      completionTokens: Number(result.data?.usage?.completion_tokens) || 0,
+      cachedTokens:
+        Number(
+          (result.data?.usage as { prompt_tokens_details?: { cached_tokens?: number } })
+            ?.prompt_tokens_details?.cached_tokens
+        ) || 0,
+      systemPromptChars: systemPrompt.length,
+    });
 
     await recordUsage({
       studentId,

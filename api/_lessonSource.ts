@@ -162,6 +162,33 @@ export type LessonSource = {
   hash: string | null;
 };
 
+// The lesson library stores what was actually said: a lesson plan's sections or
+// a board lesson's spoken segments. Flatten either into the text the tutor reads.
+function libraryText(content: unknown): string {
+  const c = (content || {}) as Record<string, unknown>;
+  const parts: string[] = [];
+
+  const sections = Array.isArray(c.sections)
+    ? (c.sections as Array<Record<string, unknown>>)
+    : [];
+  for (const section of sections) {
+    for (const key of ['title', 'explanation', 'example']) {
+      const value = String(section?.[key] ?? '').trim();
+      if (value) parts.push(value);
+    }
+  }
+
+  const segments = Array.isArray(c.segments)
+    ? (c.segments as Array<Record<string, unknown>>)
+    : [];
+  for (const segment of segments) {
+    const said = String(segment?.say ?? '').trim();
+    if (said) parts.push(said);
+  }
+
+  return parts.join('\n').trim();
+}
+
 // Read server-side, so a long text never travels through the browser and the
 // client cannot change what the tutor is grounded in.
 export async function loadLessonSource(lessonId: string): Promise<LessonSource | null> {
@@ -181,8 +208,23 @@ export async function loadLessonSource(lessonId: string): Promise<LessonSource |
 
   if (!data) return null;
 
-  const sourceText = String(data.source_text || '').trim();
+  let sourceText = String(data.source_text || '').trim();
   const content = String(data.content || '').trim();
+
+  // One explanation, both doors. When the curriculum row has no text of its
+  // own, the explanation already written for this lesson (the library row a
+  // trial link filled, keyed by this curriculum lesson id) is what the tutor
+  // reads — the same words a trial student heard, not a second version.
+  if (!sourceText && !content) {
+    const { data: libraryRow } = await db
+      .from('trial_lessons')
+      .select('content')
+      .eq('entry_token', `lib_${lessonId}`)
+      .maybeSingle();
+
+    const shared = libraryRow ? libraryText(libraryRow.content) : '';
+    if (shared) sourceText = shared;
+  }
 
   // The cache is keyed to whatever the tutor was actually reading: the pasted
   // text when there is one, otherwise the structured sections. Editing either

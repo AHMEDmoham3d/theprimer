@@ -8,7 +8,7 @@ import {
   type SupabaseClient,
 } from '@supabase/supabase-js';
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { recordUsage } from './_guard.js';
 import { arabicServerError } from './_arabic-error.js';
@@ -220,6 +220,35 @@ async function logUsage(input: {
   }
 }
 
+// The explanation belongs to the lesson, not to the student who happened to
+// open the first link: the same lesson asked for again reuses what was already
+// generated and stored, and only the student's own answers are new.
+function libraryToken(input: {
+  curriculum: string;
+  stage: string;
+  term: string;
+  language: string;
+  lessonName: string;
+  curriculumLessonId?: string;
+}) {
+  const curriculumLessonId = String(input.curriculumLessonId || '').trim();
+
+  // A curriculum lesson has a stable id, so the explanation follows the lesson
+  // itself and both doors read the same row.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(curriculumLessonId)) {
+    return `lib_${curriculumLessonId.toLowerCase()}`;
+  }
+
+  const key = [
+    input.curriculum.trim().toLowerCase(),
+    input.stage.trim().toLowerCase(),
+    input.term.trim().toLowerCase(),
+    input.language,
+    input.lessonName.trim().toLowerCase().replace(/\s+/g, ' '),
+  ].join('|');
+  return `lib_${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
+}
+
 function termLabel(term: string): string {
   if (term === 'term2') return 'الترم التاني';
   if (term === 'full') return 'السنة كاملة';
@@ -374,7 +403,36 @@ export default async function handler(
         return sendError(res, 400, 'اسم الدرس مطلوب.');
       }
 
-      const generation = await callModel(
+      const libraryKey = libraryToken({
+        curriculum,
+        stage,
+        term,
+        language,
+        lessonName,
+        // When the trial lesson is a curriculum lesson, its id is the key both
+        // doors read: the trial link and the enrolled student get one
+        // explanation, not two.
+        curriculumLessonId: asString(body.curriculum_lesson_id).trim(),
+      });
+
+      const { data: sharedRow } = await db
+        .from('trial_lessons')
+        .select('content, model')
+        .eq('entry_token', libraryKey)
+        .maybeSingle();
+
+      const sharedContent = (sharedRow?.content || null) as Record<string, unknown> | null;
+      const sharedSections = Array.isArray(sharedContent?.sections)
+        ? (sharedContent?.sections as unknown[])
+        : [];
+
+      let generation: Awaited<ReturnType<typeof callModel>> | null = null;
+      let content: Record<string, unknown> = {};
+
+      if (sharedSections.length > 0 && sharedContent) {
+        content = { ...sharedContent };
+      } else {
+      generation = await callModel(
         [
           {
             role: 'system',
@@ -415,7 +473,7 @@ export default async function handler(
         );
       }
 
-      const content = {
+      content = {
         title: asString(parsed.title, lessonName),
         summary: asString(parsed.summary),
         objectives: asStringList(parsed.objectives),
@@ -424,11 +482,13 @@ export default async function handler(
         common_mistakes: asStringList(parsed.common_mistakes),
         review_points: asStringList(parsed.review_points),
       };
+      }
 
       const entryToken = randomBytes(16).toString('hex');
-      const cost =
-        (generation.promptTokens * 0.33 + generation.completionTokens * 0.71) /
-        1_000_000;
+      const cost = generation
+        ? (generation.promptTokens * 0.33 + generation.completionTokens * 0.71) /
+          1_000_000
+        : 0;
 
       const { data: inserted, error: insertError } = await db
         .from('trial_lessons')
@@ -439,13 +499,16 @@ export default async function handler(
           term,
           language,
           students_count: studentsCount,
-          prerequisites: asStringList(parsed.prerequisites),
+          prerequisites: asStringList(
+            (content as Record<string, unknown>).prerequisites
+          ),
           content,
           entry_token: entryToken,
           status: 'live',
-          model: generation.model,
-          tokens_used:
-            generation.promptTokens + generation.completionTokens,
+          model: generation ? generation.model : String(sharedRow?.model || 'shared'),
+          tokens_used: generation
+            ? generation.promptTokens + generation.completionTokens
+            : 0,
           cost_usd: cost,
           created_by: admin.email,
         })
@@ -456,12 +519,44 @@ export default async function handler(
         return sendError(res, 500, 'مش قادر أحفظ الدرس.');
       }
 
-      await logUsage({
-        type: 'trial_lesson',
-        lessonName,
-        subject: curriculum || null,
-        result: generation,
-      });
+      if (generation) {
+        await logUsage({
+          type: 'trial_lesson',
+          lessonName,
+          subject: curriculum || null,
+          result: generation,
+        });
+
+        // The stored copy the next link for this lesson reads instead of
+        // paying for the same explanation again. A failed write is a miss,
+        // never a broken lesson.
+        const { error: libraryError } = await db.from('trial_lessons').insert({
+          curriculum: curriculum || null,
+          stage: stage || null,
+          lesson_name: lessonName,
+          term,
+          language,
+          students_count: studentsCount,
+          prerequisites: asStringList(
+            (content as Record<string, unknown>).prerequisites
+          ),
+          content,
+          entry_token: libraryKey,
+          // trial_lessons.status has a CHECK of live|active|used|revoked|failed,
+          // so a library row cannot carry its own status. It is marked by the
+          // lib_ token prefix and kept 'used' so no link can ever open it.
+          status: 'used',
+          model: generation.model,
+          tokens_used: generation.promptTokens + generation.completionTokens,
+          cost_usd: cost,
+          created_by: admin.email,
+          used_at: new Date().toISOString(),
+        });
+
+        if (libraryError) {
+          console.warn('trial library write skipped', libraryError.message);
+        }
+      }
 
       return res.status(200).json({
         lesson: lessonBrief(inserted as Record<string, unknown>),
@@ -477,6 +572,7 @@ export default async function handler(
       const { data, error } = await db
         .from('trial_lessons')
         .select('*')
+        .not('entry_token', 'like', 'lib_*')
         .order('created_at', { ascending: false })
         .limit(50);
 
@@ -524,6 +620,9 @@ export default async function handler(
       if (!lesson) return sendError(res, 404, 'اللينك غير موجود.');
       if (lesson.status === 'revoked') {
         return sendError(res, 403, 'اللينك ده ملغي.');
+      }
+      if (entryToken.startsWith('lib_')) {
+        return sendError(res, 404, 'اللينك غير موجود.');
       }
       if (lesson.used_at || lesson.status === 'used') {
         return res.status(410).json({
@@ -901,10 +1000,6 @@ export default async function handler(
     return sendError(res, 400, 'طلب غير معروف.');
   } catch (error) {
     console.error('trials error', error);
-    return sendError(
-      res,
-      500,
-      arabicServerError(error)
-    );
+    return sendError(res, 500, arabicServerError(error));
   }
 }

@@ -33,6 +33,10 @@ async function readCachedSpeech(text: string): Promise<string | null> {
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
+// Voicing a lesson is a few lines per call with a budget, but the call still has
+// to be allowed to finish: the default ceiling cut lessons off mid-sentence.
+export const config = { maxDuration: 60 };
+
 // The lesson name is a title, not the lesson. The real content is the row the
 // admin already entered for that grade, term and subject; if it is not there we
 // say so instead of inventing a curriculum.
@@ -69,7 +73,7 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
   }
   if (rows.length === 0) return { found: false as const, reason: 'no-row' };
 
-  const candidates: Array<{ content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
+  const candidates: Array<{ id: string; content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
   for (const row of rows) {
     // The pasted lesson text is what the teacher actually wrote the lesson in;
     // the structured sections are the fallback for lessons that only have those.
@@ -99,6 +103,10 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
       }
     }
     candidates.push({
+      // The curriculum lesson's own id: the key the shared explanation is
+      // stored under, so an enrolled student on this lesson reads the same
+      // explanation a trial link paid for.
+      id: String(row.id || ''),
       // A pasted lesson can be thousands of words; the board only needs the part
       // that matters for the topic it was asked to draw.
       content: buildLessonExcerpt({ text: content, question: topic }).excerpt,
@@ -467,90 +475,233 @@ const SAMPLE_RATE = 24000;
 const DELIVERY_STYLE =
   'A warm, clear Egyptian teacher standing at a board: unhurried, plain words, a small pause before each point that matters, never a newsreader.';
 
-// The same voice the tutor already uses, asked for one segment at a time so the
-// board can start drawing the moment that segment's first word is spoken.
-async function speak(apiKey: string, text: string): Promise<string | null> {
-  try {
-    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
-      body: JSON.stringify({
-        model: TTS_MODEL,
-        input: [
-          {
-            type: 'user_input',
-            content: [
-              { type: 'text', text: text.trim(), annotations: [{ type: 'speech_metadata', style: DELIVERY_STYLE }] },
-            ],
-          },
-        ],
-        response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: SAMPLE_RATE },
-        generation_config: { speech_config: [{ voice: VOICE }] },
-        stream: true,
-      }),
-    });
+// The provider refuses a burst: a whole lesson asked for at once comes back
+// with a handful of lines spoken and the rest dropped, and the lesson used to be
+// stored that way. Each line is asked for on its own, retried once after the
+// wait the provider itself asks for, and cached the moment it lands.
+const SPEECH_MAX_ATTEMPTS = 2;
+const SPEECH_MAX_WAIT_SECONDS = 20;
+// One line never gets longer than this, whatever the provider is doing: a hung
+// request used to eat the whole function and the call died at the platform cap.
+const SPEECH_REQUEST_TIMEOUT_MS = 15_000;
 
-    if (!response.ok || !response.body) {
-      // The provider's own words, not just its status: a quota stop and a
-      // rejected line look identical from the outside otherwise.
-      const detail = await response.text().catch(() => '');
-      console.error('board tts failed', response.status, detail.slice(0, 500));
-      return null;
+function sleep(ms: number) {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
+}
+
+function providerRetrySeconds(detail: string, header: string | null): number {
+  const fromBody = detail.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+  if (fromBody) return Number(fromBody[1]);
+  const fromHeader = Number(header);
+  return Number.isFinite(fromHeader) && fromHeader > 0 ? fromHeader : 0;
+}
+
+async function speak(
+  apiKey: string,
+  text: string,
+  timeoutMs = SPEECH_REQUEST_TIMEOUT_MS,
+  maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS
+): Promise<{ audio: string | null; waitSeconds: number; status: number; ms: number; detail: string }> {
+  let waitSeconds = 0;
+  let detail = '';
+  const startedAt = Date.now();
+
+  for (let attempt = 1; attempt <= SPEECH_MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: TTS_MODEL,
+          input: [
+            {
+              type: 'user_input',
+              content: [
+                { type: 'text', text: text.trim(), annotations: [{ type: 'speech_metadata', style: DELIVERY_STYLE }] },
+              ],
+            },
+          ],
+          response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: SAMPLE_RATE },
+          generation_config: { speech_config: [{ voice: VOICE }] },
+          stream: true,
+        }),
+      });
+
+      if (!response.ok || !response.body) {
+        detail = await response.text().catch(() => '');
+        waitSeconds = providerRetrySeconds(detail, response.headers.get('retry-after'));
+        console.error('board tts failed', response.status, waitSeconds, detail.slice(0, 500));
+
+        const retryable = response.status === 429 || response.status >= 500;
+        if (retryable && attempt < SPEECH_MAX_ATTEMPTS && waitSeconds <= maxWaitSeconds) {
+          await sleep(Math.min(waitSeconds || 3, maxWaitSeconds) * 1000);
+          continue;
+        }
+
+        return { audio: null, waitSeconds, status: response.status, ms: Date.now() - startedAt, detail: detail.slice(0, 240) };
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const chunks: Buffer[] = [];
+      let pending = '';
+
+      const handle = (block: string) => {
+        const lines = block
+          .split(/\r?\n/)
+          .filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).trim());
+
+        if (lines.length === 0) return;
+
+        const payload = lines.join('\n');
+        if (!payload || payload === '[DONE]') return;
+
+        try {
+          const event = JSON.parse(payload);
+          const delta = event?.delta;
+          if (delta?.type === 'audio' && typeof delta.data === 'string') {
+            const bytes = Buffer.from(delta.data, 'base64');
+            if (bytes.length > 0) chunks.push(bytes);
+          }
+        } catch {
+          // A partial event is dropped, never fatal: the next block parses whole.
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        pending = pending.replace(/\r\n/g, '\n');
+        let separator = pending.indexOf('\n\n');
+        while (separator !== -1) {
+          handle(pending.slice(0, separator));
+          pending = pending.slice(separator + 2);
+          separator = pending.indexOf('\n\n');
+        }
+      }
+
+      if (pending.trim()) handle(pending);
+
+      if (chunks.length === 0) {
+        console.error('board tts returned no audio', text.slice(0, 80));
+        return { audio: null, waitSeconds: 0, status: 200, ms: Date.now() - startedAt, detail: 'no audio in stream' };
+      }
+
+      return { audio: Buffer.concat(chunks).toString('base64'), waitSeconds: 0, status: 200, ms: Date.now() - startedAt, detail: '' };
+    } catch (error) {
+      console.error('board tts error', error);
+      return { audio: null, waitSeconds: 0, status: 0, ms: Date.now() - startedAt, detail: String((error as Error)?.message || error).slice(0, 160) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { audio: null, waitSeconds, status: 0, ms: Date.now() - startedAt, detail };
+}
+
+async function writeCachedSpeech(text: string, encoded: string) {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return;
+  const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  await client.from('tts_audio_cache').upsert({
+    id: cacheKey(text),
+    model: TTS_MODEL,
+    voice: VOICE,
+    text_preview: text.slice(0, 160),
+    byte_size: Math.round((encoded.length * 3) / 4),
+    audio_base64: encoded,
+  }, { onConflict: 'id' });
+}
+
+// A lesson is voiced a few lines per request, never all at once, and the call
+// stops on its own budget instead of being cut by the platform. Each clip is
+// cached the moment it lands, so the next call carries on from where this one
+// stopped rather than starting the lesson over.
+const VOICE_BUDGET_MS = 40_000;
+
+// A stored lesson keeps the clips it already had: filling the gaps must never
+// take a line that was already spoken and put it back to silence.
+function mergeAudio(stored: unknown, cached: (string | null)[]): (string | null)[] {
+  const kept = Array.isArray(stored) ? stored : [];
+  return cached.map((clip, index) => {
+    if (clip) return clip;
+    const old = kept[index];
+    return typeof old === 'string' && old ? old : null;
+  });
+}
+
+async function voiceSegments(
+  apiKey: string,
+  segments: Segment[],
+  cached: (string | null)[],
+  budgetMs = VOICE_BUDGET_MS,
+  maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS
+): Promise<{
+  audio: (string | null)[];
+  pending: number;
+  stopped: string;
+  tookMs: number;
+  clips: { i: number; ms: number; status: number; wait: number; detail: string }[];
+}> {
+  const audio = [...cached];
+  const started = Date.now();
+  const clips: { i: number; ms: number; status: number; wait: number; detail: string }[] = [];
+  let refusals = 0;
+  let stopped = '';
+
+  for (let index = 0; index < segments.length; index += 1) {
+    if (audio[index]) continue;
+
+    const spent = Date.now() - started;
+    if (spent > budgetMs) {
+      stopped = 'budget';
+      break;
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    const chunks: Buffer[] = [];
-    let pending = '';
+    const remaining = Math.max(budgetMs - spent, 0);
+    const result = await speak(
+      apiKey,
+      segments[index].say,
+      Math.min(SPEECH_REQUEST_TIMEOUT_MS, remaining + 5_000),
+      maxWaitSeconds
+    );
+    clips.push({ i: index, ms: result.ms, status: result.status, wait: result.waitSeconds, detail: result.detail });
 
-    const handle = (block: string) => {
-      const lines = block
-        .split(/\r?\n/)
-        .filter(line => line.startsWith('data:'))
-        .map(line => line.slice(5).trim());
-
-      if (lines.length === 0) return;
-
-      const payload = lines.join('\n');
-      if (!payload || payload === '[DONE]') return;
+    if (result.audio) {
+      audio[index] = result.audio;
+      refusals = 0;
 
       try {
-        const event = JSON.parse(payload);
-        const delta = event?.delta;
-        if (delta?.type === 'audio' && typeof delta.data === 'string') {
-          const bytes = Buffer.from(delta.data, 'base64');
-          if (bytes.length > 0) chunks.push(bytes);
-        }
+        await writeCachedSpeech(segments[index].say, result.audio);
       } catch {
-        // A partial event is dropped, never fatal: the next block parses whole.
+        // A cache that will not write never stops the lesson from playing.
       }
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      pending += decoder.decode(value, { stream: true });
-      pending = pending.replace(/\r\n/g, '\n');
-      let separator = pending.indexOf('\n\n');
-      while (separator !== -1) {
-        handle(pending.slice(0, separator));
-        pending = pending.slice(separator + 2);
-        separator = pending.indexOf('\n\n');
+    } else {
+      refusals += 1;
+      if (result.waitSeconds > maxWaitSeconds) {
+        stopped = 'provider_wait';
+        break;
+      }
+      if (result.waitSeconds > 0) {
+        await sleep(Math.min(result.waitSeconds, maxWaitSeconds) * 1000);
+      }
+      if (refusals >= 3) {
+        stopped = 'provider';
+        break;
       }
     }
-
-    if (pending.trim()) handle(pending);
-
-    if (chunks.length === 0) {
-      console.error('board tts returned no audio', text.slice(0, 80));
-      return null;
-    }
-
-    return Buffer.concat(chunks).toString('base64');
-  } catch (error) {
-    console.error('board tts error', error);
-    return null;
   }
+
+  const pending = audio.filter(clip => !clip).length;
+
+  return { audio, pending, stopped, tookMs: Date.now() - started, clips };
 }
 
 function serviceDb() {
@@ -563,12 +714,60 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string };
+
+  // A lesson stored before a whole lesson could be voiced fills the rest the
+  // first time someone opens it: the opener holds the session key, and every
+  // line is cached, so the spend happens once for every student after that.
+  if (body.action === 'fill') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
+
+    const speechKey = process.env.GEMINI_API_KEY;
+    const entryToken = String(body.entry || '').trim();
+    const sessionKey = String(body.session || '').trim();
+
+    const { data: row } = await db.from('trial_lessons').select('id,content').eq('entry_token', entryToken).maybeSingle();
+    const content = (row?.content || {}) as Record<string, unknown>;
+    const stored = (Array.isArray(content.segments) ? content.segments : []) as Segment[];
+
+    if (!row || stored.length === 0) return sendError(res, 404, 'اللينك مش موجود.');
+    if (!sessionKey || content.session_key !== sessionKey) return sendError(res, 403, 'اللينك مش مفتوح من هنا.');
+
+    const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
+    const kept = mergeAudio(content.audio, cached);
+    const missing = kept.filter(clip => !clip).length;
+
+    if (!speechKey || missing === 0) {
+      return res.status(200).json({
+        total: stored.length,
+        voiced: kept.length - missing,
+        pending: missing,
+        stopped: missing === 0 ? undefined : 'no_key',
+      });
+    }
+
+    const voiced = await voiceSegments(speechKey, stored, kept, 25_000, 4);
+    await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', row.id);
+
+    return res.status(200).json({
+      total: stored.length,
+      voiced: stored.length - voiced.pending,
+      pending: voiced.pending,
+      stopped: voiced.stopped || undefined,
+      tookMs: voiced.tookMs,
+      clips: voiced.clips,
+    });
+  }
 
   // A student opening the single-use link: the lesson is consumed here, and a
   // second open sends them to the main site instead of an error page.
   if (body.entry) {
     const entryToken = String(body.entry).trim();
+    // A library row is the stored explanation, not a link: no one opens it.
+    if (entryToken.startsWith('lib_')) {
+      return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
+    }
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
 
@@ -746,9 +945,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
   const grounding = body.action === 'reissue'
-    ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+    ? { found: true as const, best: { id: '', content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
     : pastedContent || linkedText
-    ? { found: true as const, best: { content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
+    ? { found: true as const, best: { id: '', content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
     : isTriangleTopic && !admin
       ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
       : await findCurriculumLesson(topic, stageHint, termHint);
@@ -1038,6 +1237,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   }
 
+  // Voicing a lesson that is already saved: the admin page calls this until the
+  // whole lesson has a voice, one budgeted batch at a time, so a long lesson is
+  // never a single request the platform cuts in half.
+  if (body.action === 'voice') {
+    const who = (await requireAdmin(req, res)) as { email: string } | null;
+    if (!who) return;
+
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أقرأ الدرس.');
+
+    const speechKey = process.env.GEMINI_API_KEY;
+    if (!speechKey) return sendError(res, 500, 'مفتاح الصوت مش متظبط.');
+
+    const lessonId = String(body.lesson_id || '');
+    const { data: row } = await db.from('trial_lessons').select('id,content').eq('id', lessonId).maybeSingle();
+    const content = (row?.content || {}) as Record<string, unknown>;
+    const stored = (Array.isArray(content.segments) ? content.segments : []) as Segment[];
+
+    if (!row || stored.length === 0) return sendError(res, 404, 'الدرس مش موجود.');
+
+    const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
+    const voiced = await voiceSegments(speechKey, stored, mergeAudio(content.audio, cached));
+
+    await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', lessonId);
+
+    return res.status(200).json({
+      lesson_id: lessonId,
+      total: stored.length,
+      voiced: stored.length - voiced.pending,
+      pending: voiced.pending,
+      stopped: voiced.stopped || undefined,
+    });
+  }
+
   if (body.action === 'finish') {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أقرأ الدرس.');
@@ -1162,54 +1395,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const speechKey = process.env.GEMINI_API_KEY;
-  let audio: (string | null)[] = segments.map(() => null);
 
-  // Tonight the demo has to speak for him on a phone with no account, so the
-  // triangle path may voice a line the first time and replay it after that.
-  const maySpeak = Boolean(speechKey) && (Boolean(admin) || isTriangleTopic);
-  // A limited key voices fewer paragraphs than the lesson has. The rest stay
-  // silent on purpose: the board reads them as text and keeps going.
-  const audioLimit = Math.max(0, Math.min(Number(body.audio_limit) || segments.length, segments.length));
+  // What was already spoken is reused before anything is asked of the provider:
+  // a student's visit replays the cache and never spends a synthesis call.
+  let audio: (string | null)[] = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
+  let voicePending = audio.filter(clip => !clip).length;
+  let voiceStopped = '';
 
-  if (maySpeak && speechKey) {
-    // What was already spoken is reused before anything is asked of the provider:
-    // a stranger's visit replays the cache and never spends a synthesis call.
-    const cached = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
-
-    if (admin) {
-      const fresh = await Promise.all(
-        segments.map((segment, index) =>
-          cached[index] || index >= audioLimit ? Promise.resolve(cached[index] || null) : speak(speechKey, segment.say)
-        )
-      );
-      audio = fresh;
-
-      await Promise.all(segments.map(async (segment, index) => {
-        const encoded = fresh[index];
-        if (!encoded || cached[index]) return;
-        try {
-          const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-          if (!url || !key) return;
-          const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-          await client.from('tts_audio_cache').upsert({
-            id: cacheKey(segment.say),
-            model: TTS_MODEL,
-            voice: VOICE,
-            text_preview: segment.say.slice(0, 160),
-            byte_size: Math.round((encoded.length * 3) / 4),
-            audio_base64: encoded,
-          }, { onConflict: 'id' });
-        } catch {
-          // A cache that will not write never stops the lesson from playing.
-        }
-      }));
-    } else {
-      audio = cached;
-    }
-  } else {
-    // Anonymous visit: replay what was already spoken, never call the provider.
-    audio = await Promise.all(segments.map(segment => readCachedSpeech(segment.say)));
+  // Only the admin's own build spends a synthesis call. A student, and the
+  // triangle demo, replay what is already cached.
+  if (speechKey && admin && voicePending > 0) {
+    const voiced = await voiceSegments(speechKey, segments, audio);
+    audio = voiced.audio;
+    voicePending = voiced.pending;
+    voiceStopped = voiced.stopped;
   }
 
   if (promptTokens + completionTokens > 0) {
@@ -1230,10 +1429,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const silent = audio.map((clip, index) => (clip ? null : index + 1)).filter((value): value is number => value !== null);
 
-  // An admin lesson that cannot speak is a failure, not a quiet board: say so
+  // What was voiced and what was refused travels back with the lesson, so the
+  // admin page can carry on filling it instead of guessing why it is quiet.
+  const voiceReport = {
+    total: segments.length,
+    voiced: segments.length - voicePending,
+    pending: voicePending,
+    stopped: voiceStopped || undefined,
+  };
+
+  // A lesson that cannot speak at all is a failure, not a quiet board: say so
   // instead of drawing along with no voice.
-  if (admin && silent.length === audio.length) {
-    return sendError(res, 502, 'الصوت مش راضي يتولد دلوقتي. السبورة مش هتشتغل من غير كلام.');
+  if (admin && voicePending === segments.length) {
+    return res.status(502).json({
+      error: 'الصوت مش راضي يتولد دلوقتي. السبورة مش هتشتغل من غير كلام.',
+      ...voiceReport,
+    });
   }
 
   // The admin flow ends in a link he can send: one lesson, one open, then dead.
@@ -1243,7 +1454,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const entryToken = randomBytes(16).toString('hex');
 
-    const { error: insertError } = await db.from('trial_lessons').insert({
+    const { data: savedRow, error: insertError } = await db.from('trial_lessons').insert({
       // What the admin chose in the form is the record of what was asked; it
       // is not decoration, it is how the lesson is found and audited later.
       curriculum: String(body.curriculum || '').trim() || null,
@@ -1263,12 +1474,53 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // published rate, not a zero placeholder.
       cost_usd: estimateCostUsd(promptTokens, completionTokens),
       created_by: admin.email,
-    });
+    }).select('id').single();
 
     if (insertError) return sendError(res, 500, 'مش قادر أحفظ الدرس عشان اللينك.');
 
-    return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent, link: `/board?t=${entryToken}` });
+    // The explanation this link just paid for is kept once for the lesson, keyed
+    // by the curriculum lesson it came from, so the next trial link for the same
+    // lesson and an enrolled student on it read these words instead of paying
+    // for them again. A failed write is a miss, never a broken lesson.
+    const libraryLessonId = String((grounding.best as { id?: string }).id || '').trim();
+    if (libraryLessonId) {
+      const { error: libraryError } = await db.from('trial_lessons').insert({
+        curriculum: String(body.curriculum || '').trim() || null,
+        stage: String(body.stage || '').trim() || null,
+        lesson_name: topic,
+        term: ['term1', 'term2', 'full'].includes(String(body.term || '')) ? String(body.term) : 'full',
+        language: body.language === 'en' ? 'en' : 'ar',
+        students_count: audienceCount,
+        prerequisites: [],
+        content: { kind: 'board', title, segments, sampleRate: SAMPLE_RATE, voice: VOICE },
+        entry_token: `lib_${libraryLessonId.toLowerCase()}`,
+        status: 'used',
+        model,
+        tokens_used: promptTokens + completionTokens,
+        cost_usd: estimateCostUsd(promptTokens, completionTokens),
+        created_by: admin.email,
+        used_at: new Date().toISOString(),
+      });
+
+      if (libraryError) {
+        console.warn('board library write skipped', libraryError.message);
+      }
+    }
+
+    return res.status(200).json({
+      title,
+      segments,
+      audio,
+      sampleRate: SAMPLE_RATE,
+      voice: VOICE,
+      source,
+      model,
+      silent,
+      link: `/board?t=${entryToken}`,
+      lesson_id: savedRow?.id,
+      ...voiceReport,
+    });
   }
 
-  return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent });
+  return res.status(200).json({ title, segments, audio, sampleRate: SAMPLE_RATE, voice: VOICE, source, model, silent, ...voiceReport });
 }

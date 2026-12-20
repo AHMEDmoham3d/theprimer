@@ -17,6 +17,10 @@ type Lesson = {
   source: 'model' | 'fallback';
   model: string;
   silent?: number[];
+  // What the server voiced and what it still owes: a lesson stored before the
+  // whole lesson could be spoken fills the rest on the first open.
+  pending?: number;
+  total?: number;
 };
 
 
@@ -150,8 +154,41 @@ export default function BoardLesson() {
           // uses it, a different browser does not have it and is turned away.
           if (payload?.session) window.localStorage.setItem(`board:${entryToken}`, String(payload.session));
 
+          let lessonPayload = payload as Lesson;
+          const resumeKeyStored = payload?.session ? String(payload.session) : resumeKey;
+          let pending = Number(payload?.pending) || 0;
+          const total = Number(payload?.total) || 0;
+
+          // Lines this lesson was stored without are voiced now, a batch at a
+          // time, so the student hears the lesson instead of the gaps in it.
+          for (let round = 0; round < 8 && pending > 0 && resumeKeyStored && !cancelled; round += 1) {
+            setCaption(`بنجهّز الصوت… ${Math.max(0, total - pending)}/${total}`);
+
+            const more = await fetch('/api/board-lesson', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'fill', entry: entryToken, session: resumeKeyStored }),
+            });
+            const next = await more.json().catch(() => null);
+            if (!more.ok || !next) break;
+            pending = Number(next.pending) || 0;
+          }
+
+          if (pending === 0 && total > 0 && !cancelled) {
+            // The clips that just landed are read back with the same key: the
+            // board plays what the lesson now has, not what it had on open.
+            const again = await fetch('/api/board-lesson', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ entry: entryToken, session: resumeKeyStored }),
+            });
+            const refreshed = await again.json().catch(() => null);
+            if (again.ok && refreshed?.segments) lessonPayload = refreshed as Lesson;
+          }
+
           if (!cancelled) {
-            setLesson(payload as Lesson);
+            setCaption('');
+            setLesson(lessonPayload);
             setPhase('idle');
           }
           return;

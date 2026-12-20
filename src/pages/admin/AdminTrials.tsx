@@ -183,14 +183,33 @@ export default function AdminTrials(_props: AdminPageProps) {
           if (!partDone) throw new Error(`الجزء ${part} مكملش بعد ٤ محاولات. جرّب تاني.`);
         }
 
-        setProgress('بنجهّز الصوت واللينك…');
+        setProgress('بنولّد الصوت…');
         const { ok, payload } = await call({ ...base, action: 'finish', lesson_id: lessonId });
         if (!ok || !payload?.link) {
-          throw new Error(payload?.error || 'مش قادر أجهّز اللينك.');
+          throw new Error(payload?.error || payload?.detail || 'مش قادر أجهّز اللينك.');
+        }
+
+        // A long lesson is voiced in batches, never in one request: keep asking
+        // until every line has a voice, and say how far it got. Handing over a
+        // half-silent lesson is exactly the bug this replaced.
+        let pending = Number(payload.pending) || 0;
+        let total = Number(payload.total) || 0;
+        const voicedCount = () => `${Math.max(0, total - pending)}/${total}`;
+
+        for (let round = 0; round < 12 && pending > 0; round += 1) {
+          setProgress(`بنكمّل الصوت… ${voicedCount()}`);
+          const next = await call({ ...base, action: 'voice', lesson_id: payload.lesson_id });
+          if (!next.ok || !next.payload) break;
+          pending = Number(next.payload.pending) || 0;
+          total = Number(next.payload.total) || total;
         }
 
         setCreatedLink(`${window.location.origin}${payload.link}`);
-        setNotice('السبورة اتولّدت واللينك جاهز. اللينك بيفتح مرة واحدة بس — انسخه وابعته للطالب.');
+        setNotice(
+          pending > 0
+            ? `اللينك جاهز، بس الصوت لسه ناقص: ${voicedCount()}. افتح الدرس وكمّل الصوت قبل ما تبعته.`
+            : 'السبورة اتولّدت واللينك جاهز. اللينك بيفتح مرة واحدة بس — انسخه وابعته للطالب.'
+        );
         setProgress('');
         setLessonName('');
         return;
