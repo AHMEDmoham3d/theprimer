@@ -1790,6 +1790,19 @@ ${
       });
     }
 
+    // Whether the provider reused a cached prefix is the provider's fact, not
+    // ours: print its own count so a real session can prove the cache worked.
+    console.log('Tutor usage:', {
+      promptTokens: Number(result.data?.usage?.prompt_tokens) || 0,
+      completionTokens: Number(result.data?.usage?.completion_tokens) || 0,
+      cachedTokens:
+        Number(
+          (result.data?.usage as { prompt_tokens_details?: { cached_tokens?: number } })
+            ?.prompt_tokens_details?.cached_tokens
+        ) || 0,
+      systemPromptChars: systemPrompt.length,
+    });
+
     await recordUsage({
       studentId,
       studentName,
