@@ -486,7 +486,9 @@ export default async function handler(
           term,
           language,
           students_count: studentsCount,
-          prerequisites: asStringList(parsed.prerequisites),
+          prerequisites: asStringList(
+            (content as Record<string, unknown>).prerequisites
+          ),
           content,
           entry_token: entryToken,
           status: 'live',
@@ -982,10 +984,6 @@ export default async function handler(
     return sendError(res, 400, 'طلب غير معروف.');
   } catch (error) {
     console.error('trials error', error);
-    // TEMP-DIAG: surface the real error while the preview is being fixed.
-    return res.status(500).json({
-      error: arabicServerError(error),
-      debug: String((error as Error)?.stack || error).slice(0, 400),
-    });
+    return sendError(res, 500, arabicServerError(error));
   }
 }
