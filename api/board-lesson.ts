@@ -73,7 +73,7 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
   }
   if (rows.length === 0) return { found: false as const, reason: 'no-row' };
 
-  const candidates: Array<{ content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
+  const candidates: Array<{ id: string; content: string; unit: string; subject: string; grade: string; term: string; name: string }> = [];
   for (const row of rows) {
     // The pasted lesson text is what the teacher actually wrote the lesson in;
     // the structured sections are the fallback for lessons that only have those.
@@ -103,6 +103,10 @@ async function findCurriculumLesson(topic: string, stage: string, term: string) 
       }
     }
     candidates.push({
+      // The curriculum lesson's own id: the key the shared explanation is
+      // stored under, so an enrolled student on this lesson reads the same
+      // explanation a trial link paid for.
+      id: String(row.id || ''),
       // A pasted lesson can be thousands of words; the board only needs the part
       // that matters for the topic it was asked to draw.
       content: buildLessonExcerpt({ text: content, question: topic }).excerpt,
@@ -760,6 +764,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // second open sends them to the main site instead of an error page.
   if (body.entry) {
     const entryToken = String(body.entry).trim();
+    // A library row is the stored explanation, not a link: no one opens it.
+    if (entryToken.startsWith('lib_')) {
+      return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
+    }
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
 
@@ -937,9 +945,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
   const grounding = body.action === 'reissue'
-    ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
+    ? { found: true as const, best: { id: '', content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
     : pastedContent || linkedText
-    ? { found: true as const, best: { content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
+    ? { found: true as const, best: { id: '', content: pastedContent || linkedText, unit: '', subject: '', grade: '', term: '', name: topic } }
     : isTriangleTopic && !admin
       ? { found: true as const, best: { content: '', unit: '', subject: '', grade: '', term: '', name: topic } }
       : await findCurriculumLesson(topic, stageHint, termHint);
@@ -1469,6 +1477,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }).select('id').single();
 
     if (insertError) return sendError(res, 500, 'مش قادر أحفظ الدرس عشان اللينك.');
+
+    // The explanation this link just paid for is kept once for the lesson, keyed
+    // by the curriculum lesson it came from, so the next trial link for the same
+    // lesson and an enrolled student on it read these words instead of paying
+    // for them again. A failed write is a miss, never a broken lesson.
+    const libraryLessonId = String((grounding.best as { id?: string }).id || '').trim();
+    if (libraryLessonId) {
+      const { error: libraryError } = await db.from('trial_lessons').insert({
+        curriculum: String(body.curriculum || '').trim() || null,
+        stage: String(body.stage || '').trim() || null,
+        lesson_name: topic,
+        term: ['term1', 'term2', 'full'].includes(String(body.term || '')) ? String(body.term) : 'full',
+        language: body.language === 'en' ? 'en' : 'ar',
+        students_count: audienceCount,
+        prerequisites: [],
+        content: { kind: 'board', title, segments, sampleRate: SAMPLE_RATE, voice: VOICE },
+        entry_token: `lib_${libraryLessonId.toLowerCase()}`,
+        status: 'used',
+        model,
+        tokens_used: promptTokens + completionTokens,
+        cost_usd: estimateCostUsd(promptTokens, completionTokens),
+        created_by: admin.email,
+        used_at: new Date().toISOString(),
+      });
+
+      if (libraryError) {
+        console.warn('board library write skipped', libraryError.message);
+      }
+    }
 
     return res.status(200).json({
       title,

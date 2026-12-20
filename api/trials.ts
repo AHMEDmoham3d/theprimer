@@ -229,7 +229,16 @@ function libraryToken(input: {
   term: string;
   language: string;
   lessonName: string;
+  curriculumLessonId?: string;
 }) {
+  const curriculumLessonId = String(input.curriculumLessonId || '').trim();
+
+  // A curriculum lesson has a stable id, so the explanation follows the lesson
+  // itself and both doors read the same row.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(curriculumLessonId)) {
+    return `lib_${curriculumLessonId.toLowerCase()}`;
+  }
+
   const key = [
     input.curriculum.trim().toLowerCase(),
     input.stage.trim().toLowerCase(),
@@ -400,6 +409,10 @@ export default async function handler(
         term,
         language,
         lessonName,
+        // When the trial lesson is a curriculum lesson, its id is the key both
+        // doors read: the trial link and the enrolled student get one
+        // explanation, not two.
+        curriculumLessonId: asString(body.curriculum_lesson_id).trim(),
       });
 
       const { data: sharedRow } = await db
