@@ -982,10 +982,10 @@ export default async function handler(
     return sendError(res, 400, 'طلب غير معروف.');
   } catch (error) {
     console.error('trials error', error);
-    return sendError(
-      res,
-      500,
-      arabicServerError(error)
-    );
+    // TEMP-DIAG: surface the real error while the preview is being fixed.
+    return res.status(500).json({
+      error: arabicServerError(error),
+      debug: String((error as Error)?.stack || error).slice(0, 400),
+    });
   }
 }
