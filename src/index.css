@@ -190,3 +190,113 @@ body {
   from { background-position: 0 0; }
   to { background-position: 40px 40px; }
 }
+
+/* Prime stroke mark (Logo.tsx). Two takes, both landing on the untouched glyph.
+   The still state is the finished mark, so prefers-reduced-motion shows the
+   plain logo. */
+
+/* Take one: a pen line draws the check, then the mark drops onto it. */
+@keyframes prime-drop-line {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes prime-drop-line-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes prime-drop-mark {
+  0% {
+    opacity: 0;
+    transform: translateY(-2.6px) scale(0.94);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pd-line {
+  opacity: 0;
+  animation: prime-drop-line-out 0.16s linear 0.42s backwards;
+}
+
+.pd-line path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: prime-drop-line 0.3s cubic-bezier(0.35, 0, 0.25, 1) backwards;
+}
+
+.pd-mark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: prime-drop-mark 0.42s cubic-bezier(0.2, 1.25, 0.35, 1) 0.28s backwards;
+}
+
+/* Take two: the mark is drawn as a thin line, then the line swells into it. */
+@keyframes prime-fill-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes prime-fill-swell {
+  from {
+    stroke-width: 1.4;
+  }
+  to {
+    stroke-width: 9;
+  }
+}
+
+.pm-check,
+.pm-stem {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  stroke-width: 9;
+}
+
+.pm-check {
+  animation: prime-fill-draw 0.4s cubic-bezier(0.4, 0, 0.2, 1) backwards,
+    prime-fill-swell 0.3s cubic-bezier(0.4, 0, 0.55, 1) 0.52s backwards;
+}
+
+.pm-stem {
+  animation: prime-fill-draw 0.16s cubic-bezier(0.4, 0, 0.2, 1) 0.36s backwards,
+    prime-fill-swell 0.3s cubic-bezier(0.4, 0, 0.55, 1) 0.52s backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pd-line {
+    animation: none;
+    opacity: 0;
+  }
+
+  .pd-mark {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .pm-check,
+  .pm-stem {
+    animation: none;
+    stroke-dashoffset: 0;
+    stroke-width: 9;
+  }
+}
