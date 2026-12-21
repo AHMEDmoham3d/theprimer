@@ -1,3 +1,5 @@
+import { useId, useState } from 'react';
+
 interface LogoProps {
   size?: number;
   className?: string;
@@ -26,17 +28,35 @@ function resolveMark(explicit?: MarkId): MarkId {
 export function Logo({ size = 36, className = '', variant = 'light', mark }: LogoProps) {
   const id = resolveMark(mark);
   const ink = variant === 'light' ? '#ffffff' : '#0a0a0a';
+  // Each mount replays the mark's draw-on animation; hovering the mark restarts
+  // it by remounting the mask strokes (see .prime-check / .prime-stem in index.css).
+  const uid = useId().replace(/:/g, '');
+  const [replay, setReplay] = useState(0);
 
   if (id === 'stroke') {
     // Prime stroke. Single path drawn on a 32-unit grid; the viewBox crops the
     // glyph so it optically matches the wordmark's cap height at any size.
+    //
+    // The glyph itself never changes: the animation is a mask of two stroke
+    // sweeps over the same path, so the last frame is the static mark exactly.
+    // Sweep 1 follows the check (left tip -> vertex -> long arm tip), sweep 2
+    // runs down the Y stem. Without animation the mask is already complete, so
+    // reduced-motion and no-CSS both render the plain mark.
+    const maskId = `prime-stroke-${uid}`;
     return (
-      <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime">
-        <path d="M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z" fill="currentColor" />
+      <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime" onMouseEnter={() => setReplay((n) => n + 1)}>
+        <defs>
+          <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+            <g key={replay}>
+              <path className="prime-check" d="M 7.71 11.44 L 13.77 17.50 L 23.45 7.82" pathLength={1} fill="none" stroke="#ffffff" strokeWidth={7} strokeLinecap="butt" strokeLinejoin="miter" />
+              <path className="prime-stem" d="M 13.78 15.80 L 13.78 26.30" pathLength={1} fill="none" stroke="#ffffff" strokeWidth={5.6} strokeLinecap="butt" />
+            </g>
+          </mask>
+        </defs>
+        <path d="M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z" fill="currentColor" mask={`url(#${maskId})`} />
       </svg>
     );
   }
-
   if (id === 'prime') {
     const tile = variant === 'light' ? '#0a0a0a' : '#ffffff';
     const glyph = variant === 'light' ? '#ffffff' : '#0a0a0a';
