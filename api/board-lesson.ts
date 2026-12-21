@@ -940,7 +940,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const solo: Array<{ chars: number; status: number; ms: number; seconds: number | null; detail: string }> = [];
     const soloPcm: Buffer[] = [];
     for (const text of texts) {
-      const result = await speak(speechKey, text);
+      const result = await speak(speechKey, text, 90_000);
       solo.push({
         chars: text.length,
         status: result.status,
@@ -951,7 +951,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       soloPcm.push(result.audio ? Buffer.from(result.audio, 'base64') : Buffer.alloc(0));
     }
 
-    const batch = await speak(speechKey, texts.join('\n\n'));
+    // Three lines in one request is three times the audio: give it room.
+    const batch = await speak(speechKey, texts.join('\n\n'), 150_000, SPEECH_MAX_WAIT_SECONDS);
     const batchPcm = batch.audio ? Buffer.from(batch.audio, 'base64') : Buffer.alloc(0);
 
     const rms = (pcm: Buffer) => {
