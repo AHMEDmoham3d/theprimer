@@ -923,6 +923,143 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
 
+  // TEMPORARY, PREVIEW ONLY: one question — can three lines be spoken in a
+  // single TTS request and split back into three clips that match the solo
+  // takes? Delete this branch once the answer is written down.
+  if (body.action === 'tts-exp') {
+    const texts = Array.isArray(body.texts)
+      ? (body.texts as unknown[]).map(t => String(t || '').trim()).filter(Boolean).slice(0, 3)
+      : [];
+    if (texts.length < 2) return sendError(res, 400, 'need two or three texts');
+
+    const liteModel = 'gemini-3.8-flash-lite-tts';
+    const solo: Array<{ chars: number; status: number; ms: number; seconds: number | null; detail: string }> = [];
+    const soloPcm: Buffer[] = [];
+    for (const text of texts) {
+      const result = await speak(apiKey, text);
+      solo.push({
+        chars: text.length,
+        status: result.status,
+        ms: result.ms,
+        seconds: result.audio ? result.audio.length / 2 / SAMPLE_RATE : null,
+        detail: result.detail.slice(0, 120),
+      });
+      soloPcm.push(result.audio ? Buffer.from(result.audio, 'base64') : Buffer.alloc(0));
+    }
+
+    const batch = await speak(apiKey, texts.join('\n\n'));
+    const batchPcm = batch.audio ? Buffer.from(batch.audio, 'base64') : Buffer.alloc(0);
+
+    const rms = (pcm: Buffer) => {
+      const frameBytes = Math.round((SAMPLE_RATE * 20) / 1000) * 2;
+      const out: number[] = [];
+      for (let o = 0; o + frameBytes <= pcm.length; o += frameBytes) {
+        let sum = 0;
+        for (let i = o; i < o + frameBytes; i += 2) {
+          const v = pcm.readInt16LE(i) / 32768;
+          sum += v * v;
+        }
+        out.push(Math.sqrt(sum / (frameBytes / 2)));
+      }
+      return out;
+    };
+
+    let splitReport: unknown = null;
+    if (batchPcm.length && soloPcm.every(p => p.length > 0)) {
+      const dur = (pcm: Buffer) => pcm.length / 2 / SAMPLE_RATE;
+      const total = soloPcm.reduce((sum, p) => sum + dur(p), 0);
+      const fractions: number[] = [];
+      let running = 0;
+      for (const piece of soloPcm.slice(0, -1)) {
+        running += dur(piece);
+        fractions.push(running / total);
+      }
+
+      const levels = rms(batchPcm);
+      const peak = Math.max(...levels, 0.0001);
+      const quiet = levels.map(v => v < peak * 0.06);
+      const cuts: number[] = [];
+      for (const fraction of fractions) {
+        const target = Math.round(levels.length * fraction);
+        const window = 60;
+        let best = target;
+        let bestScore = -1;
+        for (let i = Math.max(1, target - window); i < Math.min(levels.length - 1, target + window); i += 1) {
+          if (!quiet[i]) continue;
+          let start = i;
+          while (start > 0 && quiet[start - 1]) start -= 1;
+          let end = i;
+          while (end < levels.length - 1 && quiet[end + 1]) end += 1;
+          const length = end - start + 1;
+          if (length < 8) continue;
+          const middle = Math.round((start + end) / 2);
+          const score = length - Math.abs(middle - target) * 0.5;
+          if (score > bestScore) { bestScore = score; best = middle; }
+        }
+        cuts.push(best);
+      }
+      cuts.sort((a, b) => a - b);
+
+      const frameBytes = Math.round((SAMPLE_RATE * 20) / 1000) * 2;
+      const bounds = [0, ...cuts, levels.length];
+      const pieces = bounds.slice(0, -1).map((from, i) => batchPcm.subarray(from * frameBytes, bounds[i + 1] * frameBytes));
+
+      const envelope = (pcm: Buffer) => {
+        const arr = rms(pcm);
+        const n = 100;
+        const out: number[] = [];
+        for (let i = 0; i < n; i += 1) {
+          const a = Math.floor((arr.length * i) / n);
+          const b = Math.max(a + 1, Math.floor((arr.length * (i + 1)) / n));
+          const slice = arr.slice(a, b);
+          out.push(slice.reduce((x, y) => x + y, 0) / Math.max(slice.length, 1));
+        }
+        return out;
+      };
+      const correlate = (a: Buffer, b: Buffer) => {
+        const x = envelope(a);
+        const y = envelope(b);
+        const mx = x.reduce((s, v) => s + v, 0) / x.length;
+        const my = y.reduce((s, v) => s + v, 0) / y.length;
+        let num = 0, dx = 0, dy = 0;
+        for (let i = 0; i < x.length; i += 1) {
+          num += (x[i] - mx) * (y[i] - my);
+          dx += (x[i] - mx) ** 2;
+          dy += (y[i] - my) ** 2;
+        }
+        return Number((num / Math.sqrt(Math.max(dx * dy, 1e-9))).toFixed(3));
+      };
+
+      splitReport = {
+        batch_seconds: Number(dur(batchPcm).toFixed(2)),
+        solo_total_seconds: Number(total.toFixed(2)),
+        cuts,
+        quiet_ratio: Number((quiet.filter(Boolean).length / Math.max(quiet.length, 1)).toFixed(3)),
+        pieces: pieces.map((piece, index) => ({
+          seconds: Number(dur(piece).toFixed(2)),
+          solo_seconds: Number(dur(soloPcm[index]).toFixed(2)),
+          duration_delta_pct: Number((((dur(piece) - dur(soloPcm[index])) / dur(soloPcm[index])) * 100).toFixed(1)),
+          envelope_correlation: correlate(piece, soloPcm[index]),
+        })),
+      };
+    }
+
+    let liteReport: unknown = null;
+    if (typeof body.lite_text === 'string' && String(body.lite_text).trim()) {
+      const lite = await speak(apiKey, String(body.lite_text).trim());
+      liteReport = { status: lite.status, ms: lite.ms, seconds: lite.audio ? lite.audio.length / 2 / SAMPLE_RATE : null, detail: lite.detail.slice(0, 200) };
+    }
+
+    return res.status(200).json({
+      solo,
+      batch: { status: batch.status, ms: batch.ms, seconds: batchPcm.length ? Number((batchPcm.length / 2 / SAMPLE_RATE).toFixed(2)) : null, detail: batch.detail.slice(0, 160) },
+      split: splitReport,
+      lite_model: liteModel,
+      lite: liteReport,
+    });
+  }
+
+
   // The lesson must come from the curriculum the admin already entered. A title
   // alone is not content, and inventing a curriculum is the worst thing this
   // product could do.
