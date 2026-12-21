@@ -118,7 +118,9 @@ async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string
       'X-Goog-Upload-Offset': '0',
       'X-Goog-Upload-Command': 'upload, finalize',
     },
-    body: bytes,
+    // Uint8Array is a valid body at runtime; the Node type for BodyInit in this
+    // project does not accept it, so it is cast rather than copied.
+    body: bytes as unknown as BodyInit,
   });
 
   const uploaded = (await done.json().catch(() => null)) as {
