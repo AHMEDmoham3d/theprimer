@@ -928,6 +928,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // single TTS request and split back into three clips that match the solo
   // takes? Delete this branch once the answer is written down.
   if (body.action === 'tts-exp') {
+    // The speech key, not the chat key: they are different providers.
+    const speechKey = process.env.GEMINI_API_KEY;
+    if (!speechKey) return sendError(res, 500, 'GEMINI_API_KEY missing');
     const texts = Array.isArray(body.texts)
       ? (body.texts as unknown[]).map(t => String(t || '').trim()).filter(Boolean).slice(0, 3)
       : [];
@@ -937,7 +940,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const solo: Array<{ chars: number; status: number; ms: number; seconds: number | null; detail: string }> = [];
     const soloPcm: Buffer[] = [];
     for (const text of texts) {
-      const result = await speak(apiKey, text);
+      const result = await speak(speechKey, text);
       solo.push({
         chars: text.length,
         status: result.status,
@@ -948,7 +951,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       soloPcm.push(result.audio ? Buffer.from(result.audio, 'base64') : Buffer.alloc(0));
     }
 
-    const batch = await speak(apiKey, texts.join('\n\n'));
+    const batch = await speak(speechKey, texts.join('\n\n'));
     const batchPcm = batch.audio ? Buffer.from(batch.audio, 'base64') : Buffer.alloc(0);
 
     const rms = (pcm: Buffer) => {
@@ -1047,7 +1050,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     let liteReport: unknown = null;
     if (typeof body.lite_text === 'string' && String(body.lite_text).trim()) {
-      const lite = await speak(apiKey, String(body.lite_text).trim(), 60_000, SPEECH_MAX_WAIT_SECONDS, liteModel);
+      const lite = await speak(speechKey, String(body.lite_text).trim(), 60_000, SPEECH_MAX_WAIT_SECONDS, liteModel);
       liteReport = { status: lite.status, ms: lite.ms, seconds: lite.audio ? lite.audio.length / 2 / SAMPLE_RATE : null, detail: lite.detail.slice(0, 200) };
     }
 
