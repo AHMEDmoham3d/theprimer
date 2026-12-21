@@ -35,7 +35,9 @@ type Action =
   | 'subscription_requests_list'
   | 'subscription_request_decide'
   | 'toc_extract'
-  | 'toc_save';
+  | 'toc_save'
+  | 'toc_next'
+  | 'toc_stats';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -251,6 +253,16 @@ async function askModelForToc(
   }
 
   throw new Error(`موديل القراءة مردّش فهرس (${lastError}).`);
+}
+
+// The daily cap is counted from midnight in Cairo, the same day boundary the
+// rest of the app uses.
+function cairoDayStartIso(): string {
+  const now = new Date();
+  const local = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  const offsetMs = local.getTime() - now.getTime();
+  const startLocal = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate());
+  return new Date(startLocal - offsetMs).toISOString();
 }
 
 function sendError(
@@ -522,6 +534,55 @@ export default async function handler(
     // MINISTRY TOC
     // ==========================================
 
+    if (body.action === 'toc_stats') {
+      const countWhere = async (status: string) => {
+        const { count } = await adminClient
+          .from('curriculum_books')
+          .select('id', { count: 'exact', head: true })
+          .eq('source', 'ministry')
+          .like('source_url', '%.pdf')
+          .eq('toc_status', status);
+        return count || 0;
+      };
+
+      const { count: usedToday } = await adminClient
+        .from('curriculum_books')
+        .select('id', { count: 'exact', head: true })
+        .eq('source', 'ministry')
+        .like('source_url', '%.pdf')
+        .gte('toc_last_attempt_at', cairoDayStartIso());
+
+      return res.status(200).json({
+        pending: await countWhere('pending'),
+        extracted: await countWhere('extracted'),
+        failed: await countWhere('failed'),
+        saved: await countWhere('saved'),
+        usedToday: usedToday || 0,
+      });
+    }
+
+    if (body.action === 'toc_next') {
+      const { data: next, error: nextError } = await adminClient
+        .from('curriculum_books')
+        .select('id, title, language, book_type, term, source_url, toc_status, toc_units_count')
+        .eq('source', 'ministry')
+        .like('source_url', '%.pdf')
+        .eq('toc_status', 'pending')
+        .order('title')
+        .limit(1)
+        .maybeSingle();
+      if (nextError) throw new Error(nextError.message);
+
+      const { count: remaining } = await adminClient
+        .from('curriculum_books')
+        .select('id', { count: 'exact', head: true })
+        .eq('source', 'ministry')
+        .like('source_url', '%.pdf')
+        .eq('toc_status', 'pending');
+
+      return res.status(200).json({ book: next || null, remaining: remaining || 0 });
+    }
+
     if (body.action === 'toc_extract') {
       if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
 
@@ -540,30 +601,51 @@ export default async function handler(
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) return sendError(res, 500, 'مفتاح قراءة الصور مش مضبوط على الخادم.');
 
-      const pdf = await fetch(book.source_url as string);
-      if (!pdf.ok) return sendError(res, 502, `تنزيل الكتاب فشل (${pdf.status}).`);
+      const markAttempt = async (status: 'extracted' | 'failed', units?: number, message?: string) => {
+        await adminClient
+          .from('curriculum_books')
+          .update({
+            toc_status: status,
+            toc_units_count: typeof units === 'number' ? units : null,
+            toc_error: message ? message.slice(0, 500) : null,
+            toc_last_attempt_at: new Date().toISOString(),
+          })
+          .eq('id', book.id);
+      };
 
-      const buffer = new Uint8Array(await pdf.arrayBuffer());
-      if (buffer.byteLength > MAX_BOOK_BYTES) {
-        return sendError(res, 413, 'حجم الكتاب أكبر من الحد المسموح على الخادم.');
-      }
-
-      let trimmed: { pdf: Uint8Array; pages: number };
       try {
-        trimmed = await firstPagesPdf(buffer);
-      } catch {
-        return sendError(res, 502, 'تعذر فتح ملف الكتاب لاستخراج صفحات الفهرس.');
+        const pdf = await fetch(book.source_url as string);
+        if (!pdf.ok) throw new Error(`تنزيل الكتاب فشل (${pdf.status}).`);
+
+        const buffer = new Uint8Array(await pdf.arrayBuffer());
+        if (buffer.byteLength > MAX_BOOK_BYTES) {
+          throw new Error('حجم الكتاب أكبر من الحد المسموح على الخادم.');
+        }
+
+        let trimmed: { pdf: Uint8Array; pages: number };
+        try {
+          trimmed = await firstPagesPdf(buffer);
+        } catch {
+          throw new Error('تعذر فتح ملف الكتاب لاستخراج صفحات الفهرس.');
+        }
+
+        const fileUri = await uploadToGemini(trimmed.pdf, apiKey);
+        const { units, model } = await askModelForToc(fileUri, apiKey);
+        const kept = units.filter(unit => (unit.name || '').trim());
+
+        await markAttempt('extracted', kept.length);
+
+        return res.status(200).json({
+          book: { id: book.id, title: book.title, language: book.language },
+          model,
+          pages_sent: trimmed.pages,
+          units: kept,
+        });
+      } catch (tocError) {
+        const message = (tocError as Error)?.message || 'فشل غير معروف.';
+        await markAttempt('failed', undefined, message);
+        return sendError(res, 502, message);
       }
-
-      const fileUri = await uploadToGemini(trimmed.pdf, apiKey);
-      const { units, model } = await askModelForToc(fileUri, apiKey);
-
-      return res.status(200).json({
-        book: { id: book.id, title: book.title, language: book.language },
-        model,
-        pages_sent: trimmed.pages,
-        units: units.filter(unit => (unit.name || '').trim()),
-      });
     }
 
     if (body.action === 'toc_save') {
@@ -645,6 +727,11 @@ export default async function handler(
           savedLessons += 1;
         }
       }
+
+      await adminClient
+        .from('curriculum_books')
+        .update({ toc_status: 'saved' })
+        .eq('id', book.id);
 
       return res.status(200).json({ savedUnits, savedLessons });
     }
