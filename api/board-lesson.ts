@@ -500,7 +500,8 @@ async function speak(
   apiKey: string,
   text: string,
   timeoutMs = SPEECH_REQUEST_TIMEOUT_MS,
-  maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS
+  maxWaitSeconds = SPEECH_MAX_WAIT_SECONDS,
+  model: string = TTS_MODEL
 ): Promise<{ audio: string | null; waitSeconds: number; status: number; ms: number; detail: string }> {
   let waitSeconds = 0;
   let detail = '';
@@ -516,7 +517,7 @@ async function speak(
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
         signal: controller.signal,
         body: JSON.stringify({
-          model: TTS_MODEL,
+          model,
           input: [
             {
               type: 'user_input',
@@ -1046,7 +1047,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     let liteReport: unknown = null;
     if (typeof body.lite_text === 'string' && String(body.lite_text).trim()) {
-      const lite = await speak(apiKey, String(body.lite_text).trim());
+      const lite = await speak(apiKey, String(body.lite_text).trim(), 60_000, SPEECH_MAX_WAIT_SECONDS, liteModel);
       liteReport = { status: lite.status, ms: lite.ms, seconds: lite.audio ? lite.audio.length / 2 / SAMPLE_RATE : null, detail: lite.detail.slice(0, 200) };
     }
 
