@@ -28,7 +28,9 @@ type Action =
   | 'summer_generate'
   | 'summer_set_status'
   | 'subscription_requests_list'
-  | 'subscription_request_decide';
+  | 'subscription_request_decide'
+  | 'toc_extract'
+  | 'toc_save';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -77,6 +79,157 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'sort_order',
   ],
 };
+
+// ---------------------------------------------------------------------------
+// Ministry table of contents
+//
+// The ministry books are scanned images with no text layer, so the model has to
+// look at the pages. The file goes through the Gemini File API because inline
+// data stops at 20 MB. Nothing is written until the admin reviews the result
+// and asks to save it. These live here, and not in their own api/ file, because
+// the Hobby plan allows 12 serverless functions and the project already has 12.
+// ---------------------------------------------------------------------------
+
+const TOC_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3-flash',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+];
+
+const MAX_BOOK_BYTES = 45 * 1024 * 1024;
+
+const TOC_PROMPT = `أنت تقرأ أول صفحات كتاب مدرسي مصري ممسوح ضوئيًا.
+المطلوب: فهرس الكتاب (جدول المحتويات) فقط.
+
+قواعد صارمة:
+- انقل أسماء الوحدات والفصول والدروس كما هي مطبوعة حرفيًا، بدون تصحيح إملائي وبدون ترجمة وبدون إضافة.
+- ممنوع تلخيص أو شرح أو نسخ أي نص من داخل الدروس. الأسماء فقط.
+- لو الصفحة فيها عنوان قسم يجمع وحدات (مثل «أولاً: ...» أو «القراءة العربية»)، ضعه في group.
+- لو مفيش قسم، سيب group فاضي ("").
+- رقم الصفحة (page) هو الرقم المطبوع في الفهرس لو موجود، وإلا null.
+- لو مفيش فهرس في الصفحات المعروضة، رجّع {"units": []}.
+
+أرجع JSON فقط بالشكل ده:
+{"units":[{"group":"","name":"","page":null,"lessons":[{"name":"","page":null}]}]}`;
+
+type TocUnit = {
+  group?: string | null;
+  name?: string;
+  page?: number | null;
+  lessons?: { name?: string; page?: number | null }[];
+};
+
+function sleep(ms: number) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string> {
+  const start = await fetch(
+    `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Upload-Protocol': 'resumable',
+        'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length': String(bytes.byteLength),
+        'X-Goog-Upload-Header-Content-Type': 'application/pdf',
+      },
+      body: JSON.stringify({ file: { display_name: 'ministry-book' } }),
+    }
+  );
+
+  const uploadUrl = start.headers.get('x-goog-upload-url');
+  if (!start.ok || !uploadUrl) {
+    throw new Error(`رفع الملف لموديل القراءة فشل (${start.status}).`);
+  }
+
+  const done = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Length': String(bytes.byteLength),
+      'X-Goog-Upload-Offset': '0',
+      'X-Goog-Upload-Command': 'upload, finalize',
+    },
+    body: bytes as unknown as BodyInit,
+  });
+
+  const uploaded = (await done.json().catch(() => null)) as {
+    file?: { name?: string; uri?: string; state?: string };
+  } | null;
+
+  if (!done.ok || !uploaded?.file?.name || !uploaded.file.uri) {
+    throw new Error(`رفع الملف لموديل القراءة فشل (${done.status}).`);
+  }
+
+  let state = uploaded.file.state;
+  let uri = uploaded.file.uri;
+  for (let i = 0; i < 20 && state !== 'ACTIVE'; i += 1) {
+    await sleep(1000);
+    const check = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/${uploaded.file.name}?key=${encodeURIComponent(apiKey)}`
+    );
+    const info = (await check.json().catch(() => null)) as { state?: string; uri?: string } | null;
+    state = info?.state;
+    if (info?.uri) uri = info.uri;
+  }
+
+  if (state !== 'ACTIVE') throw new Error('الملف لسه بيتجهز في موديل القراءة — جرّب تاني.');
+  return uri;
+}
+
+async function askModelForToc(
+  fileUri: string,
+  apiKey: string
+): Promise<{ units: TocUnit[]; model: string }> {
+  const body = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: TOC_PROMPT },
+          { file_data: { mime_type: 'application/pdf', file_uri: fileUri } },
+        ],
+      },
+    ],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+  };
+
+  let lastError = '';
+  for (const model of TOC_MODELS) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+
+    const json = (await response.json().catch(() => null)) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string };
+    } | null;
+
+    if (!response.ok) {
+      lastError = json?.error?.message || `HTTP ${response.status}`;
+      continue;
+    }
+
+    const text =
+      json?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
+    const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    try {
+      const parsed = JSON.parse(cleaned) as { units?: TocUnit[] };
+      return { units: Array.isArray(parsed.units) ? parsed.units : [], model };
+    } catch {
+      lastError = 'رد الموديل مش JSON صالح.';
+    }
+  }
+
+  throw new Error(`موديل القراءة مردّش فهرس (${lastError}).`);
+}
 
 function sendError(
   res: VercelResponse,
@@ -316,6 +469,8 @@ export default async function handler(
     content_access_enabled?: boolean;
     status?: string;
     data?: unknown;
+    bookId?: string;
+    units?: unknown;
   };
 
   if (body.action === 'verify') {
@@ -342,8 +497,136 @@ export default async function handler(
   try {
 
     // ==========================================
+    // MINISTRY TOC
+    // ==========================================
+
+    if (body.action === 'toc_extract') {
+      if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
+
+      const { data: book, error } = await adminClient
+        .from('curriculum_books')
+        .select('id, title, source_url, language')
+        .eq('id', body.bookId)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+      if (!String(book.source_url || '').toLowerCase().endsWith('.pdf')) {
+        return sendError(res, 400, 'الكتاب ده مش PDF (محتوى تفاعلي).');
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) return sendError(res, 500, 'مفتاح قراءة الصور مش مضبوط على الخادم.');
+
+      const pdf = await fetch(book.source_url as string);
+      if (!pdf.ok) return sendError(res, 502, `تنزيل الكتاب فشل (${pdf.status}).`);
+
+      const buffer = new Uint8Array(await pdf.arrayBuffer());
+      if (buffer.byteLength > MAX_BOOK_BYTES) {
+        return sendError(
+          res,
+          413,
+          'الكتاب أكبر من الحد اللي نقدر نبعته للموديل في طلب واحد. محتاج نسخة أصغر.'
+        );
+      }
+
+      const fileUri = await uploadToGemini(buffer, apiKey);
+      const { units, model } = await askModelForToc(fileUri, apiKey);
+
+      return res.status(200).json({
+        book: { id: book.id, title: book.title, language: book.language },
+        model,
+        units: units.filter(unit => (unit.name || '').trim()),
+      });
+    }
+
+    if (body.action === 'toc_save') {
+      if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
+      const units = Array.isArray(body.units) ? (body.units as TocUnit[]) : [];
+      if (!units.length) return sendError(res, 400, 'مفيش وحدات للحفظ.');
+
+      const { data: book, error: bookError } = await adminClient
+        .from('curriculum_books')
+        .select('id, subject_id, term')
+        .eq('id', body.bookId)
+        .maybeSingle();
+      if (bookError) throw new Error(bookError.message);
+      if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+
+      let savedUnits = 0;
+      let savedLessons = 0;
+      let order = 0;
+
+      for (const unit of units) {
+        const name = (unit.name || '').trim();
+        if (!name) continue;
+        order += 1;
+
+        const { data: existing } = await adminClient
+          .from('curriculum_units')
+          .select('id')
+          .eq('subject_id', book.subject_id)
+          .eq('name', name)
+          .eq('term', book.term || 'first')
+          .maybeSingle();
+
+        let unitId = existing?.id as string | undefined;
+
+        if (!unitId) {
+          const { data: created, error: unitError } = await adminClient
+            .from('curriculum_units')
+            .insert({
+              subject_id: book.subject_id,
+              name,
+              name_ar: name,
+              sort_order: order,
+              term: book.term || 'first',
+              source: 'ministry',
+              group_name: (unit.group || '').trim() || null,
+              book_id: book.id,
+            })
+            .select('id')
+            .single();
+          if (unitError) throw new Error(unitError.message);
+          unitId = created.id as string;
+          savedUnits += 1;
+        }
+
+        let lessonOrder = 0;
+        for (const lesson of unit.lessons || []) {
+          const lessonName = (lesson.name || '').trim();
+          if (!lessonName) continue;
+          lessonOrder += 1;
+
+          const { data: lessonExists } = await adminClient
+            .from('curriculum_lessons')
+            .select('id')
+            .eq('unit_id', unitId)
+            .eq('name', lessonName)
+            .maybeSingle();
+          if (lessonExists) continue;
+
+          const { error: lessonError } = await adminClient.from('curriculum_lessons').insert({
+            unit_id: unitId,
+            name: lessonName,
+            name_ar: lessonName,
+            content: '',
+            sort_order: lessonOrder,
+            source: 'ministry',
+            source_page: typeof lesson.page === 'number' ? lesson.page : null,
+          });
+          if (lessonError) throw new Error(lessonError.message);
+          savedLessons += 1;
+        }
+      }
+
+      return res.status(200).json({ savedUnits, savedLessons });
+    }
+
+    // ==========================================
     // STUDENT MANAGEMENT
     // ==========================================
+
 
     if (body.action === 'issue_claim_code') {
       if (typeof body.student_id !== 'string') return sendError(res, 400, 'Student id required');
