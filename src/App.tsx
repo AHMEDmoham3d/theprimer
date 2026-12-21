@@ -50,7 +50,7 @@ import { AdminSubscriptions } from '@/pages/admin/AdminSubscriptions';
 import { AdminApiUsage } from '@/pages/admin/AdminApiUsage';
 import { AdminExams } from '@/pages/admin/AdminExams';
 import { AdminPaperExams } from '@/pages/admin/AdminPaperExams';
-import { AdminMinistryImport } from '@/pages/admin/AdminMinistryImport';
+import { AdminMinistryImport } from '@/pages/admin/AdminMinistryToc';
 import AdminTrials from '@/pages/admin/AdminTrials';
 
 import { SchoolPortalDashboard } from '@/pages/school/SchoolPortalDashboard';
