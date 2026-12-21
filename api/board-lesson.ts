@@ -936,6 +936,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       : [];
     if (texts.length < 2) return sendError(res, 400, 'need two or three texts');
 
+    const wantAudio = body.return_audio === true;
     const liteModel = 'gemini-3.8-flash-lite-tts';
     const solo: Array<{ chars: number; status: number; ms: number; seconds: number | null; detail: string }> = [];
     const soloPcm: Buffer[] = [];
@@ -1045,6 +1046,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           solo_seconds: Number(dur(soloPcm[index]).toFixed(2)),
           duration_delta_pct: Number((((dur(piece) - dur(soloPcm[index])) / dur(soloPcm[index])) * 100).toFixed(1)),
           envelope_correlation: correlate(piece, soloPcm[index]),
+          audio_b64: wantAudio ? piece.toString('base64') : undefined,
+          solo_b64: wantAudio ? soloPcm[index].toString('base64') : undefined,
         })),
       };
     }
