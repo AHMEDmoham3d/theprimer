@@ -6,6 +6,7 @@ import type {
 } from '@vercel/node';
 
 import { createClient } from '@supabase/supabase-js';
+import { PDFDocument } from 'pdf-lib';
 import { arabicServerError } from './_arabic-error.js';
 
 type Resource =
@@ -97,7 +98,10 @@ const TOC_MODELS = [
   'gemini-2.0-flash',
 ];
 
-const MAX_BOOK_BYTES = 45 * 1024 * 1024;
+// The public PDF link is not permission to hand a whole book to an outside
+// model: only the pages that hold the table of contents are sent.
+const TOC_PAGE_LIMIT = 8;
+const MAX_BOOK_BYTES = 80 * 1024 * 1024;
 
 const TOC_PROMPT = `أنت تقرأ أول صفحات كتاب مدرسي مصري ممسوح ضوئيًا.
 المطلوب: فهرس الكتاب (جدول المحتويات) فقط.
@@ -122,6 +126,20 @@ type TocUnit = {
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Keeps the first pages only. A ministry book is 150-230 scanned pages; the
+// table of contents sits in the first few, so the rest never leaves the server.
+async function firstPagesPdf(bytes: Uint8Array): Promise<{ pdf: Uint8Array; pages: number }> {
+  const source = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const total = source.getPageCount();
+  const keep = Math.min(TOC_PAGE_LIMIT, total);
+
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(source, Array.from({ length: keep }, (_, index) => index));
+  for (const page of pages) out.addPage(page);
+
+  return { pdf: await out.save(), pages: keep };
 }
 
 async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string> {
@@ -523,19 +541,23 @@ export default async function handler(
 
       const buffer = new Uint8Array(await pdf.arrayBuffer());
       if (buffer.byteLength > MAX_BOOK_BYTES) {
-        return sendError(
-          res,
-          413,
-          'الكتاب أكبر من الحد اللي نقدر نبعته للموديل في طلب واحد. محتاج نسخة أصغر.'
-        );
+        return sendError(res, 413, 'حجم الكتاب أكبر من الحد المسموح على الخادم.');
       }
 
-      const fileUri = await uploadToGemini(buffer, apiKey);
+      let trimmed: { pdf: Uint8Array; pages: number };
+      try {
+        trimmed = await firstPagesPdf(buffer);
+      } catch {
+        return sendError(res, 502, 'تعذر فتح ملف الكتاب لاستخراج صفحات الفهرس.');
+      }
+
+      const fileUri = await uploadToGemini(trimmed.pdf, apiKey);
       const { units, model } = await askModelForToc(fileUri, apiKey);
 
       return res.status(200).json({
         book: { id: book.id, title: book.title, language: book.language },
         model,
+        pages_sent: trimmed.pages,
         units: units.filter(unit => (unit.name || '').trim()),
       });
     }
