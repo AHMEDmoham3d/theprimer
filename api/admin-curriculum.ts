@@ -9,6 +9,10 @@ import { createClient } from '@supabase/supabase-js';
 import { PDFDocument } from 'pdf-lib';
 import { arabicServerError } from './_arabic-error.js';
 
+// Reading a book, trimming it and asking the vision model needs more than the
+// default 10 seconds.
+export const config = { maxDuration: 60 };
+
 type Resource =
   | 'curricula'
   | 'curriculum_grades'
