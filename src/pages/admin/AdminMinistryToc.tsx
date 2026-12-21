@@ -31,7 +31,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [draft, setDraft] = useState<{ book: BookRow; units: UnitDraft[] } | null>(null);
+  const [draft, setDraft] = useState<{ book: BookRow; units: UnitDraft[]; pagesSent?: number } | null>(null);
   const [saved, setSaved] = useState('');
 
   useEffect(() => {
@@ -73,7 +73,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'الاستخراج فشل.');
-      setDraft({ book, units: result.units || [] });
+      setDraft({ book, units: result.units || [], pagesSent: result.pages_sent });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -170,7 +170,11 @@ export function AdminMinistryImport(_: AdminPageProps) {
             <div>
               <h3 className="text-sm font-bold text-white">مراجعة قبل الحفظ — {draft.book.title}</h3>
               <p className="mt-1 text-xs text-slate-400">
-                {draft.units.length} وحدة. عدّل أو امسح أي وحدة مش عايزها، وبعدها احفظ.
+                {draft.units.length} وحدة.
+                {typeof draft.pagesSent === 'number'
+                  ? ` اتقرأ ${draft.pagesSent} صفحات من أول الكتاب بس.`
+                  : ''}{' '}
+                عدّل أو امسح أي وحدة مش عايزها، وبعدها احفظ.
               </p>
             </div>
             <button type="button" onClick={() => setDraft(null)} className="text-slate-400">
