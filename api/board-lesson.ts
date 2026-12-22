@@ -638,6 +638,88 @@ function mergeAudio(stored: unknown, cached: (string | null)[]): (string | null)
   });
 }
 
+// Three lines go to the provider in one request, and come back as one take.
+// The lines are split apart at the quietest stretch nearest each expected
+// boundary, so every segment keeps its own clip and its own place on the board.
+const VOICE_BATCH = 3;
+
+function rmsFrames(pcm: Buffer, frameMs = 20): number[] {
+  const frameBytes = Math.round((SAMPLE_RATE * frameMs) / 1000) * 2;
+  const out: number[] = [];
+  for (let offset = 0; offset + frameBytes <= pcm.length; offset += frameBytes) {
+    let sum = 0;
+    for (let i = offset; i < offset + frameBytes; i += 2) {
+      const sample = pcm.readInt16LE(i) / 32768;
+      sum += sample * sample;
+    }
+    out.push(Math.sqrt(sum / (frameBytes / 2)));
+  }
+  return out;
+}
+
+// Split at silences, using character share as the expected boundary. A take
+// whose pieces do not look right is refused, and the caller falls back to
+// asking for the lines one at a time.
+function splitTake(
+  pcm: Buffer,
+  texts: string[]
+): { ok: boolean; pieces: Buffer[]; reason: string } {
+  const levels = rmsFrames(pcm);
+  if (levels.length < 40) return { ok: false, pieces: [], reason: 'too-short' };
+
+  const totalChars = texts.reduce((sum, text) => sum + text.length, 0) || 1;
+  const peak = Math.max(...levels, 0.0001);
+  const quiet = levels.map(value => value < peak * 0.06);
+
+  const fractions: number[] = [];
+  let running = 0;
+  for (const text of texts.slice(0, -1)) {
+    running += text.length;
+    fractions.push(running / totalChars);
+  }
+
+  const cuts: number[] = [];
+  for (const fraction of fractions) {
+    const target = Math.round(levels.length * fraction);
+    const window = Math.round(1600 / 20);
+    let best = -1;
+    let bestScore = -1;
+    for (let i = Math.max(1, target - window); i < Math.min(levels.length - 1, target + window); i += 1) {
+      if (!quiet[i]) continue;
+      let start = i;
+      while (start > 0 && quiet[start - 1]) start -= 1;
+      let end = i;
+      while (end < levels.length - 1 && quiet[end + 1]) end += 1;
+      const length = end - start + 1;
+      if (length < 8) continue;
+      const middle = Math.round((start + end) / 2);
+      const score = length - Math.abs(middle - target) * 0.5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = middle;
+      }
+    }
+    if (best < 0) return { ok: false, pieces: [], reason: 'no-silence' };
+    cuts.push(best);
+  }
+
+  cuts.sort((a, b) => a - b);
+  const frameBytes = Math.round((SAMPLE_RATE * 20) / 1000) * 2;
+  const bounds = [0, ...cuts, levels.length];
+  const pieces = bounds.slice(0, -1).map((from, index) => pcm.subarray(from * frameBytes, bounds[index + 1] * frameBytes));
+
+  if (pieces.length !== texts.length) return { ok: false, pieces: [], reason: 'count' };
+
+  const totalSeconds = pcm.length / 2 / SAMPLE_RATE;
+  for (let index = 0; index < pieces.length; index += 1) {
+    const expected = (totalSeconds * texts[index].length) / totalChars;
+    const actual = pieces[index].length / 2 / SAMPLE_RATE;
+    if (expected > 2 && actual < expected * 0.5) return { ok: false, pieces: [], reason: 'piece-too-short' };
+  }
+
+  return { ok: true, pieces, reason: '' };
+}
+
 async function voiceSegments(
   apiKey: string,
   segments: Segment[],
@@ -657,6 +739,8 @@ async function voiceSegments(
   let refusals = 0;
   let stopped = '';
 
+  const batchLog: { segments: number; mode: 'batch' | 'solo' | 'fallback'; ms: number; status: number; reason?: string }[] = [];
+
   for (let index = 0; index < segments.length; index += 1) {
     if (audio[index]) continue;
 
@@ -666,43 +750,99 @@ async function voiceSegments(
       break;
     }
 
-    const remaining = Math.max(budgetMs - spent, 0);
-    const result = await speak(
-      apiKey,
-      segments[index].say,
-      Math.min(SPEECH_REQUEST_TIMEOUT_MS, remaining + 5_000),
-      maxWaitSeconds
-    );
-    clips.push({ i: index, ms: result.ms, status: result.status, wait: result.waitSeconds, detail: result.detail });
+    // A group of up to three unvoiced lines goes in one request.
+    const group: number[] = [];
+    for (let next = index; next < segments.length && group.length < VOICE_BATCH; next += 1) {
+      if (!audio[next]) group.push(next);
+    }
 
-    if (result.audio) {
-      audio[index] = result.audio;
-      refusals = 0;
+    const texts = group.map(segmentIndex => segments[segmentIndex].say);
+    let handled = false;
 
-      try {
-        await writeCachedSpeech(segments[index].say, result.audio);
-      } catch {
-        // A cache that will not write never stops the lesson from playing.
-      }
-    } else {
-      refusals += 1;
-      if (result.waitSeconds > maxWaitSeconds) {
-        stopped = 'provider_wait';
-        break;
-      }
-      if (result.waitSeconds > 0) {
-        await sleep(Math.min(result.waitSeconds, maxWaitSeconds) * 1000);
-      }
-      if (refusals >= 3) {
-        stopped = 'provider';
-        break;
+    if (group.length > 1) {
+      const remaining = Math.max(budgetMs - spent, 0);
+      const batched = await speak(
+        apiKey,
+        texts.join('\n\n'),
+        Math.min(90_000, remaining + 20_000),
+        maxWaitSeconds
+      );
+
+      if (batched.audio) {
+        const take = Buffer.from(batched.audio, 'base64');
+        const split = splitTake(take, texts);
+
+        if (split.ok) {
+          group.forEach((segmentIndex, position) => {
+            const clip = split.pieces[position].toString('base64');
+            audio[segmentIndex] = clip;
+            void writeCachedSpeech(segments[segmentIndex].say, clip).catch(() => undefined);
+          });
+          batchLog.push({ segments: group.length, mode: 'batch', ms: batched.ms, status: batched.status });
+          refusals = 0;
+          handled = true;
+        } else {
+          // A take that will not split cleanly is thrown away and the lines are
+          // asked for one at a time: a lesson never ships with a clipped line.
+          batchLog.push({ segments: group.length, mode: 'fallback', ms: batched.ms, status: batched.status, reason: split.reason });
+        }
+      } else {
+        batchLog.push({ segments: group.length, mode: 'fallback', ms: batched.ms, status: batched.status, reason: 'no-audio' });
+        if (batched.waitSeconds > maxWaitSeconds) {
+          stopped = 'provider_wait';
+          break;
+        }
       }
     }
+
+    if (handled) continue;
+
+    for (const segmentIndex of group) {
+      const left = budgetMs - (Date.now() - started);
+      if (left <= 0) {
+        stopped = 'budget';
+        break;
+      }
+
+      const result = await speak(
+        apiKey,
+        segments[segmentIndex].say,
+        Math.min(SPEECH_REQUEST_TIMEOUT_MS, left + 5_000),
+        maxWaitSeconds
+      );
+      clips.push({ i: segmentIndex, ms: result.ms, status: result.status, wait: result.waitSeconds, detail: result.detail });
+      batchLog.push({ segments: 1, mode: 'solo', ms: result.ms, status: result.status });
+
+      if (result.audio) {
+        audio[segmentIndex] = result.audio;
+        refusals = 0;
+        try {
+          await writeCachedSpeech(segments[segmentIndex].say, result.audio);
+        } catch {
+          // A cache that will not write never stops the lesson from playing.
+        }
+      } else {
+        refusals += 1;
+        if (result.waitSeconds > maxWaitSeconds) {
+          stopped = 'provider_wait';
+          break;
+        }
+        if (result.waitSeconds > 0) {
+          await sleep(Math.min(result.waitSeconds, maxWaitSeconds) * 1000);
+        }
+        if (refusals >= 3) {
+          stopped = 'provider';
+          break;
+        }
+      }
+    }
+
+    if (stopped) break;
   }
 
   const pending = audio.filter(clip => !clip).length;
 
-  return { audio, pending, stopped, tookMs: Date.now() - started, clips };
+  return { audio, pending, stopped, tookMs: Date.now() - started, clips, batches: batchLog };
 }
 
 function serviceDb() {
@@ -758,6 +898,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       stopped: voiced.stopped || undefined,
       tookMs: voiced.tookMs,
       clips: voiced.clips,
+      batches: voiced.batches,
     });
   }
 
