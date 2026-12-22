@@ -6,7 +6,12 @@ import type {
 } from '@vercel/node';
 
 import { createClient } from '@supabase/supabase-js';
+import { PDFDocument } from 'pdf-lib';
 import { arabicServerError } from './_arabic-error.js';
+
+// Reading a book, trimming it and asking the vision model needs more than the
+// default 10 seconds.
+export const config = { maxDuration: 60 };
 
 type Resource =
   | 'curricula'
@@ -28,7 +33,12 @@ type Action =
   | 'summer_generate'
   | 'summer_set_status'
   | 'subscription_requests_list'
-  | 'subscription_request_decide';
+  | 'subscription_request_decide'
+  | 'toc_preview'
+  | 'toc_extract'
+  | 'toc_save'
+  | 'toc_next'
+  | 'toc_stats';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -77,6 +87,230 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'sort_order',
   ],
 };
+
+// ---------------------------------------------------------------------------
+// Ministry table of contents
+//
+// The ministry books are scanned images with no text layer, so the model has to
+// look at the pages. The file goes through the Gemini File API because inline
+// data stops at 20 MB. Nothing is written until the admin reviews the result
+// and asks to save it. These live here, and not in their own api/ file, because
+// the Hobby plan allows 12 serverless functions and the project already has 12.
+// ---------------------------------------------------------------------------
+
+const TOC_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3-flash',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+];
+
+// The public PDF link is not permission to hand a whole book to an outside
+// model: only the pages that hold the table of contents are sent.
+const TOC_PAGE_LIMIT = 8;
+const MAX_BOOK_BYTES = 80 * 1024 * 1024;
+
+const TOC_PROMPT = `أنت تقرأ أول صفحات كتاب مدرسي مصري ممسوح ضوئيًا.
+المطلوب: فهرس الكتاب (جدول المحتويات) فقط.
+
+قواعد صارمة:
+- انقل أسماء الوحدات والفصول والدروس كما هي مطبوعة حرفيًا، بدون تصحيح إملائي وبدون ترجمة وبدون إضافة.
+- ممنوع تلخيص أو شرح أو نسخ أي نص من داخل الدروس. الأسماء فقط.
+- لو الصفحة فيها عنوان قسم يجمع وحدات (مثل «أولاً: ...» أو «القراءة العربية»)، ضعه في group.
+- لو مفيش قسم، سيب group فاضي ("").
+- رقم الصفحة (page) هو الرقم المطبوع في الفهرس لو موجود، وإلا null.
+- لو مفيش فهرس في الصفحات المعروضة، رجّع {"units": []}.
+
+أرجع JSON فقط بالشكل ده:
+{"units":[{"group":"","name":"","page":null,"lessons":[{"name":"","page":null}]}]}`;
+
+type TocUnit = {
+  group?: string | null;
+  name?: string;
+  page?: number | null;
+  lessons?: { name?: string; page?: number | null }[];
+};
+
+function sleep(ms: number) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Keeps the first pages only. A ministry book is 150-230 scanned pages; the
+// table of contents sits in the first few, so the rest never leaves the server.
+async function firstPagesPdf(bytes: Uint8Array): Promise<{ pdf: Uint8Array; pages: number }> {
+  const source = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const total = source.getPageCount();
+  const keep = Math.min(TOC_PAGE_LIMIT, total);
+
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(source, Array.from({ length: keep }, (_, index) => index));
+  for (const page of pages) out.addPage(page);
+
+  return { pdf: await out.save(), pages: keep };
+}
+
+// Builds a PDF from exactly the pages the caller named (1-based). Used by the
+// extraction step so only the pages the admin confirmed as the table of
+// contents leave the server, never the book body.
+async function selectPagesPdf(
+  bytes: Uint8Array,
+  pageNumbers: number[]
+): Promise<{ pdf: Uint8Array; pages: number[] }> {
+  const source = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const total = source.getPageCount();
+
+  const wanted = Array.from(new Set(pageNumbers))
+    .filter(page => Number.isInteger(page) && page >= 1 && page <= total)
+    .sort((a, b) => a - b);
+
+  if (!wanted.length) throw new Error('مفيش صفحات فهرس محددة.');
+  if (wanted.length > TOC_PAGE_LIMIT) {
+    throw new Error(`أقصى عدد صفحات فهرس في المرة الواحدة ${TOC_PAGE_LIMIT}.`);
+  }
+
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(source, wanted.map(page => page - 1));
+  for (const page of pages) out.addPage(page);
+
+  return { pdf: await out.save(), pages: wanted };
+}
+
+async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string> {
+  const start = await fetch(
+    `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Upload-Protocol': 'resumable',
+        'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length': String(bytes.byteLength),
+        'X-Goog-Upload-Header-Content-Type': 'application/pdf',
+      },
+      body: JSON.stringify({ file: { display_name: 'ministry-book' } }),
+    }
+  );
+
+  const uploadUrl = start.headers.get('x-goog-upload-url');
+  if (!start.ok || !uploadUrl) {
+    throw new Error(`رفع الملف لموديل القراءة فشل (${start.status}).`);
+  }
+
+  const done = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Length': String(bytes.byteLength),
+      'X-Goog-Upload-Offset': '0',
+      'X-Goog-Upload-Command': 'upload, finalize',
+    },
+    body: bytes as unknown as BodyInit,
+  });
+
+  const uploaded = (await done.json().catch(() => null)) as {
+    file?: { name?: string; uri?: string; state?: string };
+  } | null;
+
+  if (!done.ok || !uploaded?.file?.name || !uploaded.file.uri) {
+    throw new Error(`رفع الملف لموديل القراءة فشل (${done.status}).`);
+  }
+
+  let state = uploaded.file.state;
+  let uri = uploaded.file.uri;
+  for (let i = 0; i < 20 && state !== 'ACTIVE'; i += 1) {
+    await sleep(1000);
+    const check = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/${uploaded.file.name}?key=${encodeURIComponent(apiKey)}`
+    );
+    const info = (await check.json().catch(() => null)) as { state?: string; uri?: string } | null;
+    state = info?.state;
+    if (info?.uri) uri = info.uri;
+  }
+
+  if (state !== 'ACTIVE') throw new Error('الملف لسه بيتجهز في موديل القراءة — جرّب تاني.');
+  return uri;
+}
+
+async function askModelForToc(
+  fileUri: string,
+  apiKey: string
+): Promise<{ units: TocUnit[]; model: string }> {
+  const body = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: TOC_PROMPT },
+          { file_data: { mime_type: 'application/pdf', file_uri: fileUri } },
+        ],
+      },
+    ],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+  };
+
+  let lastError = '';
+  for (const model of TOC_MODELS) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+
+    const json = (await response.json().catch(() => null)) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string; status?: string; details?: unknown };
+    } | null;
+
+    // A quota answer is the account talking, not the model: stop instead of
+    // burning the rest of the list, and keep the provider's own wording so the
+    // admin sees when it comes back.
+    if (response.status === 429) {
+      const providerMessage = json?.error?.message || 'HTTP 429';
+      const retryAfter =
+        response.headers.get('retry-after') ||
+        (json?.error as { retry_after?: string } | undefined)?.retry_after ||
+        '';
+      const quotaError = new Error(providerMessage) as Error & {
+        quota?: boolean;
+        retryAfter?: string;
+        model?: string;
+      };
+      quotaError.quota = true;
+      quotaError.retryAfter = retryAfter;
+      quotaError.model = model;
+      throw quotaError;
+    }
+
+    if (!response.ok) {
+      lastError = json?.error?.message || `HTTP ${response.status}`;
+      continue;
+    }
+
+    const text =
+      json?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
+    const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    try {
+      const parsed = JSON.parse(cleaned) as { units?: TocUnit[] };
+      return { units: Array.isArray(parsed.units) ? parsed.units : [], model };
+    } catch {
+      lastError = 'رد الموديل مش JSON صالح.';
+    }
+  }
+
+  throw new Error(`موديل القراءة مردّش فهرس (${lastError}).`);
+}
+
+// The daily cap is counted from midnight in Cairo, the same day boundary the
+// rest of the app uses.
+function cairoDayStartIso(): string {
+  const now = new Date();
+  const local = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  const offsetMs = local.getTime() - now.getTime();
+  const startLocal = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate());
+  return new Date(startLocal - offsetMs).toISOString();
+}
 
 function sendError(
   res: VercelResponse,
@@ -316,6 +550,9 @@ export default async function handler(
     content_access_enabled?: boolean;
     status?: string;
     data?: unknown;
+    bookId?: string;
+    units?: unknown;
+    pages?: unknown;
   };
 
   if (body.action === 'verify') {
@@ -342,8 +579,276 @@ export default async function handler(
   try {
 
     // ==========================================
+    // MINISTRY TOC
+    // ==========================================
+
+    if (body.action === 'toc_stats') {
+      const countWhere = async (status: string) => {
+        const { count } = await adminClient
+          .from('curriculum_books')
+          .select('id', { count: 'exact', head: true })
+          .eq('source', 'ministry')
+          .like('source_url', '%.pdf')
+          .eq('toc_status', status);
+        return count || 0;
+      };
+
+      const { count: usedToday } = await adminClient
+        .from('curriculum_books')
+        .select('id', { count: 'exact', head: true })
+        .eq('source', 'ministry')
+        .like('source_url', '%.pdf')
+        .gte('toc_last_attempt_at', cairoDayStartIso());
+
+      return res.status(200).json({
+        pending: await countWhere('pending'),
+        extracted: await countWhere('extracted'),
+        failed: await countWhere('failed'),
+        saved: await countWhere('saved'),
+        usedToday: usedToday || 0,
+      });
+    }
+
+    if (body.action === 'toc_next') {
+      const { data: next, error: nextError } = await adminClient
+        .from('curriculum_books')
+        .select('id, title, language, book_type, term, source_url, toc_status, toc_units_count')
+        .eq('source', 'ministry')
+        .like('source_url', '%.pdf')
+        .eq('toc_status', 'pending')
+        .order('title')
+        .limit(1)
+        .maybeSingle();
+      if (nextError) throw new Error(nextError.message);
+
+      const { count: remaining } = await adminClient
+        .from('curriculum_books')
+        .select('id', { count: 'exact', head: true })
+        .eq('source', 'ministry')
+        .like('source_url', '%.pdf')
+        .eq('toc_status', 'pending');
+
+      return res.status(200).json({ book: next || null, remaining: remaining || 0 });
+    }
+
+    // Returns the first pages of the book as a PDF so the admin can look at
+    // them in the browser and pick the table-of-contents pages. No provider is
+    // called here and nothing is marked as an attempt.
+    if (body.action === 'toc_preview') {
+      if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
+
+      const { data: book, error } = await adminClient
+        .from('curriculum_books')
+        .select('id, title, source_url')
+        .eq('id', body.bookId)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+      if (!String(book.source_url || '').toLowerCase().endsWith('.pdf')) {
+        return sendError(res, 400, 'الكتاب ده مش PDF (محتوى تفاعلي).');
+      }
+
+      const download = await fetch(book.source_url as string);
+      if (!download.ok) return sendError(res, 502, `تنزيل الكتاب فشل (${download.status}).`);
+
+      const buffer = new Uint8Array(await download.arrayBuffer());
+      if (buffer.byteLength > MAX_BOOK_BYTES) {
+        return sendError(res, 413, 'حجم الكتاب أكبر من الحد المسموح على الخادم.');
+      }
+
+      let trimmed: { pdf: Uint8Array; pages: number };
+      try {
+        trimmed = await firstPagesPdf(buffer);
+      } catch {
+        return sendError(res, 502, 'تعذر فتح ملف الكتاب.');
+      }
+
+      return res.status(200).json({
+        book: { id: book.id, title: book.title },
+        pages: trimmed.pages,
+        pdf_base64: Buffer.from(trimmed.pdf).toString('base64'),
+      });
+    }
+
+    if (body.action === 'toc_extract') {
+      if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
+
+      const { data: book, error } = await adminClient
+        .from('curriculum_books')
+        .select('id, title, source_url, language')
+        .eq('id', body.bookId)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+      if (!String(book.source_url || '').toLowerCase().endsWith('.pdf')) {
+        return sendError(res, 400, 'الكتاب ده مش PDF (محتوى تفاعلي).');
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) return sendError(res, 500, 'مفتاح قراءة الصور مش مضبوط على الخادم.');
+
+      const markAttempt = async (status: 'extracted' | 'failed', units?: number, message?: string) => {
+        await adminClient
+          .from('curriculum_books')
+          .update({
+            toc_status: status,
+            toc_units_count: typeof units === 'number' ? units : null,
+            toc_error: message ? message.slice(0, 500) : null,
+            toc_last_attempt_at: new Date().toISOString(),
+          })
+          .eq('id', book.id);
+      };
+
+      try {
+        const pdf = await fetch(book.source_url as string);
+        if (!pdf.ok) throw new Error(`تنزيل الكتاب فشل (${pdf.status}).`);
+
+        const buffer = new Uint8Array(await pdf.arrayBuffer());
+        if (buffer.byteLength > MAX_BOOK_BYTES) {
+          throw new Error('حجم الكتاب أكبر من الحد المسموح على الخادم.');
+        }
+
+        const wanted = Array.isArray(body.pages)
+          ? (body.pages as unknown[]).map(page => Number(page))
+          : [];
+        if (!wanted.length) {
+          return sendError(res, 400, 'حدد صفحات الفهرس الأول من المعاينة.');
+        }
+
+        let trimmed: { pdf: Uint8Array; pages: number[] };
+        try {
+          trimmed = await selectPagesPdf(buffer, wanted);
+        } catch (pdfError) {
+          throw new Error(
+            (pdfError as Error)?.message || 'تعذر تجهيز صفحات الفهرس من ملف الكتاب.'
+          );
+        }
+
+        const fileUri = await uploadToGemini(trimmed.pdf, apiKey);
+        const { units, model } = await askModelForToc(fileUri, apiKey);
+        const kept = units.filter(unit => (unit.name || '').trim());
+
+        await markAttempt('extracted', kept.length);
+
+        return res.status(200).json({
+          book: { id: book.id, title: book.title, language: book.language },
+          model,
+          pages_sent: trimmed.pages.length,
+          pages: trimmed.pages,
+          units: kept,
+        });
+      } catch (tocError) {
+        const error = tocError as Error & { quota?: boolean; retryAfter?: string; model?: string };
+        const message = error?.message || 'فشل غير معروف.';
+        await markAttempt('failed', undefined, message);
+
+        if (error?.quota) {
+          return res.status(429).json({
+            error: message,
+            quota: true,
+            retry_after: error.retryAfter || '',
+            model: error.model || '',
+          });
+        }
+
+        return sendError(res, 502, message);
+      }
+    }
+
+    if (body.action === 'toc_save') {
+      if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
+      const units = Array.isArray(body.units) ? (body.units as TocUnit[]) : [];
+      if (!units.length) return sendError(res, 400, 'مفيش وحدات للحفظ.');
+
+      const { data: book, error: bookError } = await adminClient
+        .from('curriculum_books')
+        .select('id, subject_id, term')
+        .eq('id', body.bookId)
+        .maybeSingle();
+      if (bookError) throw new Error(bookError.message);
+      if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+
+      let savedUnits = 0;
+      let savedLessons = 0;
+      let order = 0;
+
+      for (const unit of units) {
+        const name = (unit.name || '').trim();
+        if (!name) continue;
+        order += 1;
+
+        const { data: existing } = await adminClient
+          .from('curriculum_units')
+          .select('id')
+          .eq('subject_id', book.subject_id)
+          .eq('name', name)
+          .eq('term', book.term || 'first')
+          .maybeSingle();
+
+        let unitId = existing?.id as string | undefined;
+
+        if (!unitId) {
+          const { data: created, error: unitError } = await adminClient
+            .from('curriculum_units')
+            .insert({
+              subject_id: book.subject_id,
+              name,
+              name_ar: name,
+              sort_order: order,
+              term: book.term || 'first',
+              source: 'ministry',
+              group_name: (unit.group || '').trim() || null,
+              book_id: book.id,
+            })
+            .select('id')
+            .single();
+          if (unitError) throw new Error(unitError.message);
+          unitId = created.id as string;
+          savedUnits += 1;
+        }
+
+        let lessonOrder = 0;
+        for (const lesson of unit.lessons || []) {
+          const lessonName = (lesson.name || '').trim();
+          if (!lessonName) continue;
+          lessonOrder += 1;
+
+          const { data: lessonExists } = await adminClient
+            .from('curriculum_lessons')
+            .select('id')
+            .eq('unit_id', unitId)
+            .eq('name', lessonName)
+            .maybeSingle();
+          if (lessonExists) continue;
+
+          const { error: lessonError } = await adminClient.from('curriculum_lessons').insert({
+            unit_id: unitId,
+            name: lessonName,
+            name_ar: lessonName,
+            content: '',
+            sort_order: lessonOrder,
+            source: 'ministry',
+            source_page: typeof lesson.page === 'number' ? lesson.page : null,
+          });
+          if (lessonError) throw new Error(lessonError.message);
+          savedLessons += 1;
+        }
+      }
+
+      await adminClient
+        .from('curriculum_books')
+        .update({ toc_status: 'saved' })
+        .eq('id', book.id);
+
+      return res.status(200).json({ savedUnits, savedLessons });
+    }
+
+    // ==========================================
     // STUDENT MANAGEMENT
     // ==========================================
+
 
     if (body.action === 'issue_claim_code') {
       if (typeof body.student_id !== 'string') return sendError(res, 400, 'Student id required');
