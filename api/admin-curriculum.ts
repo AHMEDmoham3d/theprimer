@@ -110,10 +110,10 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
 // board lesson is generated from a draft.
 // ---------------------------------------------------------------------------
 
-const DRAFT_MODELS = ['gemini-2.5-flash', 'gemini-3.8-flash'];
-// The function is killed at 60s, so each attempt gets its own budget: a slow
-// model must fail with a sentence, not with a 504 the admin cannot read.
-const DRAFT_ATTEMPT_MS = 26_000;
+// Drafts go through the same provider the board already uses, so there is one
+// working path for model text in this project instead of two.
+const DRAFT_MODEL = 'openai/gpt-oss-120b';
+const DRAFT_ATTEMPT_MS = 40_000;
 
 function draftPrompt(context: {
   subject: string;
@@ -133,9 +133,9 @@ function draftPrompt(context: {
 الدرس: ${context.lesson}
 
 أرجع JSON فقط بالشكل ده:
-{"objectives":["هدف تعليمي واضح", "..."],
- "sections":[{"title":"عنوان الجزء","bullets":["نقطة قصيرة", "..."]}],
- "example":{"title":"مثال محلول","steps":["خطوة", "..."]},
+{"objectives":["هدف تعليمي واضح"],
+ "sections":[{"title":"عنوان الجزء","bullets":["نقطة قصيرة"]}],
+ "example":{"title":"مثال محلول","steps":["خطوة"]},
  "mistakes":["خطأ شائع وتصحيحه"],
  "questions":["سؤال قصير للتقويم"]}
 
@@ -143,42 +143,28 @@ function draftPrompt(context: {
 }
 
 async function askModelForDraft(prompt: string, apiKey: string) {
-  let lastError = '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DRAFT_ATTEMPT_MS);
 
-  for (const model of DRAFT_MODELS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DRAFT_ATTEMPT_MS);
-
-    let response: Response;
-    try {
-      response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.3,
-              responseMimeType: 'application/json',
-              maxOutputTokens: 1400,
-              thinkingConfig: { thinkingBudget: 0 },
-            },
-          }),
-        }
-      );
-    } catch (fetchError) {
-      lastError = (fetchError as Error)?.name === 'AbortError'
-        ? `${model} خد وقت أطول من المسموح.`
-        : (fetchError as Error)?.message || 'فشل الاتصال بالموديل.';
-      continue;
-    } finally {
-      clearTimeout(timer);
-    }
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: DRAFT_MODEL,
+        temperature: 0.3,
+        max_tokens: 1600,
+        response_format: { type: 'json_object' },
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
 
     const json = (await response.json().catch(() => null)) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      choices?: { message?: { content?: string } }[];
       error?: { message?: string };
     } | null;
 
@@ -189,20 +175,25 @@ async function askModelForDraft(prompt: string, apiKey: string) {
     }
 
     if (!response.ok) {
-      lastError = json?.error?.message || `HTTP ${response.status}`;
-      continue;
+      throw new Error(json?.error?.message || `موديل المسودات رفض الطلب (HTTP ${response.status}).`);
     }
 
-    const text = json?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
+    const text = json?.choices?.[0]?.message?.content || '';
     const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-    try {
-      return { draft: JSON.parse(cleaned) as Record<string, unknown>, model };
-    } catch {
-      lastError = 'رد الموديل مش JSON صالح.';
-    }
-  }
 
-  throw new Error(lastError || 'موديل المسودات ماردّش.');
+    try {
+      return { draft: JSON.parse(cleaned) as Record<string, unknown>, model: DRAFT_MODEL };
+    } catch {
+      throw new Error('رد موديل المسودات مش JSON صالح.');
+    }
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') {
+      throw new Error('موديل المسودات خد وقت أطول من المسموح. جرّب تاني.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // The names a draft is built from, and the row they belong to.
@@ -793,8 +784,8 @@ export default async function handler(
       const lessonId = typeof body.lessonId === 'string' ? body.lessonId : '';
       if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
 
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) return sendError(res, 500, 'مفتاح قراءة الصفحات مش مضبوط على الخادم.');
+      const apiKey = process.env.GROQ_API_KEY;
+      if (!apiKey) return sendError(res, 500, 'مفتاح موديل المسودات مش مضبوط على الخادم.');
 
       const ctx = await lessonContext(adminClient as unknown as LooseClient, lessonId);
       if (!ctx) return sendError(res, 404, 'الدرس مش موجود.');
