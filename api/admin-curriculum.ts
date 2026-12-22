@@ -38,7 +38,11 @@ type Action =
   | 'toc_extract'
   | 'toc_save'
   | 'toc_next'
-  | 'toc_stats';
+  | 'toc_stats'
+  | 'draft_generate'
+  | 'draft_list'
+  | 'draft_save'
+  | 'draft_decide';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -97,6 +101,137 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
 // and asks to save it. These live here, and not in their own api/ file, because
 // the Hobby plan allows 12 serverless functions and the project already has 12.
 // ---------------------------------------------------------------------------
+
+
+// ---------------------------------------------------------------------------
+// Lesson drafts. A ministry lesson arrives with a name and nothing else: the
+// book text is not ours to copy. So a draft is planned from the subject, grade,
+// unit and lesson name, and it stays a draft until a human approves it. No
+// board lesson is generated from a draft.
+// ---------------------------------------------------------------------------
+
+const DRAFT_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+
+function draftPrompt(context: {
+  subject: string;
+  grade: string;
+  unit: string;
+  lesson: string;
+  term: string;
+}): string {
+  return `أنت تخطط درسًا لمنهج مدرسي مصري.
+
+المعطيات الوحيدة المتاحة لك: المادة، الصف، الوحدة، اسم الدرس. ممنوع منعًا باتًا تأليف أرقام صفحات، أو ادعاء نقل نص من كتاب، أو ذكر أنك قرأت الكتاب. اكتب مسودة شرح تعليمية من فهمك العام للمنهج المصري وللموضوع نفسه.
+
+المادة: ${context.subject}
+الصف: ${context.grade}
+الترم: ${context.term}
+الوحدة: ${context.unit}
+الدرس: ${context.lesson}
+
+أرجع JSON فقط بالشكل ده:
+{"objectives":["هدف تعليمي واضح", "..."],
+ "sections":[{"title":"عنوان الجزء","bullets":["نقطة قصيرة", "..."]}],
+ "example":{"title":"مثال محلول","steps":["خطوة", "..."]},
+ "mistakes":["خطأ شائع وتصحيحه"],
+ "questions":["سؤال قصير للتقويم"]}
+
+قواعد: ٣ إلى ٥ أهداف، ٢ إلى ٤ أقسام، نقاط قصيرة (سطر واحد لكل نقطة)، لغة عربية فصحى بسيطة، ومفيش أي إشارة لصفحات أو أرقام من الكتاب.`;
+}
+
+async function askModelForDraft(prompt: string, apiKey: string) {
+  let lastError = '';
+
+  for (const model of DRAFT_MODELS) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingBudget: 0 },
+          },
+        }),
+      }
+    );
+
+    const json = (await response.json().catch(() => null)) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string };
+    } | null;
+
+    if (response.status === 429) {
+      const quotaError = new Error(json?.error?.message || 'HTTP 429') as Error & { quota?: boolean };
+      quotaError.quota = true;
+      throw quotaError;
+    }
+
+    if (!response.ok) {
+      lastError = json?.error?.message || `HTTP ${response.status}`;
+      continue;
+    }
+
+    const text = json?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
+    const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    try {
+      return { draft: JSON.parse(cleaned) as Record<string, unknown>, model };
+    } catch {
+      lastError = 'رد الموديل مش JSON صالح.';
+    }
+  }
+
+  throw new Error(lastError || 'موديل المسودات ماردّش.');
+}
+
+// The names a draft is built from, and the row they belong to.
+type LooseClient = { from: (table: string) => any };
+
+async function lessonContext(adminClient: LooseClient, lessonId: string) {
+  const { data: lesson } = await adminClient
+    .from('curriculum_lessons')
+    .select('id, name, name_ar, unit_id, source, content')
+    .eq('id', lessonId)
+    .maybeSingle();
+
+  if (!lesson) return null;
+
+  const { data: unit } = await adminClient
+    .from('curriculum_units')
+    .select('name_ar, name, term, subject_id')
+    .eq('id', lesson.unit_id)
+    .maybeSingle();
+
+  let subject = '';
+  let grade = '';
+  if (unit?.subject_id) {
+    const { data: subjectRow } = await adminClient
+      .from('curriculum_grade_subjects')
+      .select('subject_name_ar, subject_name, grade, stage')
+      .eq('id', unit.subject_id)
+      .maybeSingle();
+    subject = String(subjectRow?.subject_name_ar || subjectRow?.subject_name || '');
+    if (subjectRow?.grade) {
+      const { data: gradeRow } = await adminClient
+        .from('curriculum_grades')
+        .select('grade_name_ar')
+        .eq('grade_code', subjectRow.grade)
+        .maybeSingle();
+      grade = String(gradeRow?.grade_name_ar || subjectRow.grade);
+    }
+  }
+
+  return {
+    lesson,
+    unitName: String(unit?.name_ar || unit?.name || ''),
+    term: String(unit?.term || ''),
+    subject,
+    grade,
+  };
+}
 
 const TOC_MODELS = [
   'gemini-3.8-flash',
@@ -573,6 +708,10 @@ export default async function handler(
     pages?: unknown;
     pdf_base64?: unknown;
     images?: unknown;
+    unitId?: string;
+    lessonId?: string;
+    draft?: unknown;
+    decision?: string;
   };
 
   if (body.action === 'verify') {
@@ -601,6 +740,128 @@ export default async function handler(
     // ==========================================
     // MINISTRY TOC
     // ==========================================
+
+    if (body.action === 'draft_list') {
+      const unitId = typeof body.unitId === 'string' ? body.unitId : '';
+      let query = adminClient
+        .from('curriculum_lessons')
+        .select('id, name_ar, name, unit_id, content, sort_order')
+        .eq('source', 'ministry')
+        .order('sort_order', { ascending: true });
+      if (unitId) query = query.eq('unit_id', unitId);
+
+      const { data, error } = await query.limit(300);
+      if (error) throw new Error(error.message);
+
+      const lessons = (data || []).map(row => {
+        let draft: Record<string, unknown> | null = null;
+        try {
+          draft = row.content ? (JSON.parse(String(row.content)) as Record<string, unknown>) : null;
+        } catch {
+          draft = null;
+        }
+        return {
+          id: row.id,
+          name: row.name_ar || row.name || '',
+          unit_id: row.unit_id,
+          draft,
+        };
+      });
+
+      return res.status(200).json({ lessons });
+    }
+
+    if (body.action === 'draft_generate') {
+      const lessonId = typeof body.lessonId === 'string' ? body.lessonId : '';
+      if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) return sendError(res, 500, 'مفتاح قراءة الصفحات مش مضبوط على الخادم.');
+
+      const ctx = await lessonContext(adminClient as unknown as LooseClient, lessonId);
+      if (!ctx) return sendError(res, 404, 'الدرس مش موجود.');
+
+      const lessonName = String(ctx.lesson.name_ar || ctx.lesson.name || '');
+      const { draft, model } = await askModelForDraft(
+        draftPrompt({
+          subject: ctx.subject,
+          grade: ctx.grade,
+          unit: ctx.unitName,
+          lesson: lessonName,
+          term: ctx.term,
+        }),
+        apiKey
+      );
+
+      const payload = {
+        status: 'draft',
+        origin: 'names',
+        model,
+        generated_at: new Date().toISOString(),
+        ...draft,
+      };
+
+      const { error: saveError } = await adminClient
+        .from('curriculum_lessons')
+        .update({ content: JSON.stringify(payload) })
+        .eq('id', lessonId);
+      if (saveError) throw new Error(saveError.message);
+
+      return res.status(200).json({ lessonId, name: lessonName, draft: payload });
+    }
+
+    if (body.action === 'draft_save') {
+      const lessonId = typeof body.lessonId === 'string' ? body.lessonId : '';
+      if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
+      if (!body.draft || typeof body.draft !== 'object') {
+        return sendError(res, 400, 'مفيش مسودة للحفظ.');
+      }
+
+      const payload = { ...(body.draft as Record<string, unknown>) };
+      payload.status = 'draft';
+      payload.edited_at = new Date().toISOString();
+
+      const { error: saveError } = await adminClient
+        .from('curriculum_lessons')
+        .update({ content: JSON.stringify(payload) })
+        .eq('id', lessonId);
+      if (saveError) throw new Error(saveError.message);
+
+      return res.status(200).json({ lessonId, draft: payload });
+    }
+
+    if (body.action === 'draft_decide') {
+      const lessonId = typeof body.lessonId === 'string' ? body.lessonId : '';
+      const decision = body.decision === 'approved' ? 'approved' : body.decision === 'rejected' ? 'rejected' : '';
+      if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
+      if (!decision) return sendError(res, 400, 'القرار لازم يكون approved أو rejected.');
+
+      const { data: row, error: readError } = await adminClient
+        .from('curriculum_lessons')
+        .select('id, content')
+        .eq('id', lessonId)
+        .maybeSingle();
+      if (readError) throw new Error(readError.message);
+      if (!row) return sendError(res, 404, 'الدرس مش موجود.');
+
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = row.content ? (JSON.parse(String(row.content)) as Record<string, unknown>) : {};
+      } catch {
+        return sendError(res, 400, 'محتوى الدرس مش مسودة صالحة.');
+      }
+
+      payload.status = decision;
+      payload.decided_at = new Date().toISOString();
+
+      const { error: saveError } = await adminClient
+        .from('curriculum_lessons')
+        .update({ content: JSON.stringify(payload) })
+        .eq('id', lessonId);
+      if (saveError) throw new Error(saveError.message);
+
+      return res.status(200).json({ lessonId, status: decision });
+    }
 
     if (body.action === 'toc_stats') {
       const countWhere = async (status: string) => {
