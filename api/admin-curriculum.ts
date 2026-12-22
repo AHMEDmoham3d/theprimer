@@ -34,6 +34,7 @@ type Action =
   | 'summer_set_status'
   | 'subscription_requests_list'
   | 'subscription_request_decide'
+  | 'toc_preview'
   | 'toc_extract'
   | 'toc_save'
   | 'toc_next'
@@ -146,6 +147,32 @@ async function firstPagesPdf(bytes: Uint8Array): Promise<{ pdf: Uint8Array; page
   for (const page of pages) out.addPage(page);
 
   return { pdf: await out.save(), pages: keep };
+}
+
+// Builds a PDF from exactly the pages the caller named (1-based). Used by the
+// extraction step so only the pages the admin confirmed as the table of
+// contents leave the server, never the book body.
+async function selectPagesPdf(
+  bytes: Uint8Array,
+  pageNumbers: number[]
+): Promise<{ pdf: Uint8Array; pages: number[] }> {
+  const source = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const total = source.getPageCount();
+
+  const wanted = Array.from(new Set(pageNumbers))
+    .filter(page => Number.isInteger(page) && page >= 1 && page <= total)
+    .sort((a, b) => a - b);
+
+  if (!wanted.length) throw new Error('مفيش صفحات فهرس محددة.');
+  if (wanted.length > TOC_PAGE_LIMIT) {
+    throw new Error(`أقصى عدد صفحات فهرس في المرة الواحدة ${TOC_PAGE_LIMIT}.`);
+  }
+
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(source, wanted.map(page => page - 1));
+  for (const page of pages) out.addPage(page);
+
+  return { pdf: await out.save(), pages: wanted };
 }
 
 async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string> {
@@ -525,6 +552,7 @@ export default async function handler(
     data?: unknown;
     bookId?: string;
     units?: unknown;
+    pages?: unknown;
   };
 
   if (body.action === 'verify') {
@@ -603,6 +631,46 @@ export default async function handler(
       return res.status(200).json({ book: next || null, remaining: remaining || 0 });
     }
 
+    // Returns the first pages of the book as a PDF so the admin can look at
+    // them in the browser and pick the table-of-contents pages. No provider is
+    // called here and nothing is marked as an attempt.
+    if (body.action === 'toc_preview') {
+      if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
+
+      const { data: book, error } = await adminClient
+        .from('curriculum_books')
+        .select('id, title, source_url')
+        .eq('id', body.bookId)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+      if (!String(book.source_url || '').toLowerCase().endsWith('.pdf')) {
+        return sendError(res, 400, 'الكتاب ده مش PDF (محتوى تفاعلي).');
+      }
+
+      const download = await fetch(book.source_url as string);
+      if (!download.ok) return sendError(res, 502, `تنزيل الكتاب فشل (${download.status}).`);
+
+      const buffer = new Uint8Array(await download.arrayBuffer());
+      if (buffer.byteLength > MAX_BOOK_BYTES) {
+        return sendError(res, 413, 'حجم الكتاب أكبر من الحد المسموح على الخادم.');
+      }
+
+      let trimmed: { pdf: Uint8Array; pages: number };
+      try {
+        trimmed = await firstPagesPdf(buffer);
+      } catch {
+        return sendError(res, 502, 'تعذر فتح ملف الكتاب.');
+      }
+
+      return res.status(200).json({
+        book: { id: book.id, title: book.title },
+        pages: trimmed.pages,
+        pdf_base64: Buffer.from(trimmed.pdf).toString('base64'),
+      });
+    }
+
     if (body.action === 'toc_extract') {
       if (!body.bookId) return sendError(res, 400, 'الكتاب مش محدد.');
 
@@ -642,11 +710,20 @@ export default async function handler(
           throw new Error('حجم الكتاب أكبر من الحد المسموح على الخادم.');
         }
 
-        let trimmed: { pdf: Uint8Array; pages: number };
+        const wanted = Array.isArray(body.pages)
+          ? (body.pages as unknown[]).map(page => Number(page))
+          : [];
+        if (!wanted.length) {
+          return sendError(res, 400, 'حدد صفحات الفهرس الأول من المعاينة.');
+        }
+
+        let trimmed: { pdf: Uint8Array; pages: number[] };
         try {
-          trimmed = await firstPagesPdf(buffer);
-        } catch {
-          throw new Error('تعذر فتح ملف الكتاب لاستخراج صفحات الفهرس.');
+          trimmed = await selectPagesPdf(buffer, wanted);
+        } catch (pdfError) {
+          throw new Error(
+            (pdfError as Error)?.message || 'تعذر تجهيز صفحات الفهرس من ملف الكتاب.'
+          );
         }
 
         const fileUri = await uploadToGemini(trimmed.pdf, apiKey);
@@ -658,7 +735,8 @@ export default async function handler(
         return res.status(200).json({
           book: { id: book.id, title: book.title, language: book.language },
           model,
-          pages_sent: trimmed.pages,
+          pages_sent: trimmed.pages.length,
+          pages: trimmed.pages,
           units: kept,
         });
       } catch (tocError) {
