@@ -33,6 +33,53 @@ interface Draft {
   pagesSent?: number;
 }
 
+interface Preview {
+  book: BookRow;
+  pages: number;
+  thumbs: string[];
+}
+
+// The server sends the first pages of the book back as a PDF; they are drawn
+// here in the browser so the admin can see what each page actually is before
+// anything goes to a model. Nothing leaves the machine at this step.
+async function renderThumbs(base64: string, pages: number): Promise<string[]> {
+  const pdfjs = await import('pdfjs-dist');
+  const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+
+  const raw = atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+
+  const doc = await pdfjs.getDocument({ data: bytes }).promise;
+  const out: string[] = [];
+
+  for (let index = 1; index <= Math.min(pages, doc.numPages); index += 1) {
+    const page = await doc.getPage(index);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(1, 240 / Math.max(base.width, base.height));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('المتصفح مش قادر يرسم صفحة الـPDF.');
+
+    const render = page.render as unknown as (params: {
+      canvasContext: CanvasRenderingContext2D;
+      viewport: unknown;
+    }) => { promise: Promise<void> };
+
+    await render.call(page, { canvasContext: context, viewport }).promise;
+    out.push(canvas.toDataURL('image/jpeg', 0.7));
+  }
+
+  return out;
+}
+
 interface Stats {
   pending: number;
   extracted: number;
@@ -60,6 +107,8 @@ export function AdminMinistryImport(_: AdminPageProps) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dailyCap, setDailyCap] = useState(DEFAULT_DAILY_CAP);
   const [running, setRunning] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
   const stopRef = useRef(false);
 
   const token = async () => {
@@ -117,21 +166,44 @@ export function AdminMinistryImport(_: AdminPageProps) {
     [books]
   );
 
-  const extractOne = async (book: BookRow) => {
+  const extractOne = async (book: BookRow, pages: number[]) => {
     const result = await call<{ units: UnitDraft[]; pages_sent?: number }>({
       action: 'toc_extract',
       bookId: book.id,
+      pages,
     });
     return { book, units: result.units || [], pagesSent: result.pages_sent };
   };
 
-  const extractSingle = async (book: BookRow) => {
+  // Step one: look at the first pages locally and pick the table of contents.
+  const openPreview = async (book: BookRow) => {
     setBusyId(book.id);
     setError('');
     setNotice('');
     try {
-      const draft = await extractOne(book);
+      const result = await call<{ pages: number; pdf_base64: string }>({
+        action: 'toc_preview',
+        bookId: book.id,
+      });
+      const thumbs = await renderThumbs(result.pdf_base64, result.pages);
+      setPreview({ book, pages: result.pages, thumbs });
+      setPicked([]);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const extractSingle = async (book: BookRow, pages: number[]) => {
+    setBusyId(book.id);
+    setError('');
+    setNotice('');
+    try {
+      const draft = await extractOne(book, pages);
       setDrafts(previous => [draft, ...previous.filter(item => item.book.id !== book.id)]);
+      setPreview(null);
+      setPicked([]);
       await loadBooks();
       await loadStats();
     } catch (err) {
@@ -142,58 +214,15 @@ export function AdminMinistryImport(_: AdminPageProps) {
     }
   };
 
-  // One book at a time, capped per day, resumable: the server hands out the
-  // next book that is still pending, so a stopped run continues where it left.
+  // Paused until the page-scope rule is agreed: every book needs its own
+  // table-of-contents pages picked from the preview, and a blind run would send
+  // body pages of some books to the model.
   const runBatch = async () => {
-    setRunning(true);
-    stopRef.current = false;
+    setRunning(false);
     setError('');
-    setNotice('');
-
-    try {
-      for (;;) {
-        if (stopRef.current) {
-          setNotice('وقفت. اللي اتقرأ محفوظ كحالة، وتقدر تكمّل بعدين.');
-          break;
-        }
-
-        const current = await call<Stats>({ action: 'toc_stats' });
-        setStats(current);
-
-        if (current.usedToday >= dailyCap) {
-          setNotice(`وصلنا سقف اليوم (${dailyCap}). كمّل بكرة أو ارفع السقف.`);
-          break;
-        }
-
-        const next = await call<{ book: BookRow | null; remaining: number }>({ action: 'toc_next' });
-        if (!next.book) {
-          setNotice('مفيش كتب فاضلة في القائمة.');
-          break;
-        }
-
-        setBusyId(next.book.id);
-        try {
-          const draft = await extractOne(next.book);
-          setDrafts(previous => [draft, ...previous.filter(item => item.book.id !== next.book!.id)]);
-        } catch (err) {
-          const failure = err as Error & { quota?: boolean };
-          setError(`${next.book.title}: ${failure.message}`);
-          if (failure.quota) {
-            setNotice(
-              'جوجل ردّت بحد الحصة (429). وقفت ومش هعيد المحاولة. الحصة بتتجدد نص ليل بتوقيت المحيط الهادي (١٠ الصبح بتوقيت القاهرة) — شغّل تاني بعدها وهيكمّل من اللي فاضل.'
-            );
-            break;
-          }
-        }
-        await loadBooks();
-        await loadStats();
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusyId(null);
-      setRunning(false);
-    }
+    setNotice(
+      'الاستخراج بالجملة متوقف لحد ما نتفق على قاعدة اختيار صفحات الفهرس: كل كتاب ليه صفحاته، وبتتحدد من المعاينة الأول — مفيش إرسال لمزوّر قبل كده.'
+    );
   };
 
   const saveDraft = async (draft: Draft) => {
@@ -226,8 +255,9 @@ export function AdminMinistryImport(_: AdminPageProps) {
       <div>
         <h2 className="text-xl font-bold text-white">فهارس مناهج الوزارة</h2>
         <p className="mt-1 text-sm text-slate-400">
-          الهيكل مستورد بالفعل (منهج + صفوف + مواد + كتب). هنا يتقرأ فهرس كل كتاب من أول ٨ صفحات
-          بس، وتشوف الوحدات والدروس قبل أي حفظ. مفيش كتاب بيتحفظ من غير ما تدوس حفظ.
+          الهيكل مستورد بالفعل (منهج + صفوف + مواد + كتب). هنا بتشوف أول صفحات الكتاب في
+          المتصفح، بتعلّم على صفحات الفهرس بس، وبعدين بس بتتبعت للموديل وتشوف الوحدات والدروس
+          قبل أي حفظ. مفيش كتاب بيتحفظ من غير ما تدوس حفظ.
         </p>
       </div>
 
@@ -410,7 +440,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => extractSingle(book)}
+                  onClick={() => openPreview(book)}
                   disabled={busyId === book.id || running}
                   className="btn-secondary shrink-0 text-xs"
                 >
@@ -419,7 +449,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
                   ) : (
                     <ScanSearch size={14} />
                   )}
-                  استخرج الفهرس
+                  شوف الصفحات
                 </button>
               </div>
             ))}
@@ -430,9 +460,87 @@ export function AdminMinistryImport(_: AdminPageProps) {
         </Card>
       )}
 
+      {preview && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/70 p-4">
+          <div className="w-full max-w-4xl rounded-xl border border-white/10 bg-slate-950 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-white">{preview.book.title}</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  دوس على الصفحات اللي فيها فهرس بس. اللي هيتعلم عليه هو اللي هيتبعت للموديل.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreview(null);
+                  setPicked([]);
+                }}
+                className="shrink-0 text-slate-500 hover:text-red-400"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="mt-3 grid max-h-[60vh] grid-cols-4 gap-3 overflow-auto sm:grid-cols-6">
+              {preview.thumbs.map((thumb, index) => {
+                const page = index + 1;
+                const on = picked.includes(page);
+                return (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() =>
+                      setPicked(previous =>
+                        previous.includes(page)
+                          ? previous.filter(item => item !== page)
+                          : [...previous, page].sort((a, b) => a - b)
+                      )
+                    }
+                    className={`overflow-hidden rounded border-2 text-start ${
+                      on ? 'border-emerald-400' : 'border-white/10 hover:border-white/30'
+                    }`}
+                  >
+                    <img src={thumb} alt={`صفحة ${page}`} className="w-full" />
+                    <span
+                      className={`block px-1 py-0.5 text-center text-[11px] ${
+                        on ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-400'
+                      }`}
+                    >
+                      صفحة {page}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => extractSingle(preview.book, picked)}
+                disabled={!picked.length || busyId === preview.book.id}
+                className="btn-primary text-xs"
+              >
+                {busyId === preview.book.id ? (
+                  <Loader2 className="animate-spin" size={14} />
+                ) : (
+                  <ScanSearch size={14} />
+                )}
+                اقرأ الفهرس من {picked.length ? `(${picked.length}) صفحة` : 'الصفحات المختارة'}
+              </button>
+              <span className="text-xs text-slate-500">
+                {picked.length
+                  ? `هيتبعت: ${picked.join('، ')}`
+                  : 'مفيش صفحات مختارة — مفيش أي حاجة هتتبعت.'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       <p className="text-xs text-slate-500">
-        <BookOpen size={12} className="inline" /> اللي بيتبعت للموديل هو أول ٨ صفحات بس (صفحات
-        الفهرس)، ومفيش أي نص من متن الكتاب بيتخزن. تنبيه: على الطبقة المجانية من جوجل، المحتوى
+        <BookOpen size={12} className="inline" /> اللي بيتبعت للموديل هو الصفحات اللي بتعلّم
+        عليها من أول ٨ صفحات بس — مش الكتاب كله ومش المتن. ومفيش أي نص من متن الكتاب بيتخزن. تنبيه: على الطبقة المجانية من جوجل، المحتوى
         المُرسل ممكن يُستخدم لتحسين منتجاتهم وممكن يراجعه بشري — عشان كده الحد مقصور على صفحات
         الفهرس.
       </p>
