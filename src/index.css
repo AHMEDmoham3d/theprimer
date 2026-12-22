@@ -190,3 +190,51 @@ body {
   from { background-position: 0 0; }
   to { background-position: 40px 40px; }
 }
+
+/* Prime stroke mark (Logo.tsx). One calm entrance: the glyph never moves; it
+   fades up while a soft, slightly tilted edge of light sweeps across it. The
+   mask ends fully open, so the still state is the plain mark, and
+   prefers-reduced-motion simply shows it. */
+
+@keyframes prime-calm-sweep {
+  from {
+    transform: translateX(-18px);
+  }
+  to {
+    transform: translateX(0px);
+  }
+}
+
+@keyframes prime-calm-in {
+  from {
+    opacity: 0.1;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.pc-sweep {
+  transform: translateX(0);
+  animation: prime-calm-sweep 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+}
+
+.pc-mark {
+  opacity: 1;
+}
+
+.pc-mark-first {
+  animation: prime-calm-in 0.45s cubic-bezier(0.33, 0, 0.2, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-sweep {
+    animation: none;
+    transform: translateX(0);
+  }
+
+  .pc-mark-first {
+    animation: none;
+    opacity: 1;
+  }
+}
