@@ -1,9 +1,23 @@
+import { useId, useState } from 'react';
+
 interface LogoProps {
   size?: number;
   className?: string;
   variant?: 'light' | 'dark';
   /** Overrides the mark shown. Defaults to the ?mark= query value, then 'stroke'. */
   mark?: MarkId;
+  /** Overrides the mark's animation. Defaults to the ?anim= query value, then 'drop'. */
+  anim?: AnimId;
+}
+
+export type AnimId = 'calm' | 'off';
+
+function resolveAnim(explicit?: AnimId): AnimId {
+  if (explicit) return explicit;
+  if (typeof window === 'undefined') return 'calm';
+  const q = (new URLSearchParams(window.location.search).get('anim') || '').toLowerCase();
+  if (q === 'off' || q === 'none' || q === '0') return 'off';
+  return 'calm';
 }
 
 export type MarkId = 'stroke' | 'prime' | 'y' | 'tick' | 'arc' | 'rise' | 'sweep';
@@ -23,16 +37,80 @@ function resolveMark(explicit?: MarkId): MarkId {
  * whose right arm runs long and carries the prime). The older marks stay
  * reachable through ?mark= so they can still be compared in place.
  */
-export function Logo({ size = 36, className = '', variant = 'light', mark }: LogoProps) {
+export function Logo({ size = 36, className = '', variant = 'light', mark, anim }: LogoProps) {
   const id = resolveMark(mark);
   const ink = variant === 'light' ? '#ffffff' : '#0a0a0a';
+  // The mark plays its entrance once on mount (see .pc-* in index.css).
+  const uid = useId().replace(/:/g, '');
+  const [settled, setSettled] = useState(false);
 
   if (id === 'stroke') {
     // Prime stroke. Single path drawn on a 32-unit grid; the viewBox crops the
     // glyph so it optically matches the wordmark's cap height at any size.
+    //
+    // ?anim=off gives the plain mark for side-by-side comparison.
+    const take = resolveAnim(anim);
+    const markPath = 'M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z';
+    const svgProps = {
+      width: size,
+      height: size,
+      viewBox: '3.1 3.5 25 25',
+      fill: 'none',
+      className,
+      xmlns: 'http://www.w3.org/2000/svg',
+      role: 'img',
+      'aria-label': 'Your prime',
+    } as const;
+
+    const maskId = `prime-calm-${uid}`;
+    const gradId = `prime-calm-g-${uid}`;
+    const calmOff =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const glyph = <path d={markPath} fill="currentColor" />;
+
+    if (take === 'off' || calmOff) {
+      return (
+        <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime">
+          {glyph}
+        </svg>
+      );
+    }
+
+    // Calm entrance: the glyph itself never moves. It fades up from a whisper
+    // while a soft, slightly tilted edge of light sweeps across it once. No
+    // bounce, no overshoot, no stroke drawing. When the sweep lands the mask is
+    // dropped entirely, so what stays on screen is the plain path.
     return (
-      <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime">
-        <path d="M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z" fill="currentColor" />
+      <svg {...svgProps}>
+        {settled ? (
+          glyph
+        ) : (
+          <>
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0.22" x2="1" y2="0">
+                <stop offset="0" stopColor="#ffffff" />
+                <stop offset="0.87" stopColor="#ffffff" />
+                <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+              </linearGradient>
+              <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+                <rect
+                  className="pc-sweep"
+                  x="0"
+                  y="0"
+                  width="30"
+                  height="32"
+                  fill={`url(#${gradId})`}
+                  onAnimationEnd={() => setSettled(true)}
+                />
+              </mask>
+            </defs>
+            <g className="pc-mark pc-mark-first" mask={`url(#${maskId})`}>
+              {glyph}
+            </g>
+          </>
+        )}
       </svg>
     );
   }
