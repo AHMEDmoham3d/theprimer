@@ -98,6 +98,52 @@ const STATUS_LABEL: Record<string, string> = {
   saved: 'محفوظ',
 };
 
+// The picked pages are drawn again, bigger, and sent as images. A whole PDF of
+// eight scanned pages is several megabytes and the request body has a limit; a
+// few JPEGs are a fraction of that, and only the chosen pages leave the browser.
+async function renderPageImages(
+  base64: string,
+  pages: number[]
+): Promise<{ mime: string; data: string }[]> {
+  const pdfjs = await import('pdfjs-dist');
+  const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+
+  const raw = atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+
+  const doc = await pdfjs.getDocument({ data: bytes }).promise;
+  const out: { mime: string; data: string }[] = [];
+
+  for (const pageNumber of pages) {
+    const page = await doc.getPage(pageNumber);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(3, 1500 / Math.max(base.width, base.height));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('المتصفح مش قادر يرسم الصفحة.');
+
+    const render = page.render as unknown as (params: {
+      canvasContext: CanvasRenderingContext2D;
+      viewport: unknown;
+    }) => { promise: Promise<void> };
+
+    await render.call(page, { canvasContext: context, viewport }).promise;
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    out.push({ mime: 'image/jpeg', data: dataUrl.split(',')[1] || '' });
+  }
+
+  return out.filter(image => image.data);
+}
+
 export function AdminMinistryImport(_: AdminPageProps) {
   const [books, setBooks] = useState<BookRow[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -110,7 +156,20 @@ export function AdminMinistryImport(_: AdminPageProps) {
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
+  const [stage, setStage] = useState('');
+  const [seconds, setSeconds] = useState(0);
   const stopRef = useRef(false);
+
+  // A visible clock while the model works: a silent minute is what made the
+  // last attempt look like nothing happened.
+  useEffect(() => {
+    if (!busyId) {
+      setSeconds(0);
+      return;
+    }
+    const timer = setInterval(() => setSeconds(value => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [busyId]);
 
   const token = async () => {
     const { data } = await supabase.auth.getSession();
@@ -197,12 +256,16 @@ export function AdminMinistryImport(_: AdminPageProps) {
     [books]
   );
 
-  const extractOne = async (book: BookRow, pages: number[], pdfBase64: string) => {
+  const extractOne = async (
+    book: BookRow,
+    pages: number[],
+    images: { mime: string; data: string }[]
+  ) => {
     const result = await call<{ units: UnitDraft[]; pages_sent?: number }>({
       action: 'toc_extract',
       bookId: book.id,
       pages,
-      pdf_base64: pdfBase64,
+      images,
     });
     return { book, units: result.units || [], pagesSent: result.pages_sent };
   };
@@ -224,6 +287,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
       setError((err as Error).message);
     } finally {
       setBusyId(null);
+      setStage('');
     }
   };
 
@@ -235,11 +299,16 @@ export function AdminMinistryImport(_: AdminPageProps) {
     setBusyId(book.id);
     setError('');
     setNotice('');
+    setStage('١/٣ بنجهز صور الصفحات في المتصفح…');
     try {
-      const draft = await extractOne(book, pages, pdfBase64);
+      const images = await renderPageImages(pdfBase64, pages);
+      if (!images.length) throw new Error('مقدرتش أجهز صور الصفحات. جرّب تعمل معاينة تاني.');
+      setStage(`٢/٣ بنبعت ${images.length} صفحة للموديل وبنستنى الرد…`);
+      const draft = await extractOne(book, pages, images);
       setDrafts(previous => [draft, ...previous.filter(item => item.book.id !== book.id)]);
       setPreview(null);
       setPicked([]);
+      setStage('');
       await loadBooks();
       await loadStats();
     } catch (err) {
@@ -572,7 +641,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
               </button>
               <span className="text-xs text-slate-400">
                 {busyId === preview.book.id
-                  ? 'بيقرأ الصفحات من الموديل… سيب الصفحة مفتوحة، ممكن تاخد لحد دقيقة.'
+                  ? `${stage || 'بنشتغل…'}${seconds ? ` (${seconds} ثانية)` : ''}`
                   : picked.length
                     ? `هيتبعت: ${picked.join('، ')}`
                     : 'لسه مفيش صفحات مختارة — دوس على صور صفحات الفهرس.'}
