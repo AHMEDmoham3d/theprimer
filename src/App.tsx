@@ -51,6 +51,7 @@ import { AdminApiUsage } from '@/pages/admin/AdminApiUsage';
 import { AdminExams } from '@/pages/admin/AdminExams';
 import { AdminPaperExams } from '@/pages/admin/AdminPaperExams';
 import { AdminMinistryImport } from '@/pages/admin/AdminMinistryToc';
+import { AdminMinistryDrafts } from '@/pages/admin/AdminMinistryDrafts';
 import AdminTrials from '@/pages/admin/AdminTrials';
 
 import { SchoolPortalDashboard } from '@/pages/school/SchoolPortalDashboard';
@@ -529,6 +530,9 @@ function renderPage(
         return <AdminPaperExams onNavigate={onNavigate} />;
       case 'ministry-import':
         return <AdminMinistryImport onNavigate={onNavigate} />;
+
+      case 'ministry-drafts':
+        return <AdminMinistryDrafts onNavigate={onNavigate} />;
 
       case 'trial':
         return <AdminTrials onNavigate={onNavigate} />;
