@@ -110,7 +110,7 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
 // board lesson is generated from a draft.
 // ---------------------------------------------------------------------------
 
-const DRAFT_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const DRAFT_MODELS = ['gemini-3.8-flash', 'gemini-3-flash', 'gemini-2.5-flash'];
 
 function draftPrompt(context: {
   subject: string;
@@ -782,16 +782,26 @@ export default async function handler(
       if (!ctx) return sendError(res, 404, 'الدرس مش موجود.');
 
       const lessonName = String(ctx.lesson.name_ar || ctx.lesson.name || '');
-      const { draft, model } = await askModelForDraft(
-        draftPrompt({
-          subject: ctx.subject,
-          grade: ctx.grade,
-          unit: ctx.unitName,
-          lesson: lessonName,
-          term: ctx.term,
-        }),
-        apiKey
-      );
+      let generated: { draft: Record<string, unknown>; model: string };
+      try {
+        generated = await askModelForDraft(
+          draftPrompt({
+            subject: ctx.subject,
+            grade: ctx.grade,
+            unit: ctx.unitName,
+            lesson: lessonName,
+            term: ctx.term,
+          }),
+          apiKey
+        );
+      } catch (modelError) {
+        const raw = (modelError as Error)?.message || 'موديل المسودات ماردّش.';
+        // The admin needs the real reason: the generic fallback is what made
+        // the first attempt read as "طلب غير صالح" with nothing to act on.
+        return sendError(res, 502, arabicServerError(modelError, `موديل المسودات رفض الطلب: ${raw}`));
+      }
+
+      const { draft, model } = generated;
 
       const payload = {
         status: 'draft',
