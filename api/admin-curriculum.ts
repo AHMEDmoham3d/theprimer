@@ -233,8 +233,28 @@ async function askModelForToc(
 
     const json = (await response.json().catch(() => null)) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
-      error?: { message?: string };
+      error?: { message?: string; status?: string; details?: unknown };
     } | null;
+
+    // A quota answer is the account talking, not the model: stop instead of
+    // burning the rest of the list, and keep the provider's own wording so the
+    // admin sees when it comes back.
+    if (response.status === 429) {
+      const providerMessage = json?.error?.message || 'HTTP 429';
+      const retryAfter =
+        response.headers.get('retry-after') ||
+        (json?.error as { retry_after?: string } | undefined)?.retry_after ||
+        '';
+      const quotaError = new Error(providerMessage) as Error & {
+        quota?: boolean;
+        retryAfter?: string;
+        model?: string;
+      };
+      quotaError.quota = true;
+      quotaError.retryAfter = retryAfter;
+      quotaError.model = model;
+      throw quotaError;
+    }
 
     if (!response.ok) {
       lastError = json?.error?.message || `HTTP ${response.status}`;
@@ -642,8 +662,19 @@ export default async function handler(
           units: kept,
         });
       } catch (tocError) {
-        const message = (tocError as Error)?.message || 'فشل غير معروف.';
+        const error = tocError as Error & { quota?: boolean; retryAfter?: string; model?: string };
+        const message = error?.message || 'فشل غير معروف.';
         await markAttempt('failed', undefined, message);
+
+        if (error?.quota) {
+          return res.status(429).json({
+            error: message,
+            quota: true,
+            retry_after: error.retryAfter || '',
+            model: error.model || '',
+          });
+        }
+
         return sendError(res, 502, message);
       }
     }
