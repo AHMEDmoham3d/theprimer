@@ -108,6 +108,8 @@ const TOC_MODELS = [
 // The public PDF link is not permission to hand a whole book to an outside
 // model: only the pages that hold the table of contents are sent.
 const TOC_PAGE_LIMIT = 8;
+// Inline PDF data has to fit the request body; anything bigger goes to the File API.
+const INLINE_PDF_LIMIT = 12 * 1024 * 1024;
 const MAX_BOOK_BYTES = 80 * 1024 * 1024;
 
 const TOC_PROMPT = `أنت تقرأ أول صفحات كتاب مدرسي مصري ممسوح ضوئيًا.
@@ -231,20 +233,32 @@ async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string
 }
 
 async function askModelForToc(
-  fileUri: string,
+  pdf: Uint8Array,
   apiKey: string
 ): Promise<{ units: TocUnit[]; model: string }> {
+  // A few pages travel inline: no upload round trip and no waiting for the file
+  // to become ACTIVE, which is what pushed the call past the 60s limit.
+  const inline = pdf.byteLength <= INLINE_PDF_LIMIT;
+  const fileUri = inline ? '' : await uploadToGemini(pdf, apiKey);
+
+  const pagePart = inline
+    ? { inline_data: { mime_type: 'application/pdf', data: Buffer.from(pdf).toString('base64') } }
+    : { file_data: { mime_type: 'application/pdf', file_uri: fileUri } };
+
   const body = {
     contents: [
       {
         role: 'user',
-        parts: [
-          { text: TOC_PROMPT },
-          { file_data: { mime_type: 'application/pdf', file_uri: fileUri } },
-        ],
+        parts: [{ text: TOC_PROMPT }, pagePart],
       },
     ],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+      // Reading a table of contents needs no chain of thought, and thinking is
+      // most of the wall-clock time on these models.
+      thinkingConfig: { thinkingBudget: 0 },
+    },
   };
 
   let lastError = '';
@@ -553,6 +567,7 @@ export default async function handler(
     bookId?: string;
     units?: unknown;
     pages?: unknown;
+    pdf_base64?: unknown;
   };
 
   if (body.action === 'verify') {
@@ -702,32 +717,42 @@ export default async function handler(
       };
 
       try {
-        const pdf = await fetch(book.source_url as string);
-        if (!pdf.ok) throw new Error(`تنزيل الكتاب فشل (${pdf.status}).`);
-
-        const buffer = new Uint8Array(await pdf.arrayBuffer());
-        if (buffer.byteLength > MAX_BOOK_BYTES) {
-          throw new Error('حجم الكتاب أكبر من الحد المسموح على الخادم.');
-        }
-
         const wanted = Array.isArray(body.pages)
           ? (body.pages as unknown[]).map(page => Number(page))
           : [];
         if (!wanted.length) {
-          return sendError(res, 400, 'حدد صفحات الفهرس الأول من المعاينة.');
+          return sendError(res, 400, 'اختار صفحات الفهرس الأول من المعاينة، وبعدها اضغط اقرأ.');
+        }
+
+        // The preview already downloaded the book and handed its first pages to
+        // the browser, so the client sends those pages back instead of making
+        // this call download the whole book again inside its 60 seconds.
+        const fromPreview =
+          typeof body.pdf_base64 === 'string' && body.pdf_base64 ? body.pdf_base64 : '';
+
+        let sourceBytes: Uint8Array;
+        if (fromPreview) {
+          sourceBytes = new Uint8Array(Buffer.from(fromPreview, 'base64'));
+          if (!sourceBytes.byteLength) throw new Error('نسخة الصفحات اللي جاية من المعاينة فاضية.');
+        } else {
+          const pdf = await fetch(book.source_url as string);
+          if (!pdf.ok) throw new Error(`تنزيل الكتاب فشل (${pdf.status}).`);
+          sourceBytes = new Uint8Array(await pdf.arrayBuffer());
+          if (sourceBytes.byteLength > MAX_BOOK_BYTES) {
+            throw new Error('حجم الكتاب أكبر من الحد المسموح على الخادم.');
+          }
         }
 
         let trimmed: { pdf: Uint8Array; pages: number[] };
         try {
-          trimmed = await selectPagesPdf(buffer, wanted);
+          trimmed = await selectPagesPdf(sourceBytes, wanted);
         } catch (pdfError) {
           throw new Error(
             (pdfError as Error)?.message || 'تعذر تجهيز صفحات الفهرس من ملف الكتاب.'
           );
         }
 
-        const fileUri = await uploadToGemini(trimmed.pdf, apiKey);
-        const { units, model } = await askModelForToc(fileUri, apiKey);
+        const { units, model } = await askModelForToc(trimmed.pdf, apiKey);
         const kept = units.filter(unit => (unit.name || '').trim());
 
         await markAttempt('extracted', kept.length);
