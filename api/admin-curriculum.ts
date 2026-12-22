@@ -143,10 +143,11 @@ function draftPrompt(context: {
 }
 
 async function askModelForDraft(prompt: string, apiKey: string) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DRAFT_ATTEMPT_MS);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DRAFT_ATTEMPT_MS);
 
-  try {
+    try {
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -169,9 +170,11 @@ async function askModelForDraft(prompt: string, apiKey: string) {
     } | null;
 
     if (response.status === 429) {
-      const quotaError = new Error(json?.error?.message || 'HTTP 429') as Error & { quota?: boolean };
-      quotaError.quota = true;
-      throw quotaError;
+      // The free tier answers 429 when the minute's tokens are gone. Waiting and
+      // trying again turns that into a slow draft instead of a failed lesson.
+      const waitMs = attempt < 2 ? 9000 : 18000;
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      continue;
     }
 
     if (!response.ok) {
@@ -186,14 +189,22 @@ async function askModelForDraft(prompt: string, apiKey: string) {
     } catch {
       throw new Error('رد موديل المسودات مش JSON صالح.');
     }
-  } catch (error) {
-    if ((error as Error)?.name === 'AbortError') {
-      throw new Error('موديل المسودات خد وقت أطول من المسموح. جرّب تاني.');
+    } catch (error) {
+      if ((error as Error)?.name === 'AbortError') {
+        if (attempt < 2) continue;
+        throw new Error('موديل المسودات خد وقت أطول من المسموح. جرّب تاني.');
+      }
+      if (attempt < 2 && /rate limit|too many requests|429/i.test((error as Error)?.message || '')) {
+        await new Promise(resolve => setTimeout(resolve, 12000));
+        continue;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    throw error;
-  } finally {
-    clearTimeout(timer);
   }
+
+  throw new Error('موديل المسودات مش متاح دلوقتي. جرّب بعد شوية.');
 }
 
 // The names a draft is built from, and the row they belong to.
