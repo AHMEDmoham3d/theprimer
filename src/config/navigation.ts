@@ -71,6 +71,7 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
     { id: 'exams', label: 'الامتحانات', icon: ClipboardCheck },
     { id: 'paper-exams', label: 'تصحيح الورقي', icon: ScanLine },
     { id: 'ministry-import', label: 'فهارس الوزارة', icon: BookOpen },
+    { id: 'ministry-drafts', label: 'مسودات المنهج', icon: BookOpen },
     { id: 'trial', label: 'ترايل', icon: FlaskConical },
     { id: 'whatsapp', label: 'واتساب', icon: MessageCircle },
     { id: 'ai-templates', label: 'ردود الذكاء', icon: Bot },
