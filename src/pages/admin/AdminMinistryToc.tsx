@@ -37,6 +37,7 @@ interface Preview {
   book: BookRow;
   pages: number;
   thumbs: string[];
+  pdfBase64: string;
 }
 
 // The server sends the first pages of the book back as a PDF; they are drawn
@@ -117,21 +118,51 @@ export function AdminMinistryImport(_: AdminPageProps) {
   };
 
   const call = async <T,>(payload: Record<string, unknown>): Promise<T> => {
-    const response = await fetch('/api/admin-curriculum', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${await token()}`,
-      },
-      body: JSON.stringify(payload),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const failure = new Error(result.error || 'الطلب فشل.') as Error & { quota?: boolean };
-      failure.quota = Boolean(result.quota);
-      throw failure;
+    const accessToken = await token();
+    if (!accessToken) {
+      throw new Error('الجلسة خلصت. اعمل خروج ودخول تاني وبعدها جرّب.');
     }
-    return result as T;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
+
+    try {
+      const response = await fetch('/api/admin-curriculum', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const raw = await response.text();
+      let result: { error?: string; quota?: boolean } & Record<string, unknown> = {};
+      try {
+        result = raw ? JSON.parse(raw) : {};
+      } catch {
+        result = {};
+      }
+
+      if (!response.ok) {
+        const plain = (result.error || raw || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        const failure = new Error(
+          `${plain ? plain.slice(0, 240) : 'الطلب فشل.'} (HTTP ${response.status})`
+        ) as Error & { quota?: boolean };
+        failure.quota = Boolean(result.quota);
+        throw failure;
+      }
+
+      return result as T;
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        throw new Error('الطلب أخد أكتر من ٩٠ ثانية واتلغى. جرّب تاني.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const loadBooks = async () => {
@@ -166,11 +197,12 @@ export function AdminMinistryImport(_: AdminPageProps) {
     [books]
   );
 
-  const extractOne = async (book: BookRow, pages: number[]) => {
+  const extractOne = async (book: BookRow, pages: number[], pdfBase64: string) => {
     const result = await call<{ units: UnitDraft[]; pages_sent?: number }>({
       action: 'toc_extract',
       bookId: book.id,
       pages,
+      pdf_base64: pdfBase64,
     });
     return { book, units: result.units || [], pagesSent: result.pages_sent };
   };
@@ -186,7 +218,7 @@ export function AdminMinistryImport(_: AdminPageProps) {
         bookId: book.id,
       });
       const thumbs = await renderThumbs(result.pdf_base64, result.pages);
-      setPreview({ book, pages: result.pages, thumbs });
+      setPreview({ book, pages: result.pages, thumbs, pdfBase64: result.pdf_base64 });
       setPicked([]);
     } catch (err) {
       setError((err as Error).message);
@@ -195,12 +227,16 @@ export function AdminMinistryImport(_: AdminPageProps) {
     }
   };
 
-  const extractSingle = async (book: BookRow, pages: number[]) => {
+  const extractSingle = async (book: BookRow, pages: number[], pdfBase64: string) => {
+    if (!pages.length) {
+      setError('مفيش صفحات مختارة. دوس على صور صفحات الفهرس الأول، وبعدها اضغط اقرأ.');
+      return;
+    }
     setBusyId(book.id);
     setError('');
     setNotice('');
     try {
-      const draft = await extractOne(book, pages);
+      const draft = await extractOne(book, pages, pdfBase64);
       setDrafts(previous => [draft, ...previous.filter(item => item.book.id !== book.id)]);
       setPreview(null);
       setPicked([]);
@@ -514,11 +550,17 @@ export function AdminMinistryImport(_: AdminPageProps) {
               })}
             </div>
 
+            {error && (
+              <div className="mt-3 rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-2 text-sm text-red-200">
+                {error}
+              </div>
+            )}
+
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => extractSingle(preview.book, picked)}
-                disabled={!picked.length || busyId === preview.book.id}
+                onClick={() => extractSingle(preview.book, picked, preview.pdfBase64)}
+                disabled={busyId === preview.book.id}
                 className="btn-primary text-xs"
               >
                 {busyId === preview.book.id ? (
@@ -528,10 +570,12 @@ export function AdminMinistryImport(_: AdminPageProps) {
                 )}
                 اقرأ الفهرس من {picked.length ? `(${picked.length}) صفحة` : 'الصفحات المختارة'}
               </button>
-              <span className="text-xs text-slate-500">
-                {picked.length
-                  ? `هيتبعت: ${picked.join('، ')}`
-                  : 'مفيش صفحات مختارة — مفيش أي حاجة هتتبعت.'}
+              <span className="text-xs text-slate-400">
+                {busyId === preview.book.id
+                  ? 'بيقرأ الصفحات من الموديل… سيب الصفحة مفتوحة، ممكن تاخد لحد دقيقة.'
+                  : picked.length
+                    ? `هيتبعت: ${picked.join('، ')}`
+                    : 'لسه مفيش صفحات مختارة — دوس على صور صفحات الفهرس.'}
               </span>
             </div>
           </div>
