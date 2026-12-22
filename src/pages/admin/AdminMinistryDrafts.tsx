@@ -164,6 +164,13 @@ export function AdminMinistryDrafts(_: AdminPageProps) {
 
   // One lesson after another, so a slow or refused call never hides the others.
   const generateAll = async () => {
+    if (!lessons.length) {
+      setNotice(
+        'الوحدة دي مفيهاش دروس مستوردة لسه، فمفيش حاجة تتولّد. دروس الوحدة بتتجيب من فهرس الكتاب — اقرأ الفهرس الأول من «فهارس الوزارة».'
+      );
+      return;
+    }
+
     const targets = lessons.filter(lesson => !lesson.draft);
     if (!targets.length) {
       setNotice('كل دروس الوحدة عندها مسودة بالفعل.');
@@ -303,6 +310,15 @@ export function AdminMinistryDrafts(_: AdminPageProps) {
         <div className="flex items-center gap-2 text-slate-400">
           <Loader2 className="animate-spin" size={16} /> بيحمّل دروس الوحدة…
         </div>
+      )}
+
+      {unitId && !loading && busyId !== 'list' && !lessons.length && (
+        <Card className="p-4">
+          <p className="text-sm text-slate-300">
+            الوحدة دي مفيهاش دروس مستوردة لسه. دروس الوحدة بتتجيب من فهرس الكتاب، فاقرأ الفهرس
+            الأول من «فهارس الوزارة» وبعدها ارجع هنا.
+          </p>
+        </Card>
       )}
 
       <div className="space-y-4">
