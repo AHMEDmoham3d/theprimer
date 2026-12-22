@@ -931,12 +931,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // The speech key, not the chat key: they are different providers.
     const speechKey = process.env.GEMINI_API_KEY;
     if (!speechKey) return sendError(res, 500, 'GEMINI_API_KEY missing');
+    const wantAudio = body.return_audio === true;
     const texts = Array.isArray(body.texts)
       ? (body.texts as unknown[]).map(t => String(t || '').trim()).filter(Boolean).slice(0, 3)
       : [];
     if (texts.length < 2) return sendError(res, 400, 'need two or three texts');
 
-    const wantAudio = body.return_audio === true;
     const liteModel = 'gemini-3.8-flash-lite-tts';
     const solo: Array<{ chars: number; status: number; ms: number; seconds: number | null; detail: string }> = [];
     const soloPcm: Buffer[] = [];
@@ -946,8 +946,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         chars: text.length,
         status: result.status,
         ms: result.ms,
-        seconds: result.audio ? result.audio.length / 2 / SAMPLE_RATE : null,
+        // base64 is 4/3 of the PCM bytes: decode before measuring.
+        seconds: result.audio ? Buffer.from(result.audio, 'base64').length / 2 / SAMPLE_RATE : null,
         detail: result.detail.slice(0, 120),
+        audio_b64: wantAudio && result.audio ? result.audio : undefined,
       });
       soloPcm.push(result.audio ? Buffer.from(result.audio, 'base64') : Buffer.alloc(0));
     }
