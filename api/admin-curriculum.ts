@@ -110,7 +110,10 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
 // board lesson is generated from a draft.
 // ---------------------------------------------------------------------------
 
-const DRAFT_MODELS = ['gemini-3.8-flash', 'gemini-3-flash', 'gemini-2.5-flash'];
+const DRAFT_MODELS = ['gemini-2.5-flash', 'gemini-3.8-flash'];
+// The function is killed at 60s, so each attempt gets its own budget: a slow
+// model must fail with a sentence, not with a 504 the admin cannot read.
+const DRAFT_ATTEMPT_MS = 26_000;
 
 function draftPrompt(context: {
   subject: string;
@@ -143,21 +146,36 @@ async function askModelForDraft(prompt: string, apiKey: string) {
   let lastError = '';
 
   for (const model of DRAFT_MODELS) {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.3,
-            responseMimeType: 'application/json',
-            thinkingConfig: { thinkingBudget: 0 },
-          },
-        }),
-      }
-    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DRAFT_ATTEMPT_MS);
+
+    let response: Response;
+    try {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.3,
+              responseMimeType: 'application/json',
+              maxOutputTokens: 1400,
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          }),
+        }
+      );
+    } catch (fetchError) {
+      lastError = (fetchError as Error)?.name === 'AbortError'
+        ? `${model} خد وقت أطول من المسموح.`
+        : (fetchError as Error)?.message || 'فشل الاتصال بالموديل.';
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
 
     const json = (await response.json().catch(() => null)) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
