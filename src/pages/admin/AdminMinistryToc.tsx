@@ -77,7 +77,11 @@ export function AdminMinistryImport(_: AdminPageProps) {
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || 'الطلب فشل.');
+    if (!response.ok) {
+      const failure = new Error(result.error || 'الطلب فشل.') as Error & { quota?: boolean };
+      failure.quota = Boolean(result.quota);
+      throw failure;
+    }
     return result as T;
   };
 
@@ -172,7 +176,14 @@ export function AdminMinistryImport(_: AdminPageProps) {
           const draft = await extractOne(next.book);
           setDrafts(previous => [draft, ...previous.filter(item => item.book.id !== next.book!.id)]);
         } catch (err) {
-          setError(`${next.book.title}: ${(err as Error).message}`);
+          const failure = err as Error & { quota?: boolean };
+          setError(`${next.book.title}: ${failure.message}`);
+          if (failure.quota) {
+            setNotice(
+              'جوجل ردّت بحد الحصة (429). وقفت ومش هعيد المحاولة. الحصة بتتجدد نص ليل بتوقيت المحيط الهادي (١٠ الصبح بتوقيت القاهرة) — شغّل تاني بعدها وهيكمّل من اللي فاضل.'
+            );
+            break;
+          }
         }
         await loadBooks();
         await loadStats();
@@ -253,8 +264,8 @@ export function AdminMinistryImport(_: AdminPageProps) {
             <Pause size={14} /> إيقاف
           </button>
 
-          <label className="flex items-center gap-2 text-xs text-slate-400">
-            سقف اليوم
+          <label className="flex items-center gap-2 text-xs text-slate-400" title="عدادنا نحن، مش حد جوجل">
+            سقف التطبيق
             <input
               type="number"
               min={1}
@@ -273,8 +284,10 @@ export function AdminMinistryImport(_: AdminPageProps) {
           )}
         </div>
         <p className="text-xs text-slate-500">
-          الشغل تتابعي: كتاب ورا كتاب، بيقف عند سقف اليوم، وبيكمّل من اللي فاضل بكرة من غير ما يعيد
-          اللي خلص. القراءة مش حفظ — الفهرس بيفضل مستني مراجعتك تحت.
+          الشغل تتابعي: كتاب ورا كتاب، بيقف عند سقف التطبيق (عدادنا إحنا، مش حد جوجل)، وبيكمّل من
+          اللي فاضل من غير ما يعيد اللي خلص. حصة جوجل نفسها بتتحسب على المشروع وبتتجدد نص ليل
+          بتوقيت المحيط الهادي (١٠ الصبح بتوقيت القاهرة) — لو الموديل ردّ بـ429 الشغل بيقف فورًا
+          وبيوريك رسالة جوجل نفسها.
         </p>
       </Card>
 
@@ -418,7 +431,10 @@ export function AdminMinistryImport(_: AdminPageProps) {
       )}
 
       <p className="text-xs text-slate-500">
-        <BookOpen size={12} className="inline" /> الأسماء بس — مفيش أي نص من الكتاب بيتخزن أو بيتبعت.
+        <BookOpen size={12} className="inline" /> اللي بيتبعت للموديل هو أول ٨ صفحات بس (صفحات
+        الفهرس)، ومفيش أي نص من متن الكتاب بيتخزن. تنبيه: على الطبقة المجانية من جوجل، المحتوى
+        المُرسل ممكن يُستخدم لتحسين منتجاتهم وممكن يراجعه بشري — عشان كده الحد مقصور على صفحات
+        الفهرس.
       </p>
     </div>
   );
