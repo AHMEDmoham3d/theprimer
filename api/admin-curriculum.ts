@@ -232,24 +232,28 @@ async function uploadToGemini(bytes: Uint8Array, apiKey: string): Promise<string
   return uri;
 }
 
+
+// A PDF part for the model: inline while it is small enough for the request
+// body, otherwise through the File API.
+async function pdfPart(pdf: Uint8Array, apiKey: string): Promise<unknown> {
+  if (pdf.byteLength <= INLINE_PDF_LIMIT) {
+    return {
+      inline_data: { mime_type: 'application/pdf', data: Buffer.from(pdf).toString('base64') },
+    };
+  }
+  const fileUri = await uploadToGemini(pdf, apiKey);
+  return { file_data: { mime_type: 'application/pdf', file_uri: fileUri } };
+}
+
 async function askModelForToc(
-  pdf: Uint8Array,
+  pageParts: unknown[],
   apiKey: string
 ): Promise<{ units: TocUnit[]; model: string }> {
-  // A few pages travel inline: no upload round trip and no waiting for the file
-  // to become ACTIVE, which is what pushed the call past the 60s limit.
-  const inline = pdf.byteLength <= INLINE_PDF_LIMIT;
-  const fileUri = inline ? '' : await uploadToGemini(pdf, apiKey);
-
-  const pagePart = inline
-    ? { inline_data: { mime_type: 'application/pdf', data: Buffer.from(pdf).toString('base64') } }
-    : { file_data: { mime_type: 'application/pdf', file_uri: fileUri } };
-
   const body = {
     contents: [
       {
         role: 'user',
-        parts: [{ text: TOC_PROMPT }, pagePart],
+        parts: [{ text: TOC_PROMPT }, ...pageParts],
       },
     ],
     generationConfig: {
@@ -568,6 +572,7 @@ export default async function handler(
     units?: unknown;
     pages?: unknown;
     pdf_base64?: unknown;
+    images?: unknown;
   };
 
   if (body.action === 'verify') {
@@ -724,6 +729,34 @@ export default async function handler(
           return sendError(res, 400, 'اختار صفحات الفهرس الأول من المعاينة، وبعدها اضغط اقرأ.');
         }
 
+        // The browser draws the pages the admin picked and sends them as
+        // images: a few hundred KB instead of a whole PDF, so the call stays
+        // well inside the 60 second limit and only the chosen pages travel.
+        const images = Array.isArray(body.images)
+          ? (body.images as { mime?: string; data?: string }[]).filter(
+              image => typeof image?.data === 'string' && image.data
+            )
+          : [];
+
+        if (images.length) {
+          if (images.length > TOC_PAGE_LIMIT) {
+            return sendError(res, 400, `أقصى عدد صفحات في المرة ${TOC_PAGE_LIMIT}.`);
+          }
+          const parts = images.map(image => ({
+            inline_data: { mime_type: image.mime || 'image/jpeg', data: image.data as string },
+          }));
+          const { units, model } = await askModelForToc(parts, apiKey);
+          const keptImages = units.filter(unit => (unit.name || '').trim());
+          await markAttempt('extracted', keptImages.length);
+          return res.status(200).json({
+            book: { id: book.id, title: book.title, language: book.language },
+            model,
+            pages_sent: images.length,
+            pages: wanted,
+            units: keptImages,
+          });
+        }
+
         // The preview already downloaded the book and handed its first pages to
         // the browser, so the client sends those pages back instead of making
         // this call download the whole book again inside its 60 seconds.
@@ -752,7 +785,10 @@ export default async function handler(
           );
         }
 
-        const { units, model } = await askModelForToc(trimmed.pdf, apiKey);
+        const { units, model } = await askModelForToc(
+          [await pdfPart(trimmed.pdf, apiKey)],
+          apiKey
+        );
         const kept = units.filter(unit => (unit.name || '').trim());
 
         await markAttempt('extracted', kept.length);
