@@ -748,6 +748,9 @@ async function voiceSegments(
   let refusals = 0;
   let stopped = '';
 
+  // The platform kills the function at 60s: stop well before that, whatever
+  // the budget says, so a slow batch is a pause and never a lost call.
+  const hardDeadline = started + 45_000;
   const batchLog: { segments: number; mode: 'batch' | 'solo' | 'fallback'; ms: number; status: number; reason?: string }[] = [];
 
   for (let index = 0; index < segments.length; index += 1) {
@@ -756,6 +759,10 @@ async function voiceSegments(
     const spent = Date.now() - started;
     if (spent > budgetMs) {
       stopped = 'budget';
+      break;
+    }
+    if (Date.now() > hardDeadline) {
+      stopped = 'deadline';
       break;
     }
 
@@ -769,11 +776,11 @@ async function voiceSegments(
     let handled = false;
 
     if (group.length > 1) {
-      const remaining = Math.max(budgetMs - spent, 0);
+      const leftToDeadline = Math.max(hardDeadline - Date.now(), 1_000);
       const batched = await speak(
         apiKey,
         texts.join('\n\n'),
-        Math.min(60_000, remaining + 5_000),
+        Math.min(25_000, leftToDeadline),
         maxWaitSeconds
       );
 
