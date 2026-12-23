@@ -10,23 +10,17 @@ import {
 } from '@/lib/db';
 import type { AdminPageProps } from './types';
 
-const TRIGGER_LABELS: Record<string, string> = {
-  'post-study': 'بعد المذاكرة',
-  'pre-session-reminder': 'تذكير قبل الجلسة',
-  'post-session-report': 'تقرير بعد الجلسة',
-  'exam-result': 'نتيجة امتحان',
-  'weekly-progress': 'تقرير أسبوعي',
-  'welcome': 'ترحيب',
-  'subscription-renewal': 'تجديد اشتراك',
-};
+type WhatsAppTemplateView = Pick<WhatsAppTemplateRow,
+  'id' | 'recipient' | 'template' | 'enabled' | 'variables' | 'company_sending_number'
+>;
 
 export function AdminWhatsApp(_: AdminPageProps) {
   const [tab, setTab] = useState<'templates' | 'log' | 'contacts'>('templates');
-  const [templates, setTemplates] = useState<WhatsAppTemplateRow[]>([]);
+  const [templates, setTemplates] = useState<WhatsAppTemplateView[]>([]);
   const [messages, setMessages] = useState<WhatsAppMessageRow[]>([]);
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [editingTpl, setEditingTpl] = useState<WhatsAppTemplateRow | null>(null);
+  const [editingTpl, setEditingTpl] = useState<WhatsAppTemplateView | null>(null);
 
   const load = () => {
     Promise.all([fetchWhatsAppTemplates(), fetchWhatsAppMessages(), fetchStudents()]).then(([t, m, s]) => {
@@ -42,7 +36,7 @@ export function AdminWhatsApp(_: AdminPageProps) {
   const pendingCount = messages.filter((m) => m.status === 'pending').length;
   const companyNumber = templates[0]?.company_sending_number ?? '';
 
-  const handleToggle = async (tpl: WhatsAppTemplateRow) => {
+  const handleToggle = async (tpl: WhatsAppTemplateView) => {
     const ok = await updateWhatsAppTemplate(tpl.id, { enabled: !tpl.enabled });
     if (ok) load();
   };
@@ -125,7 +119,7 @@ export function AdminWhatsApp(_: AdminPageProps) {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <Badge variant="info" className="text-[10px]">{TRIGGER_LABELS[tpl.trigger_type] ?? tpl.trigger_type}</Badge>
+                        <Badge variant="info" className="text-[10px]">قالب رسالة</Badge>
                         <Badge variant={tpl.recipient === 'student' ? 'default' : 'success'} className="text-[10px]">
                           {tpl.recipient === 'student' ? 'للطالب' : 'لولي الأمر'}
                         </Badge>
@@ -302,7 +296,7 @@ export function AdminWhatsApp(_: AdminPageProps) {
 }
 
 function EditTemplateModal({ template, onClose, onSave }: {
-  template: WhatsAppTemplateRow;
+  template: WhatsAppTemplateView;
   onClose: () => void;
   onSave: (id: string, template: string, companyNum: string) => void;
 }) {
