@@ -1620,7 +1620,13 @@ ${
     // The opening turn of a lesson is served from the prepared board even when
     // the conversation already carries older turns: the student opening the
     // lesson again should still get the board without a model call.
-    if ((history.length === 0 || isFirstMessage) && currentLessonId) {
+    // A board is only withheld when the student actually asked something: with
+    // no question in the conversation the opening still comes from the board.
+    const hasUserQuestion = history.some(
+      (turn) => turn.role === 'user' && String(turn.content || '').trim().length > 0
+    );
+
+    if (!hasUserQuestion && currentLessonId) {
       try {
         const prepared = await readPreparedBoard(currentLessonId);
         if (prepared) {
