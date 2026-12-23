@@ -60,6 +60,7 @@ import { SchoolPortalTeachers } from '@/pages/school/SchoolPortalTeachers';
 import { SchoolPortalActivity } from '@/pages/school/SchoolPortalActivity';
 
 import { supabase } from '@/lib/supabase';
+import { studentAccountRequest } from '@/lib/studentAuth';
 import { verifyAdminSession } from '@/lib/adminCurriculumApi';
 
 type AppState =
@@ -69,10 +70,17 @@ type AppState =
   | 'admin-login'
   | 'teacher-login'
   | 'school-login'
-  | 'admin-checking';
+  | 'admin-checking'
+  | 'student-checking';
 
 function MainApp() {
-  const [appState, setAppState] = useState<AppState>('landing');
+  const [appState, setAppState] = useState<AppState>(() => {
+    if (typeof window === 'undefined') return 'landing';
+    const isRoot = window.location.pathname === '/' || window.location.pathname === '';
+    if (isRoot && new URLSearchParams(window.location.search).get('portal') === '1') return 'portal';
+    if (isRoot && localStorage.getItem('current_student_id')) return 'student-checking';
+    return 'landing';
+  });
 
   const [role, setRole] = useState<Role>('student');
 
@@ -191,6 +199,32 @@ function MainApp() {
     setAppState('portal');
   };
 
+  useEffect(() => {
+    if (appState !== 'student-checking') return;
+    let cancelled = false;
+
+    void studentAccountRequest('current')
+      .then((student) => {
+        if (cancelled) return;
+        if (!student?.id) {
+          setAppState('landing');
+          return;
+        }
+
+        localStorage.setItem('current_student_id', student.id);
+        setRole('student');
+        setSchoolId(undefined);
+        setStudentId(student.id);
+        setActivePage('dashboard');
+        setAppState('app');
+      })
+      .catch(() => {
+        if (!cancelled) setAppState('landing');
+      });
+
+    return () => { cancelled = true; };
+  }, [appState]);
+
   const goLanding = () => {
     setAppState('landing');
   };
@@ -253,7 +287,7 @@ function MainApp() {
   }
 
   // Admin access verification screen.
-  if (appState === 'admin-checking') {
+  if (appState === 'admin-checking' || appState === 'student-checking') {
     return (
       <main
         dir="rtl"
