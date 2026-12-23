@@ -332,19 +332,13 @@ export function LiveBoard({
 
     if (!step?.figure) return [];
 
-    // The figure goes under the writing, never on top of it: the box starts
-    // below the last line already on the board.
-    const lowest = layout.items.reduce(
-      (max, item) => Math.max(max, item.y + item.h / 2),
-      0
-    );
-    const top = Math.max(Math.round(layout.height * 0.55), Math.round(lowest + 70));
-
+    // The figure owns the top of the board and the writing starts under it, so
+    // the drawing stays in view for the whole lesson instead of scrolling away.
     const box = {
       x: Math.round(layout.width * 0.06),
-      y: top,
+      y: 70,
       w: Math.round(layout.width * 0.88),
-      h: Math.round(Math.min(layout.height * 0.42, 460)),
+      h: 360,
     };
 
     // The figure fills in as the lesson goes: each step adds the next pieces.
@@ -360,7 +354,10 @@ export function LiveBoard({
       0
     );
 
-    return Math.max(layout.height, Math.round(lowest + 60));
+    return Math.max(
+      layout.height + (figureShapes.length > 0 ? 420 : 0),
+      Math.round(lowest + 60)
+    );
   }, [figureShapes, layout.height]);
 
   // Where the tutor is pointing: the last line written for this step.
@@ -608,12 +605,12 @@ export function LiveBoard({
 
             {pointer && !hidden.has(`pointer-${pointer.y}`) && (
               <g className="wb-fade" style={{ animationDelay: '120ms' }}>
-                <circle cx={pointer.x} cy={pointer.y} r={7} fill={BOARD_THEME.accent} opacity={0.85} />
+                <circle cx={pointer.x} cy={pointer.y + (figureShapes.length > 0 ? 420 : 0)} r={7} fill={BOARD_THEME.accent} opacity={0.85} />
                 <line
                   x1={pointer.x - 4}
-                  y1={pointer.y}
+                  y1={pointer.y + (figureShapes.length > 0 ? 420 : 0)}
                   x2={pointer.tip}
-                  y2={pointer.y}
+                  y2={pointer.y + (figureShapes.length > 0 ? 420 : 0)}
                   stroke={BOARD_THEME.accent}
                   strokeWidth={4}
                   strokeLinecap="round"
@@ -627,13 +624,15 @@ export function LiveBoard({
               </g>
             ))}
 
-            {layout.shapes.map((shape, index) =>
-              shape.id && hidden.has(shape.id) ? null : (
-                <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
-                  <BoardShape shape={shape} />
-                </g>
-              )
-            )}
+            <g transform={`translate(0, ${figureShapes.length > 0 ? 420 : 0})`}>
+              {layout.shapes.map((shape, index) =>
+                shape.id && hidden.has(shape.id) ? null : (
+                  <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
+                    <BoardShape shape={shape} />
+                  </g>
+                )
+              )}
+            </g>
 
             {selected && !hidden.has(selected.id) && (
               <rect
