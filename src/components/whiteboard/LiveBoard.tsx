@@ -311,7 +311,12 @@ export function LiveBoard({
   // fits the frame without panning.
   const recent = useMemo(() => entries.slice(-7), [entries]);
 
-  const layout = useMemo(() => layoutBoard(recent, viewSize), [recent, viewSize]);
+  // The writing is laid out for the width of the frame with a short height, so
+  // the canvas stays close to its content and the type stays large on screen.
+  const layout = useMemo(
+    () => layoutBoard(recent, { w: viewSize.w, h: 260 }),
+    [recent, viewSize.w]
+  );
 
   // The figure for the step being explained right now: real shapes, drawn in the
   // space under the writing, revealed one piece at a time.
