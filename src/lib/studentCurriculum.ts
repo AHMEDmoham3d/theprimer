@@ -36,6 +36,47 @@ export interface StudentExamData extends StudentCurriculumData {
   masteryRows: LessonMasteryRow[];
 }
 
+// A student row can carry an explicit stage and grade code, or only the Arabic
+// grade name. The placement decides which subjects and units are read; it is
+// never written back to the student row.
+export function resolveStudentPlacement(student: {
+  stage?: string | null;
+  grade_code?: string | null;
+  grade?: string | null;
+}): { stage?: string; gradeCode?: string } {
+  if (student.stage && student.grade_code) {
+    return { stage: student.stage, gradeCode: student.grade_code };
+  }
+
+  const text = String(student.grade || '').replace(/\s+/g, ' ').trim();
+  const digits: Record<string, string> = {
+    'الأول': '1', 'الاول': '1', 'الثاني': '2', 'الثانى': '2', 'الثالث': '3',
+    'الرابع': '4', 'الخامس': '5', 'السادس': '6',
+  };
+
+  let stage = '';
+  if (/الابتدائي|ابتدائي/.test(text)) stage = 'primary';
+  else if (/الإعدادي|الاعدادي|إعدادي|اعدادي/.test(text)) stage = 'preparatory';
+  else if (/الثانوي|ثانوي/.test(text)) stage = 'secondary';
+
+  const word = Object.keys(digits).find(key => text.includes(`الصف ${key}`) || text.includes(` ${key} `));
+  const number = text.match(/الصف\s*(\d)/)?.[1] || (word ? digits[word] : '');
+
+  if (!stage || !number) return {};
+  return { stage, gradeCode: `${stage}_${number}` };
+}
+
+// The ministry curriculum is the one imported with source = 'ministry'.
+export async function fetchMinistryCurriculumId(): Promise<string | null> {
+  const { data } = await supabase
+    .from('curricula')
+    .select('id')
+    .eq('source', 'ministry')
+    .limit(1)
+    .maybeSingle();
+  return (data?.id as string) || null;
+}
+
 function isFullYearThirdSecondary(student: StudentRow): boolean {
   return (
     student.stage === 'secondary' &&
@@ -66,11 +107,39 @@ export async function fetchStudentCurriculum(
       };
     }
 
-    const subjects = await fetchCurriculumSubjects(
-      student.curriculum_id,
-      student.stage || undefined,
-      student.grade_code || undefined
-    );
+    // Two curricula can hold this student's subjects: the one the student is
+    // registered on, and the ministry curriculum imported in bulk. A student
+    // row carrying only the Arabic grade name still resolves its placement.
+    const placement = resolveStudentPlacement(student);
+
+    const loadSubjects = async (curriculumId?: string | null) => {
+      if (!curriculumId) return [] as CurriculumSubjectRow[];
+      try {
+        return await fetchCurriculumSubjects(
+          curriculumId,
+          placement.stage,
+          placement.gradeCode
+        );
+      } catch (error) {
+        console.error('fetchStudentCurriculum subjects failed:', error);
+        return [] as CurriculumSubjectRow[];
+      }
+    };
+
+    const ministryCurriculumId = await fetchMinistryCurriculumId();
+    const [ownSubjects, ministrySubjects] = await Promise.all([
+      loadSubjects(student.curriculum_id),
+      loadSubjects(ministryCurriculumId),
+    ]);
+
+    const byKey = new Map<string, CurriculumSubjectRow>();
+    for (const subject of ownSubjects) byKey.set(subject.subject_key, subject);
+    for (const subject of ministrySubjects) {
+      // The ministry row wins: it is the one carrying the imported units.
+      byKey.set(subject.subject_key, subject);
+    }
+
+    const subjects = Array.from(byKey.values());
 
     return {
       student,
