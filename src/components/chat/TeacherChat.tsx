@@ -65,7 +65,10 @@ import {
 
 import { askAITutor, type TutorLessonContext } from '@/lib/ai';
 
-import { fetchStudentSubjectLessons } from '@/lib/studentCurriculum';
+import {
+  fetchStudentSubjectLessons,
+  resolveStudentPlacement,
+} from '@/lib/studentCurriculum';
 
 import { playTutorAudio, stopTutorAudio } from '@/lib/tts';
 import { playTutorNarration, stopTutorNarration } from '@/lib/tutorNarration';
@@ -345,7 +348,12 @@ export function TeacherChat({
 
         }
 
-        if (!student.stage || !student.grade_code) {
+        // A student row may carry only the Arabic grade name. Resolve the
+        // placement in memory instead of stopping the screen: nothing is
+        // written back to the student row.
+        const placement = resolveStudentPlacement(student);
+
+        if (!placement.stage || !placement.gradeCode) {
 
           setStudentLoadError(
 
@@ -369,9 +377,9 @@ export function TeacherChat({
 
               student.curriculum_id,
 
-              student.stage,
+              placement.stage,
 
-              student.grade_code
+              placement.gradeCode
 
             ),
 
