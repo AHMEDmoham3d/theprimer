@@ -895,9 +895,22 @@ export default async function handler(
         }
 
         // A lesson with a name and nothing else is not approved: nobody knows
-        // what it is about, so it waits for a human.
-        if (payload.status === 'needs_review') {
+        // what it is about, so it waits for a human. An empty or missing draft
+        // is treated the same way — a name alone must never reach a student.
+        const hasContent = Boolean(
+          payload.objectives || payload.explanation || payload.summary || payload.elements
+        );
+
+        if (payload.status === 'needs_review' || !hasContent) {
           needsReview += 1;
+          if (payload.status !== 'needs_review') {
+            payload.status = 'needs_review';
+            payload.decided_at = new Date().toISOString();
+            await adminClient
+              .from('curriculum_lessons')
+              .update({ content: JSON.stringify(payload) })
+              .eq('id', row.id);
+          }
           continue;
         }
         if (!payload.status || payload.status === 'draft') {
@@ -917,7 +930,14 @@ export default async function handler(
 
     if (body.action === 'draft_decide') {
       const lessonId = typeof body.lessonId === 'string' ? body.lessonId : '';
-      const decision = body.decision === 'approved' ? 'approved' : body.decision === 'rejected' ? 'rejected' : '';
+      const decision =
+        body.decision === 'approved'
+          ? 'approved'
+          : body.decision === 'rejected'
+            ? 'rejected'
+            : body.decision === 'needs_review'
+              ? 'needs_review'
+              : '';
       if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
       if (!decision) return sendError(res, 400, 'القرار لازم يكون approved أو rejected.');
 
