@@ -852,6 +852,48 @@ export function TeacherChat({
 
   }, [activeStudentId, activeSubject, availableSubjects]);
 
+  // A grade can list subjects that have no lessons imported yet. The first
+  // subject in the list is often one of those, and opening the tutor on it
+  // leaves the student on an empty subject with nothing to start. Walk the
+  // list once, before any message exists, until a subject with lessons shows up.
+  const initialSubjectScanRef = useRef(0);
+
+  useEffect(() => {
+
+    if (curriculumLessonsLoading) return;
+
+    if (curriculumLessons.length > 0) return;
+
+    if (messages.length > 0) return;
+
+    if (!activeSubject || availableSubjects.length < 2) return;
+
+    if (initialSubjectScanRef.current >= availableSubjects.length) return;
+
+    const index = availableSubjects.indexOf(activeSubject);
+
+    if (index < 0) return;
+
+    initialSubjectScanRef.current += 1;
+
+    setActiveSubject(
+      availableSubjects[(index + 1) % availableSubjects.length]
+    );
+
+  }, [
+
+    curriculumLessons,
+
+    curriculumLessonsLoading,
+
+    messages.length,
+
+    activeSubject,
+
+    availableSubjects,
+
+  ]);
+
   // Stop audio and invalidate pending requests when the component unmounts.
 
   useEffect(() => {
@@ -889,13 +931,35 @@ export function TeacherChat({
   }, [dbLessons]);
 
   const currentLessonContext = useMemo(() => {
-    if (!currentActiveLesson) return null;
+    // A student on the ministry curriculum has no legacy lesson rows, so the
+    // active lesson has to come from the published ministry lessons themselves.
+    // Without this the tutor's first turn carried no lesson id at all, and the
+    // prepared board stored on the lesson was never found.
+    const publishedFirst =
+      curriculumLessons.find((lesson) => (lesson.content || '').trim()) ||
+      curriculumLessons[0];
+
+    const base = currentActiveLesson
+      ? {
+          lessonId: currentActiveLesson.lesson_id,
+          lessonTitle: currentActiveLesson.lesson_title,
+        }
+      : publishedFirst
+        ? {
+            lessonId: publishedFirst.lessonId,
+            lessonTitle: publishedFirst.lessonTitle,
+          }
+        : null;
+
+    if (!base) return null;
+
     const published = curriculumLessons.find(
-      (lesson) => lesson.lessonId === currentActiveLesson.lesson_id
+      (lesson) => lesson.lessonId === base.lessonId
     );
+
     return {
-      lessonId: currentActiveLesson.lesson_id,
-      lessonTitle: currentActiveLesson.lesson_title,
+      lessonId: base.lessonId,
+      lessonTitle: base.lessonTitle,
       unitTitle: published?.unitTitle || '',
       // A ministry lesson can exist with a name and no approved draft yet. The
       // student is told that plainly instead of being dropped on an empty board.
@@ -1361,6 +1425,11 @@ export function TeacherChat({
 
       !availableSubjects.includes(activeSubject) ||
 
+      // A lesson with no approved content yet has nothing to teach, and asking
+      // the model to invent it is what left the board spinning forever. The
+      // student sees the "still being prepared" notice instead.
+      (currentLessonContext !== null && !currentLessonContext.hasContent) ||
+
       autoStartedConversationsRef.current.has(conversation.id)
 
     ) {
@@ -1412,6 +1481,8 @@ export function TeacherChat({
     messages.length,
 
     currentActiveLesson,
+
+    currentLessonContext,
 
   ]);
 
