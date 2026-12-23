@@ -355,20 +355,24 @@ export function StudentProgress({
                     </h3>
 
                     <p className="text-xs text-neutral-500">
-                      {examsTaken} امتحان — {lessonsCompletedCount} درس مكتمل
+                      {subjTotal > 0
+                        ? `${examsTaken} امتحان — ${lessonsCompletedCount} درس مكتمل`
+                        : 'لا توجد دروس متاحة لهذه المادة حتى الآن'}
                     </p>
                   </div>
 
                   <span className="text-2xl font-bold text-white">
-                    {masteryVal}%
+                    {subjTotal > 0 ? `${masteryVal}%` : '—'}
                   </span>
                 </div>
 
-                <ProgressBar
-                  value={masteryVal}
-                  color={meta.accent}
-                  className="mb-4"
-                />
+                {subjTotal > 0 && (
+                  <ProgressBar
+                    value={masteryVal}
+                    color={meta.accent}
+                    className="mb-4"
+                  />
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -428,7 +432,7 @@ export function StudentProgress({
                   </span>
 
                   <span className="text-xs font-bold text-white">
-                    {subjCompleted}/{subjTotal}
+                    {subjTotal > 0 ? `${subjCompleted}/${subjTotal}` : 'لا توجد دروس'}
                   </span>
                 </div>
               </Card>
@@ -520,22 +524,28 @@ export function StudentProgress({
                   </p>
 
                   <p className="text-xs text-neutral-500">
-                    {completedCount} من {totalCount} دروس مكتملة
+                    {totalCount > 0
+                      ? `${completedCount} من ${totalCount} دروس مكتملة`
+                      : 'لا توجد دروس متاحة لهذه المادة حتى الآن'}
                   </p>
                 </div>
 
-                <span
-                  className="text-2xl font-bold"
-                  style={{ color: activeMeta.accent }}
-                >
-                  {subjectPct}%
-                </span>
+                {totalCount > 0 && (
+                  <span
+                    className="text-2xl font-bold"
+                    style={{ color: activeMeta.accent }}
+                  >
+                    {subjectPct}%
+                  </span>
+                )}
               </div>
 
-              <ProgressBar
-                value={subjectPct}
-                color={activeMeta.accent}
-              />
+              {totalCount > 0 && (
+                <ProgressBar
+                  value={subjectPct}
+                  color={activeMeta.accent}
+                />
+              )}
             </div>
 
             {/* Lesson path */}
