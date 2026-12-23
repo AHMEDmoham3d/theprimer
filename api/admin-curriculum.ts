@@ -43,7 +43,8 @@ type Action =
   | 'draft_list'
   | 'draft_save'
   | 'draft_decide'
-  | 'draft_approve_unit';
+  | 'draft_approve_unit'
+  | 'board_prepare';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -870,6 +871,97 @@ export default async function handler(
       if (saveError) throw new Error(saveError.message);
 
       return res.status(200).json({ lessonId, draft: payload });
+    }
+
+    // Build the lesson board once, here, so the student's open reads it from the
+    // row instead of calling a model. Everything comes from the approved draft:
+    // no new text is invented and no provider is called.
+    if (body.action === 'board_prepare') {
+      const lessonId = typeof body.lessonId === 'string' ? body.lessonId : '';
+      if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
+
+      const { data: row, error: readError } = await adminClient
+        .from('curriculum_lessons')
+        .select('id, name, name_ar, content')
+        .eq('id', lessonId)
+        .maybeSingle();
+      if (readError) throw new Error(readError.message);
+      if (!row) return sendError(res, 404, 'الدرس مش موجود.');
+
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = row.content ? (JSON.parse(String(row.content)) as Record<string, unknown>) : {};
+      } catch {
+        return sendError(res, 400, 'محتوى الدرس مش مسودة صالحة.');
+      }
+
+      const objectives = Array.isArray(payload.objectives)
+        ? (payload.objectives as unknown[]).map(item => String(item)).filter(Boolean)
+        : [];
+      const sections = Array.isArray(payload.sections)
+        ? (payload.sections as Array<{ title?: string; bullets?: unknown[] }>)
+        : [];
+      const questions = Array.isArray(payload.questions)
+        ? (payload.questions as unknown[]).map(item => String(item)).filter(Boolean)
+        : [];
+
+      if (!objectives.length && !sections.length) {
+        return res.status(200).json({ lessonId, prepared: false, reason: 'no-content' });
+      }
+
+      const steps = [] as Array<Record<string, unknown>>;
+      const title = String(row.name_ar || row.name || '');
+      steps.push({
+        id: 'step-1',
+        label: title,
+        narration: `الدرس: ${title}.`,
+        durationMs: 4000,
+        shapes: [],
+      });
+      objectives.slice(0, 3).forEach((objective, index) => {
+        steps.push({
+          id: `step-${steps.length + 1}`,
+          label: 'هدف الدرس',
+          narration: String(objective),
+          durationMs: 5000,
+          shapes: [],
+        });
+        void index;
+      });
+      sections.slice(0, 4).forEach(section => {
+        const bullets = Array.isArray(section.bullets)
+          ? section.bullets.map(item => String(item)).filter(Boolean)
+          : [];
+        const narration = [String(section.title || ''), ...bullets].filter(Boolean).join(' — ');
+        if (!narration.trim()) return;
+        steps.push({
+          id: `step-${steps.length + 1}`,
+          label: String(section.title || 'شرح'),
+          narration,
+          durationMs: 7000,
+          shapes: [],
+        });
+      });
+      questions.slice(0, 3).forEach(question => {
+        steps.push({
+          id: `step-${steps.length + 1}`,
+          label: 'سؤال',
+          narration: String(question),
+          durationMs: 4000,
+          shapes: [],
+        });
+      });
+
+      const text = steps.map(step => String(step.narration)).join('\n');
+      payload.board = { text, steps, prepared_at: new Date().toISOString() };
+
+      const { error: saveError } = await adminClient
+        .from('curriculum_lessons')
+        .update({ content: JSON.stringify(payload) })
+        .eq('id', lessonId);
+      if (saveError) throw new Error(saveError.message);
+
+      return res.status(200).json({ lessonId, prepared: true, steps: steps.length });
     }
 
     if (body.action === 'draft_approve_unit') {
