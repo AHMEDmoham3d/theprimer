@@ -429,7 +429,9 @@ async function askModelForToc(
       body: JSON.stringify({
         model: TOC_MODEL,
         temperature: 0,
-        max_tokens: 2000,
+        // The account's output-tokens-per-minute ceiling for this model is 1000,
+        // and a request that asks for more is refused before it runs.
+        max_tokens: 800,
         response_format: { type: 'json_object' },
         messages: [
           {
