@@ -595,13 +595,19 @@ export function AdminMinistryImport(_: AdminPageProps) {
                   <button
                     key={page}
                     type="button"
-                    onClick={() =>
-                      setPicked(previous =>
-                        previous.includes(page)
-                          ? previous.filter(item => item !== page)
-                          : [...previous, page].sort((a, b) => a - b)
-                      )
-                    }
+                    onClick={() => {
+                      setPicked(previous => {
+                        if (previous.includes(page)) {
+                          return previous.filter(item => item !== page);
+                        }
+                        if (previous.length >= 3) {
+                          setError('أقصى ٣ صفحات في المرة. شيل واحدة الأول.');
+                          return previous;
+                        }
+                        setError('');
+                        return [...previous, page].sort((a, b) => a - b);
+                      });
+                    }}
                     className={`overflow-hidden rounded border-2 text-start ${
                       on ? 'border-emerald-400' : 'border-white/10 hover:border-white/30'
                     }`}
