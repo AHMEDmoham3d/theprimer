@@ -216,11 +216,11 @@ body {
 }
 
 .pf-intro {
-  animation: prime-focus-in 0.5s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+  animation: prime-focus-in 0.35s cubic-bezier(0.4, 0, 0.2, 1) backwards;
 }
 
 .pf-hover {
-  animation: prime-focus-hover 0.28s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+  animation: prime-focus-hover 0.24s cubic-bezier(0.4, 0, 0.2, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -229,5 +229,48 @@ body {
     animation: none;
     filter: none;
     opacity: 1;
+  }
+}
+
+/* The right arm of the mark grows out of the junction along its own axis
+   (-45 degrees) and settles into place. The left arm and the stem never move.
+   It is a plain scale on one shape, so nothing blurs, glows or changes colour. */
+
+.pf-arm {
+  transform-box: view-box;
+  transform-origin: 15.155px 16.115px;
+}
+
+@keyframes prime-arm-in {
+  from {
+    transform: rotate(-45deg) scaleX(0.3) rotate(45deg);
+  }
+  to {
+    transform: rotate(-45deg) scaleX(1) rotate(45deg);
+  }
+}
+
+@keyframes prime-arm-hover {
+  from {
+    transform: rotate(-45deg) scaleX(0.55) rotate(45deg);
+  }
+  to {
+    transform: rotate(-45deg) scaleX(1) rotate(45deg);
+  }
+}
+
+.pf-arm-intro {
+  animation: prime-arm-in 0.45s cubic-bezier(0.33, 0, 0.2, 1) 0.26s backwards;
+}
+
+.pf-arm-hover {
+  animation: prime-arm-hover 0.3s cubic-bezier(0.33, 0, 0.2, 1) 0.06s backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-arm-intro,
+  .pf-arm-hover {
+    animation: none;
+    transform: none;
   }
 }
