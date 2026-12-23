@@ -53,6 +53,8 @@ import {
 
   fetchCurriculumSubjects,
 
+  fetchSubjectIdsWithPreparedBoard,
+
   fetchStudentById,
 
   type StudentProgressRow,
@@ -491,11 +493,29 @@ export function TeacherChat({
 
         setSubjectDisplayNames(namesMap);
 
+        // Open on a subject that already has a lesson with a prepared board, so
+        // the first lesson a student sees can be taught without a model call.
+        const boardSubjectIds = await fetchSubjectIdsWithPreparedBoard(
+
+          curriculumSubjects.map((row) => row.id)
+
+        );
+
+        if (cancelled) return;
+
+        const boardSubjectKeys = boardSubjectIds
+
+          .map((id) => curriculumSubjects.find((row) => row.id === id))
+
+          .map((row) => row?.subject_key as Subject | undefined)
+
+          .filter((key): key is Subject => Boolean(key) && validSubjects.includes(key as Subject));
+
         setAvailableSubjects(validSubjects);
 
         if (validSubjects.length > 0) {
 
-          setActiveSubject(validSubjects[0]);
+          setActiveSubject(boardSubjectKeys[0] || validSubjects[0]);
 
         } else {
 
