@@ -686,6 +686,34 @@ function sanitizeBoardSteps(value: unknown) {
 // Steps come back out of the answer cache as plain JSON. They are sanitized
 // again on the way out, exactly like a freshly generated board, so a stored row
 // can never put something on the board that a model response could not.
+// A lesson can be prepared ahead of time: the admin step stores a board on the
+// lesson row, and the student's first turn replays it with no model call at all.
+// This is what keeps the tutor working when the model quota is spent.
+async function readPreparedBoard(
+  lessonId: string
+): Promise<{ text: string; steps: unknown[] } | null> {
+  if (!lessonId) return null;
+
+  try {
+    const { data } = await serverDb()
+      .from('curriculum_lessons')
+      .select('content')
+      .eq('id', lessonId)
+      .maybeSingle();
+
+    if (!data?.content) return null;
+
+    const parsed = JSON.parse(String(data.content)) as {
+      board?: { text?: string; steps?: unknown[] };
+    };
+    const board = parsed.board;
+    if (!board || typeof board.text !== 'string' || !board.text.trim()) return null;
+    return { text: board.text, steps: Array.isArray(board.steps) ? board.steps : [] };
+  } catch {
+    return null;
+  }
+}
+
 function sanitizeCachedSteps(value: unknown) {
   const list = Array.isArray(value) ? value : [];
 
@@ -1555,6 +1583,32 @@ ${
     // meaning matches very closely AND a small model confirms the stored answer
     // really answers this question. Anything else generates fresh, and a
     // follow-up question is never cached because it depends on the conversation.
+    // Prepared board first: zero model calls on open.
+    if (history.length === 0 && currentLessonId) {
+      try {
+        const prepared = await readPreparedBoard(currentLessonId);
+        if (prepared) {
+          const preparedSteps = sanitizeCachedSteps(prepared.steps);
+          res.status(200);
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('X-Semcache', 'prepared-board');
+          res.write(
+            `data: ${JSON.stringify({ type: 'text', chunk: prepared.text })}\n\n`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'board', steps: preparedSteps })}\n\n`
+          );
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+      } catch (error) {
+        console.warn('[board] prepared board skipped:', error);
+      }
+    }
+
     const semcacheLessonId = currentLessonId || lessons[0]?.lessonId || '';
     const semcacheEligible =
       history.length === 0 &&
