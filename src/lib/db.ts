@@ -468,24 +468,29 @@ export async function fetchSubjectIdsWithPreparedBoard(
     .select('unit_id, curriculum_units!inner(subject_id)')
     .ilike('content', '%"board"%')
     .in('curriculum_units.subject_id', ids)
-    .limit(50);
+    .limit(300);
 
   if (error) {
     console.error('fetchSubjectIdsWithPreparedBoard failed:', error);
     return [];
   }
 
-  const found = new Set<string>();
+  const counts = new Map<string, number>();
   for (const row of (data || []) as Array<{
     curriculum_units?: { subject_id?: string } | { subject_id?: string }[];
   }>) {
     const unit = Array.isArray(row.curriculum_units)
       ? row.curriculum_units[0]
       : row.curriculum_units;
-    if (unit?.subject_id) found.add(unit.subject_id);
+    const subjectId = unit?.subject_id;
+    if (subjectId) counts.set(subjectId, (counts.get(subjectId) || 0) + 1);
   }
 
-  return Array.from(found);
+  // The subject with the most prepared lessons first: it is the one most
+  // likely to keep the student learning after the first lesson.
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([subjectId]) => subjectId);
 }
 
 export async function createCurriculumLesson(input: Omit<CurriculumLessonRow, 'id' | 'created_at' | 'updated_at'>): Promise<CurriculumLessonRow> {
