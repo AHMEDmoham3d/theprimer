@@ -154,9 +154,9 @@ function landscape(pen: Pen) {
   label(pen, 0.90, 0.02, 'شمس', '#b45309', 18);
 
   pen.part = 3;
-  arrow(pen, [0.86, 0.20], [0.80, 0.34], '#ea580c');
-  arrow(pen, [0.66, 0.60], [0.58, 0.50], '#0284c7');
-  label(pen, 0.10, 0.30, 'تعرية', '#ea580c');
+  arrow(pen, [0.84, 0.18], [0.74, 0.34], '#ea580c');
+  arrow(pen, [0.64, 0.58], [0.56, 0.48], '#0284c7');
+  label(pen, 0.58, 0.26, 'تعرية', '#ea580c');
 
   pen.part = 4;
   push(pen, {
@@ -165,13 +165,13 @@ function landscape(pen: Pen) {
     fill: '#ede9fe',
     fillOpacity: 0.9,
     strokeWidth: 3,
-    x1: at(pen, 0.10, 0.52).x,
-    y1: at(pen, 0.52, 0.52).y,
-    x2: at(pen, 0.20, 0.74).x,
-    y2: at(pen, 0.74, 0.74).y,
+    x1: at(pen, 0.09, 0.50).x,
+    y1: at(pen, 0.50, 0.50).y,
+    x2: at(pen, 0.19, 0.72).x,
+    y2: at(pen, 0.72, 0.72).y,
     radius: 4,
   });
-  label(pen, 0.15, 0.46, 'نشاط الإنسان', '#7c3aed', 16);
+  label(pen, 0.14, 0.42, 'نشاط الإنسان', '#7c3aed', 16);
 }
 
 function equation(pen: Pen) {
