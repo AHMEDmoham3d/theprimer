@@ -46,6 +46,22 @@ type Action =
   | 'draft_approve_unit'
   | 'board_prepare';
 
+// The board figure for a lesson. Kept here rather than imported from the app
+// bundle so the admin function stays self-contained.
+function pickFigure(subjectKey: string, lessonName: string): string {
+  const key = subjectKey.toLowerCase();
+  const name = lessonName.toLowerCase();
+
+  if (/math/.test(key)) return 'equation';
+  if (/social|geograph|history/.test(key)) return 'map';
+  if (/science|physics|chemistry|biology|geolog/.test(key)) return 'landscape';
+  if (/فيزياء|كيمياء|أحياء|علوم|جيولوج/.test(name)) return 'landscape';
+  if (/رياض/.test(name)) return 'equation';
+  if (/جغراف|تاريخ|اجتماع/.test(name)) return 'map';
+
+  return 'diagram';
+}
+
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
     'name',
@@ -882,7 +898,7 @@ export default async function handler(
 
       const { data: row, error: readError } = await adminClient
         .from('curriculum_lessons')
-        .select('id, name, name_ar, content')
+        .select('id, name, name_ar, content, unit_id')
         .eq('id', lessonId)
         .maybeSingle();
       if (readError) throw new Error(readError.message);
@@ -911,6 +927,24 @@ export default async function handler(
 
       // Every step carries blocks, because the blocks are what the board
       // actually writes. A step with narration only shows nothing on the board.
+      // The figure the board draws for this lesson, chosen from its subject so
+      // the board looks like the subject being taught.
+      const { data: unitRow } = await adminClient
+        .from('curriculum_units')
+        .select('id, subject_id')
+        .eq('id', String((row as { unit_id?: string }).unit_id || ''))
+        .maybeSingle();
+
+      const { data: subjectRow } = unitRow?.subject_id
+        ? await adminClient
+            .from('curriculum_grade_subjects')
+            .select('subject_key')
+            .eq('id', String(unitRow.subject_id))
+            .maybeSingle()
+        : { data: null as { subject_key?: string } | null };
+
+      const figure = pickFigure(String(subjectRow?.subject_key || ''), String(row.name_ar || row.name || ''));
+
       const steps = [] as Array<Record<string, unknown>>;
       const title = String(row.name_ar || row.name || '');
       steps.push({
@@ -918,6 +952,7 @@ export default async function handler(
         label: title,
         narration: `الدرس: ${title}.`,
         durationMs: 4000,
+        figure,
         blocks: [{ kind: 'title', text: title }],
         shapes: [],
       });
@@ -929,6 +964,7 @@ export default async function handler(
           label: 'هدف الدرس',
           narration: text,
           durationMs: 5000,
+          figure,
           blocks: [{ kind: 'line', text }],
           shapes: [],
         });
@@ -950,6 +986,7 @@ export default async function handler(
           label: heading || 'شرح',
           narration,
           durationMs: 7000,
+          figure,
           blocks,
           shapes: [],
         });
@@ -962,6 +999,7 @@ export default async function handler(
           label: 'سؤال',
           narration: text,
           durationMs: 4000,
+          figure,
           blocks: [{ kind: 'line', text, highlight: true }],
           shapes: [],
         });

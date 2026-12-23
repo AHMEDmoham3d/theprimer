@@ -759,6 +759,9 @@ function sanitizeCachedSteps(value: unknown) {
     return sanitized.map((clean) => ({
       ...clean,
       blocks: sanitizeBlocks(item.blocks || []),
+      ...(typeof item.figure === 'string' && item.figure.trim()
+        ? { figure: item.figure.trim() }
+        : {}),
     }));
   });
 }
