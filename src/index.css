@@ -190,3 +190,44 @@ body {
   from { background-position: 0 0; }
   to { background-position: 40px 40px; }
 }
+
+/* Prime stroke mark (Logo.tsx). Focus pull: the mark arrives out of focus and
+   sharpens in place. No movement, no scale, no bounce. The class is dropped as
+   soon as the animation ends, so the resting mark carries no filter at all. */
+
+@keyframes prime-focus-in {
+  from {
+    opacity: 0.25;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
+@keyframes prime-focus-hover {
+  from {
+    filter: blur(1.2px);
+  }
+  to {
+    filter: blur(0px);
+  }
+}
+
+.pf-intro {
+  animation: prime-focus-in 0.5s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+.pf-hover {
+  animation: prime-focus-hover 0.28s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-intro,
+  .pf-hover {
+    animation: none;
+    filter: none;
+    opacity: 1;
+  }
+}
