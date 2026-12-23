@@ -306,7 +306,12 @@ export function LiveBoard({
 
   // The board is laid out for the size of the window the student is holding, so
   // the writing fills the width of the board and stays at a readable size.
-  const layout = useMemo(() => layoutBoard(entries, viewSize), [entries, viewSize]);
+  // The board shows the writing of the moment, not the whole lesson: the last
+  // few lines stay large and readable next to the figure, and the whole thing
+  // fits the frame without panning.
+  const recent = useMemo(() => entries.slice(-7), [entries]);
+
+  const layout = useMemo(() => layoutBoard(recent, viewSize), [recent, viewSize]);
 
   // The figure for the step being explained right now: real shapes, drawn in the
   // space under the writing, revealed one piece at a time.
