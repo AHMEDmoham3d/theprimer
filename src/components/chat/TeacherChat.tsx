@@ -897,6 +897,9 @@ export function TeacherChat({
       lessonId: currentActiveLesson.lesson_id,
       lessonTitle: currentActiveLesson.lesson_title,
       unitTitle: published?.unitTitle || '',
+      // A ministry lesson can exist with a name and no approved draft yet. The
+      // student is told that plainly instead of being dropped on an empty board.
+      hasContent: Boolean((published?.content || '').trim()),
     };
   }, [currentActiveLesson, curriculumLessons]);
 
@@ -1939,6 +1942,16 @@ export function TeacherChat({
           </div>
 
         </div>
+
+        {currentLessonContext && !currentLessonContext.hasContent && (
+          <div
+            role="status"
+            className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs leading-relaxed text-amber-300"
+          >
+            الدرس ده لسه بيتجهز — «{currentLessonContext.lessonTitle}» هيتفتح لك أول ما محتواه
+            يخلص. تقدر تذاكر أي درس تاني من قائمة الدروس دلوقتي.
+          </div>
+        )}
 
         {studentLoadError && (
 
