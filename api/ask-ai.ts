@@ -1617,7 +1617,10 @@ ${
     // really answers this question. Anything else generates fresh, and a
     // follow-up question is never cached because it depends on the conversation.
     // Prepared board first: zero model calls on open.
-    if (history.length === 0 && currentLessonId) {
+    // The opening turn of a lesson is served from the prepared board even when
+    // the conversation already carries older turns: the student opening the
+    // lesson again should still get the board without a model call.
+    if ((history.length === 0 || isFirstMessage) && currentLessonId) {
       try {
         const prepared = await readPreparedBoard(currentLessonId);
         if (prepared) {
