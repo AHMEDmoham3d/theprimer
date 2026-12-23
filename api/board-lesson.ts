@@ -671,36 +671,41 @@ function splitTake(
   const peak = Math.max(...levels, 0.0001);
   const quiet = levels.map(value => value < peak * 0.12);
 
-  const fractions: number[] = [];
+  // Every silence long enough to be a pause between lines, wherever it is.
+  const pauses: number[] = [];
+  let cursor = 0;
+  while (cursor < quiet.length) {
+    if (!quiet[cursor]) {
+      cursor += 1;
+      continue;
+    }
+    let end = cursor;
+    while (end < quiet.length && quiet[end]) end += 1;
+    if (end - cursor >= 5) pauses.push(Math.round((cursor + end) / 2));
+    cursor = end;
+  }
+  if (pauses.length === 0) return { ok: false, pieces: [], reason: 'no-silence' };
+
+  const totalSeconds = pcm.length / 2 / SAMPLE_RATE;
+
+  // Where each boundary should fall, by character share. The share is only a
+  // hint: the cut goes to the pause nearest it, not to a guess between words.
+  const expected: { frame: number; seconds: number }[] = [];
   let running = 0;
   for (const text of texts.slice(0, -1)) {
     running += text.length;
-    fractions.push(running / totalChars);
+    const share = running / totalChars;
+    expected.push({ frame: levels.length * share, seconds: totalSeconds * share });
   }
 
   const cuts: number[] = [];
-  for (const fraction of fractions) {
-    const target = Math.round(levels.length * fraction);
-    const window = Math.round(2200 / 20);
-    let best = -1;
-    let bestScore = -1;
-    for (let i = Math.max(1, target - window); i < Math.min(levels.length - 1, target + window); i += 1) {
-      if (!quiet[i]) continue;
-      let start = i;
-      while (start > 0 && quiet[start - 1]) start -= 1;
-      let end = i;
-      while (end < levels.length - 1 && quiet[end + 1]) end += 1;
-      const length = end - start + 1;
-      if (length < 5) continue;
-      const middle = Math.round((start + end) / 2);
-      const score = length - Math.abs(middle - target) * 0.5;
-      if (score > bestScore) {
-        bestScore = score;
-        best = middle;
-      }
-    }
-    if (best < 0) return { ok: false, pieces: [], reason: 'no-silence' };
-    cuts.push(best);
+  let previous = 0;
+  for (const boundary of expected) {
+    const candidates = pauses.filter(pause => pause > previous + 5);
+    if (candidates.length === 0) return { ok: false, pieces: [], reason: 'no-silence' };
+    candidates.sort((a, b) => Math.abs(a - boundary.frame) - Math.abs(b - boundary.frame));
+    cuts.push(candidates[0]);
+    previous = candidates[0];
   }
 
   cuts.sort((a, b) => a - b);
@@ -710,11 +715,15 @@ function splitTake(
 
   if (pieces.length !== texts.length) return { ok: false, pieces: [], reason: 'count' };
 
-  const totalSeconds = pcm.length / 2 / SAMPLE_RATE;
+  // A piece far from its expected length means the cut landed in the wrong
+  // pause: refuse the take rather than ship a line that lost its words.
   for (let index = 0; index < pieces.length; index += 1) {
-    const expected = (totalSeconds * texts[index].length) / totalChars;
+    const share = texts[index].length / totalChars;
+    const expectedSeconds = totalSeconds * share;
     const actual = pieces[index].length / 2 / SAMPLE_RATE;
-    if (expected > 2 && actual < expected * 0.5) return { ok: false, pieces: [], reason: 'piece-too-short' };
+    if (expectedSeconds > 2 && (actual < expectedSeconds * 0.5 || actual > expectedSeconds * 1.5)) {
+      return { ok: false, pieces: [], reason: 'piece-length' };
+    }
   }
 
   return { ok: true, pieces, reason: '' };
@@ -764,7 +773,7 @@ async function voiceSegments(
       const batched = await speak(
         apiKey,
         texts.join('\n\n'),
-        Math.min(90_000, remaining + 20_000),
+        Math.min(60_000, remaining + 5_000),
         maxWaitSeconds
       );
 
