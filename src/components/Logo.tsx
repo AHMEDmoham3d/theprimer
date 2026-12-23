@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 interface LogoProps {
   size?: number;
   className?: string;
@@ -26,13 +28,50 @@ function resolveMark(explicit?: MarkId): MarkId {
 export function Logo({ size = 36, className = '', variant = 'light', mark }: LogoProps) {
   const id = resolveMark(mark);
   const ink = variant === 'light' ? '#ffffff' : '#0a0a0a';
+  // The mark pulls into focus once when it mounts, and again (lighter) when the
+  // pointer enters it. 'done' leaves no class at all, so the resting mark is
+  // the plain path with no filter or animation attached.
+  const [focus, setFocus] = useState<'intro' | 'hover' | 'done'>('intro');
+  const still =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   if (id === 'stroke') {
     // Prime stroke. Single path drawn on a 32-unit grid; the viewBox crops the
     // glyph so it optically matches the wordmark's cap height at any size.
+    const markPath = 'M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z';
+    const glyph = <path d={markPath} fill="currentColor" />;
+
+    if (still) {
+      return (
+        <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime">
+          {glyph}
+        </svg>
+      );
+    }
+
+    // Focus pull: the mark arrives slightly out of focus and sharpens in place.
+    // It never moves, never scales, never bounces; only blur and opacity ease
+    // out, so the resting frame is the untouched path.
     return (
-      <svg width={size} height={size} viewBox="3.1 3.5 25 25" fill="none" className={className} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Your prime">
-        <path d="M 13.77 13.58 L 9.85 9.66 L 5.93 13.58 L 11.00 18.65 L 11.28 26.00 L 16.27 26.00 L 16.54 18.65 L 25.27 9.92 L 21.35 6.00 Z" fill="currentColor" />
+      <svg
+        width={size}
+        height={size}
+        viewBox="3.1 3.5 25 25"
+        fill="none"
+        className={className}
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-label="Your prime"
+        onMouseEnter={() => setFocus('hover')}
+      >
+        <g
+          className={focus === 'intro' ? 'pf-intro' : focus === 'hover' ? 'pf-hover' : undefined}
+          onAnimationEnd={() => setFocus('done')}
+        >
+          {glyph}
+        </g>
       </svg>
     );
   }
