@@ -862,7 +862,13 @@ export function TeacherChat({
 
     if (curriculumLessonsLoading) return;
 
-    if (curriculumLessons.length > 0) return;
+    if (
+      curriculumLessons.some((lesson) =>
+        (lesson.content || '').includes('"board"')
+      )
+    ) {
+      return;
+    }
 
     if (messages.length > 0) return;
 
@@ -935,7 +941,12 @@ export function TeacherChat({
     // active lesson has to come from the published ministry lessons themselves.
     // Without this the tutor's first turn carried no lesson id at all, and the
     // prepared board stored on the lesson was never found.
+    // A lesson that already carries a prepared board is the one the tutor can
+    // open with no model call at all, so it wins over any other lesson.
     const publishedFirst =
+      curriculumLessons.find((lesson) =>
+        (lesson.content || '').includes('"board"')
+      ) ||
       curriculumLessons.find((lesson) => (lesson.content || '').trim()) ||
       curriculumLessons[0];
 
