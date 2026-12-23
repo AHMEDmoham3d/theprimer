@@ -183,11 +183,18 @@ export async function fetchStudentSubjectLessons(
     return [];
   }
 
-  const selectedSubject = subjects.find(
+  // The same subject key exists once per grade, so the grade has to be part of
+  // the match. Without it a primary student was served the preparatory row of
+  // the same subject, and that row has no units: the subject looked empty.
+  const studentGrade = student.grade_code || student.grade || '';
+  const sameKey = subjects.filter(
     (subject) =>
       subject.subject_key.toLowerCase() ===
       normalizedSubjectKey.toLowerCase()
   );
+
+  const selectedSubject =
+    sameKey.find((subject) => subject.grade === studentGrade) || sameKey[0];
 
   if (!selectedSubject) {
     return [];
