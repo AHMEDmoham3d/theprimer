@@ -1,6 +1,6 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { authorizeStudent, recordUsage, serverDb } from './_guard.js';
+import { authorizeStudent, isUuid, recordUsage, reserveStudentQuota, serverDb } from './_guard.js';
 import { buildLessonExcerpt, loadLessonSource } from './_lessonSource.js';
 import {
   countHit,
@@ -1083,9 +1083,19 @@ export default async function handler(
     });
   }
 
+  // The opening turn of a lesson is answered from the prepared board and makes
+  // no model call, so it must not be blocked by the daily chat quota. The
+  // student is still verified here; the quota is taken below, past the board.
+  const openingTurn =
+    isUuid(req.body?.currentLesson?.lessonId) &&
+    (!Array.isArray(req.body?.conversationHistory) ||
+      !(req.body.conversationHistory as Array<{ role?: string; content?: string }>).some(
+        (turn) => turn?.role === 'user' && String(turn?.content || '').trim().length > 0
+      ));
+
   let authorized;
   try {
-    authorized = await authorizeStudent(req, 'chat');
+    authorized = await authorizeStudent(req, 'chat', { reserveQuota: !openingTurn });
   } catch {
     return res.status(503).json({ error: 'الخدمة غير متاحة مؤقتًا. حاول بعد شوية.' });
   }
@@ -1650,6 +1660,15 @@ ${
         }
       } catch (error) {
         console.warn('[board] prepared board skipped:', error);
+      }
+    }
+
+    // Past the prepared board every remaining path can call a model, so the
+    // daily quota is taken here instead of at the door.
+    if (openingTurn) {
+      const allowed = await reserveStudentQuota(studentId, 'chat');
+      if (!allowed) {
+        return res.status(429).json({ error: 'وصلت لحد الاستخدام اليومي. كمّل بكرة.' });
       }
     }
 

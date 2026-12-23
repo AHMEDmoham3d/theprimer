@@ -13,7 +13,28 @@ export function serverDb() {
 
 // Every paid endpoint must verify both the session and ownership. Never trust
 // a localStorage student id, a client-supplied name, or an anonymous JWT alone.
-export async function authorizeStudent(req: VercelRequest, kind: 'chat' | 'transcribe' | 'tts') {
+export async function reserveStudentQuota(
+  studentId: string,
+  kind: 'chat' | 'transcribe' | 'tts'
+) {
+  const db = serverDb();
+  const configured = Number(process.env.AI_DAILY_LIMIT || 30);
+  const limit = kind === 'chat' ? (Number.isInteger(configured) && configured > 0 ? configured : 30) : 60;
+  const { data: allowed, error: quotaError } = await db.rpc('stage0_reserve_ai_request', {
+    p_student_id: studentId, p_kind: kind, p_limit: limit,
+  });
+  if (quotaError) throw new Error('Cannot reserve AI quota');
+  return Boolean(allowed);
+}
+
+// The daily quota pays for model calls. A request that is answered from a
+// prepared board makes none, so it is verified here and the quota is taken
+// later, only on the paths that really call a model.
+export async function authorizeStudent(
+  req: VercelRequest,
+  kind: 'chat' | 'transcribe' | 'tts',
+  options?: { reserveQuota?: boolean }
+) {
   const db = serverDb();
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return { status: 401, error: 'سجّل دخولك الأول عشان تكمل.' } as const;
@@ -26,12 +47,10 @@ export async function authorizeStudent(req: VercelRequest, kind: 'chat' | 'trans
   if (studentError) throw new Error('Cannot verify student ownership');
   if (!student) return { status: 403, error: 'الحساب ده مش مرتبط بجلسة دخولك. استخدم كود الدخول من الإدارة.' } as const;
   if (student.content_access_enabled === false) return { status: 403, error: 'الوصول للمحتوى متوقف. تواصل مع الإدارة.' } as const;
-  const configured = Number(process.env.AI_DAILY_LIMIT || 30);
-  const limit = kind === 'chat' ? (Number.isInteger(configured) && configured > 0 ? configured : 30) : 60;
-  const { data: allowed, error: quotaError } = await db.rpc('stage0_reserve_ai_request', {
-    p_student_id: studentId, p_kind: kind, p_limit: limit,
-  });
-  if (quotaError) throw new Error('Cannot reserve AI quota');
+  if (options?.reserveQuota === false) {
+    return { status: 200, studentId: student.id as string, studentName: student.name as string } as const;
+  }
+  const allowed = await reserveStudentQuota(student.id as string, kind);
   if (!allowed) return { status: 429, error: 'وصلت لحد الاستخدام اليومي. كمّل بكرة.' } as const;
   return { status: 200, studentId: student.id as string, studentName: student.name as string } as const;
 }
