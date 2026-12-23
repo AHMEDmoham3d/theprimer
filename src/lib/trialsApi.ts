@@ -32,6 +32,7 @@ export type TrialLesson = {
   sections: TrialSection[];
   questions: TrialQuestion[];
   prerequisites: string[];
+  estimated_minutes?: number | null;
 };
 
 export type TrialMessage = { role: 'assistant' | 'user'; content: string };

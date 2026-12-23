@@ -278,7 +278,20 @@ function lessonBrief(row: Record<string, unknown>) {
     sections: Array.isArray(content.sections) ? content.sections : [],
     questions: Array.isArray(content.questions) ? content.questions : [],
     prerequisites: Array.isArray(row.prerequisites) ? row.prerequisites : [],
+    estimated_minutes: estimateMinutes(content.segments),
   };
+}
+
+// A lesson's length is a fact of its own words: the voice runs about 630
+// characters a minute, so the script says how long the lesson is before a
+// single line is spoken.
+function estimateMinutes(segments: unknown): number | null {
+  if (!Array.isArray(segments)) return null;
+  const chars = segments.reduce((total: number, segment) => {
+    const say = (segment as { say?: unknown })?.say;
+    return total + (typeof say === 'string' ? say.trim().length : 0);
+  }, 0);
+  return chars > 0 ? Math.round((chars / 630) * 10) / 10 : null;
 }
 
 function tutorSystemPrompt(row: Record<string, unknown>): string {

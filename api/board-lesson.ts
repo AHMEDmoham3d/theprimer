@@ -1823,6 +1823,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       source,
       model,
       silent,
+      // About 630 characters of this voice go in a minute, so the script's own
+      // length says how long the lesson is.
+      estimatedMinutes: Math.round((segments.reduce((total, segment) => total + segment.say.length, 0) / 630) * 10) / 10,
       link: `/board?t=${entryToken}`,
       lesson_id: savedRow?.id,
       ...voiceReport,

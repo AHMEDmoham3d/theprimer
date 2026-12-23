@@ -495,6 +495,7 @@ export default function AdminTrials(_props: AdminPageProps) {
                   <th className="px-3 py-3 font-normal">المنهج / المرحلة</th>
                   <th className="px-3 py-3 font-normal">الترم</th>
                   <th className="px-3 py-3 font-normal">طلاب</th>
+                  <th className="px-3 py-3 font-normal">مدة</th>
                   <th className="px-3 py-3 font-normal">الحالة</th>
                   <th className="px-3 py-3 font-normal">توكنز</th>
                   <th className="px-3 py-3 font-normal">تكلفة</th>
@@ -519,6 +520,9 @@ export default function AdminTrials(_props: AdminPageProps) {
                       </td>
                       <td className="px-3 py-3 text-white/50">
                         {lesson.students_count}
+                      </td>
+                      <td className="px-3 py-3 text-white/50">
+                        {lesson.estimated_minutes ? `${lesson.estimated_minutes} د` : '—'}
                       </td>
                       <td className="px-3 py-3">
                         <Badge variant={meta.variant}>{meta.label}</Badge>
