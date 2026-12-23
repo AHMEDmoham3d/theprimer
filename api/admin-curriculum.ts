@@ -263,6 +263,12 @@ const TOC_MODELS = [
 // The public PDF link is not permission to hand a whole book to an outside
 // model: only the pages that hold the table of contents are sent.
 const TOC_PAGE_LIMIT = 8;
+// Reading the table of contents goes through the same provider as the lesson
+// drafts: the Gemini call ran past the function's 60 seconds on a single page.
+const TOC_MODEL = 'qwen/qwen3.8-27b';
+const TOC_ATTEMPT_MS = 45_000;
+// The vision model takes three images per request, so three pages per book.
+const TOC_IMAGE_LIMIT = 3;
 // Inline PDF data has to fit the request body; anything bigger goes to the File API.
 const INLINE_PDF_LIMIT = 12 * 1024 * 1024;
 const MAX_BOOK_BYTES = 80 * 1024 * 1024;
@@ -404,79 +410,72 @@ async function askModelForToc(
   pageParts: unknown[],
   apiKey: string
 ): Promise<{ units: TocUnit[]; model: string }> {
-  const body = {
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: TOC_PROMPT }, ...pageParts],
-      },
-    ],
-    generationConfig: {
-      temperature: 0,
-      responseMimeType: 'application/json',
-      // Reading a table of contents needs no chain of thought, and thinking is
-      // most of the wall-clock time on these models.
-      thinkingConfig: { thinkingBudget: 0 },
-    },
-  };
+  // Groq's vision model takes at most three images per request, which is also
+  // the rule for these books: only the pages that hold the table of contents
+  // are ever sent, never the body.
+  const images = pageParts.slice(0, 3);
 
-  let lastError = '';
-  for (const model of TOC_MODELS) {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      }
-    );
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TOC_ATTEMPT_MS);
+
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: TOC_MODEL,
+        temperature: 0,
+        max_tokens: 2000,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: TOC_PROMPT }, ...images],
+          },
+        ],
+      }),
+    });
 
     const json = (await response.json().catch(() => null)) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
-      error?: { message?: string; status?: string; details?: unknown };
+      choices?: { message?: { content?: string } }[];
+      error?: { message?: string };
     } | null;
 
-    // A quota answer is the account talking, not the model: stop instead of
-    // burning the rest of the list, and keep the provider's own wording so the
-    // admin sees when it comes back.
     if (response.status === 429) {
-      const providerMessage = json?.error?.message || 'HTTP 429';
-      const retryAfter =
-        response.headers.get('retry-after') ||
-        (json?.error as { retry_after?: string } | undefined)?.retry_after ||
-        '';
-      const quotaError = new Error(providerMessage) as Error & {
-        quota?: boolean;
-        retryAfter?: string;
-        model?: string;
-      };
+      const quotaError = new Error(json?.error?.message || 'HTTP 429') as Error & { quota?: boolean };
       quotaError.quota = true;
-      quotaError.retryAfter = retryAfter;
-      quotaError.model = model;
       throw quotaError;
     }
 
     if (!response.ok) {
-      lastError = json?.error?.message || `HTTP ${response.status}`;
-      continue;
+      throw new Error(json?.error?.message || `موديل قراءة الفهرس رفض الطلب (HTTP ${response.status}).`);
     }
 
-    const text =
-      json?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
+    const text = json?.choices?.[0]?.message?.content || '';
     const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-    try {
-      const parsed = JSON.parse(cleaned) as { units?: TocUnit[] };
-      return { units: Array.isArray(parsed.units) ? parsed.units : [], model };
-    } catch {
-      lastError = 'رد الموديل مش JSON صالح.';
-    }
-  }
 
-  throw new Error(`موديل القراءة مردّش فهرس (${lastError}).`);
+    let parsed: { units?: TocUnit[] };
+    try {
+      parsed = JSON.parse(cleaned) as { units?: TocUnit[] };
+    } catch {
+      throw new Error('رد موديل قراءة الفهرس مش JSON صالح.');
+    }
+
+    return { units: Array.isArray(parsed.units) ? parsed.units : [], model: TOC_MODEL };
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') {
+      throw new Error('موديل قراءة الفهرس خد وقت أطول من المسموح. جرّب تاني.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-// The daily cap is counted from midnight in Cairo, the same day boundary the
-// rest of the app uses.
 function cairoDayStartIso(): string {
   const now = new Date();
   const local = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
@@ -997,8 +996,8 @@ export default async function handler(
         return sendError(res, 400, 'الكتاب ده مش PDF (محتوى تفاعلي).');
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) return sendError(res, 500, 'مفتاح قراءة الصور مش مضبوط على الخادم.');
+      const apiKey = process.env.GROQ_API_KEY;
+      if (!apiKey) return sendError(res, 500, 'مفتاح موديل قراءة الفهرس مش مضبوط على الخادم.');
 
       const markAttempt = async (status: 'extracted' | 'failed', units?: number, message?: string) => {
         await adminClient
@@ -1030,11 +1029,12 @@ export default async function handler(
           : [];
 
         if (images.length) {
-          if (images.length > TOC_PAGE_LIMIT) {
-            return sendError(res, 400, `أقصى عدد صفحات في المرة ${TOC_PAGE_LIMIT}.`);
+          if (images.length > TOC_IMAGE_LIMIT) {
+            return sendError(res, 400, `أقصى عدد صفحات في المرة ${TOC_IMAGE_LIMIT}.`);
           }
           const parts = images.map(image => ({
-            inline_data: { mime_type: image.mime || 'image/jpeg', data: image.data as string },
+            type: 'image_url',
+            image_url: { url: `data:${image.mime || 'image/jpeg'};base64,${image.data as string}` },
           }));
           const { units, model } = await askModelForToc(parts, apiKey);
           const keptImages = units.filter(unit => (unit.name || '').trim());
@@ -1048,49 +1048,9 @@ export default async function handler(
           });
         }
 
-        // The preview already downloaded the book and handed its first pages to
-        // the browser, so the client sends those pages back instead of making
-        // this call download the whole book again inside its 60 seconds.
-        const fromPreview =
-          typeof body.pdf_base64 === 'string' && body.pdf_base64 ? body.pdf_base64 : '';
-
-        let sourceBytes: Uint8Array;
-        if (fromPreview) {
-          sourceBytes = new Uint8Array(Buffer.from(fromPreview, 'base64'));
-          if (!sourceBytes.byteLength) throw new Error('نسخة الصفحات اللي جاية من المعاينة فاضية.');
-        } else {
-          const pdf = await fetch(book.source_url as string);
-          if (!pdf.ok) throw new Error(`تنزيل الكتاب فشل (${pdf.status}).`);
-          sourceBytes = new Uint8Array(await pdf.arrayBuffer());
-          if (sourceBytes.byteLength > MAX_BOOK_BYTES) {
-            throw new Error('حجم الكتاب أكبر من الحد المسموح على الخادم.');
-          }
-        }
-
-        let trimmed: { pdf: Uint8Array; pages: number[] };
-        try {
-          trimmed = await selectPagesPdf(sourceBytes, wanted);
-        } catch (pdfError) {
-          throw new Error(
-            (pdfError as Error)?.message || 'تعذر تجهيز صفحات الفهرس من ملف الكتاب.'
-          );
-        }
-
-        const { units, model } = await askModelForToc(
-          [await pdfPart(trimmed.pdf, apiKey)],
-          apiKey
-        );
-        const kept = units.filter(unit => (unit.name || '').trim());
-
-        await markAttempt('extracted', kept.length);
-
-        return res.status(200).json({
-          book: { id: book.id, title: book.title, language: book.language },
-          model,
-          pages_sent: trimmed.pages.length,
-          pages: trimmed.pages,
-          units: kept,
-        });
+        // Nothing else is accepted: only the pages the admin picked leave the
+        // browser, as images.
+        return sendError(res, 400, 'مفيش صفحات مختارة للإرسال. اعمل معاينة وعلّم على صفحات الفهرس.');
       } catch (tocError) {
         const error = tocError as Error & { quota?: boolean; retryAfter?: string; model?: string };
         const message = error?.message || 'فشل غير معروف.';
