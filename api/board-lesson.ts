@@ -669,7 +669,7 @@ function splitTake(
 
   const totalChars = texts.reduce((sum, text) => sum + text.length, 0) || 1;
   const peak = Math.max(...levels, 0.0001);
-  const quiet = levels.map(value => value < peak * 0.06);
+  const quiet = levels.map(value => value < peak * 0.12);
 
   const fractions: number[] = [];
   let running = 0;
@@ -681,7 +681,7 @@ function splitTake(
   const cuts: number[] = [];
   for (const fraction of fractions) {
     const target = Math.round(levels.length * fraction);
-    const window = Math.round(1600 / 20);
+    const window = Math.round(2200 / 20);
     let best = -1;
     let bestScore = -1;
     for (let i = Math.max(1, target - window); i < Math.min(levels.length - 1, target + window); i += 1) {
@@ -691,7 +691,7 @@ function splitTake(
       let end = i;
       while (end < levels.length - 1 && quiet[end + 1]) end += 1;
       const length = end - start + 1;
-      if (length < 8) continue;
+      if (length < 5) continue;
       const middle = Math.round((start + end) / 2);
       const score = length - Math.abs(middle - target) * 0.5;
       if (score > bestScore) {
