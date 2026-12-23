@@ -909,6 +909,8 @@ export default async function handler(
         return res.status(200).json({ lessonId, prepared: false, reason: 'no-content' });
       }
 
+      // Every step carries blocks, because the blocks are what the board
+      // actually writes. A step with narration only shows nothing on the board.
       const steps = [] as Array<Record<string, unknown>>;
       const title = String(row.name_ar || row.name || '');
       steps.push({
@@ -916,38 +918,51 @@ export default async function handler(
         label: title,
         narration: `الدرس: ${title}.`,
         durationMs: 4000,
+        blocks: [{ kind: 'title', text: title }],
         shapes: [],
       });
-      objectives.slice(0, 3).forEach((objective, index) => {
+      objectives.slice(0, 3).forEach(objective => {
+        const text = String(objective).trim();
+        if (!text) return;
         steps.push({
           id: `step-${steps.length + 1}`,
           label: 'هدف الدرس',
-          narration: String(objective),
+          narration: text,
           durationMs: 5000,
+          blocks: [{ kind: 'line', text }],
           shapes: [],
         });
-        void index;
       });
       sections.slice(0, 4).forEach(section => {
         const bullets = Array.isArray(section.bullets)
           ? section.bullets.map(item => String(item)).filter(Boolean)
           : [];
-        const narration = [String(section.title || ''), ...bullets].filter(Boolean).join(' — ');
+        const heading = String(section.title || '').trim();
+        const lines = bullets.map(bullet => String(bullet).trim()).filter(Boolean);
+        const narration = [heading, ...lines].filter(Boolean).join(' — ');
         if (!narration.trim()) return;
+        const blocks: Array<Record<string, unknown>> = [];
+        if (heading) blocks.push({ kind: 'box', text: heading });
+        lines.slice(0, 4).forEach(line => blocks.push({ kind: 'line', text: line }));
+        if (blocks.length === 0) blocks.push({ kind: 'line', text: narration });
         steps.push({
           id: `step-${steps.length + 1}`,
-          label: String(section.title || 'شرح'),
+          label: heading || 'شرح',
           narration,
           durationMs: 7000,
+          blocks,
           shapes: [],
         });
       });
       questions.slice(0, 3).forEach(question => {
+        const text = String(question).trim();
+        if (!text) return;
         steps.push({
           id: `step-${steps.length + 1}`,
           label: 'سؤال',
-          narration: String(question),
+          narration: text,
           durationMs: 4000,
+          blocks: [{ kind: 'line', text, highlight: true }],
           shapes: [],
         });
       });

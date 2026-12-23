@@ -714,6 +714,36 @@ async function readPreparedBoard(
   }
 }
 
+// A board step with narration but no blocks writes nothing on the whiteboard.
+// Prepared boards saved before blocks existed are repaired here, so the writing
+// appears without regenerating anything.
+function fillBlocksFromNarration(
+  steps: Array<Record<string, unknown>>
+): Array<Record<string, unknown>> {
+  return steps.map((step, index) => {
+    const blocks = Array.isArray(step.blocks) ? step.blocks : [];
+    const shapes = Array.isArray(step.shapes) ? step.shapes : [];
+
+    if (blocks.length > 0 || shapes.length > 0) return step;
+
+    const narration = String(step.narration || '').trim();
+    if (!narration) return step;
+
+    const parts = narration
+      .split(/\s+—\s+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .slice(0, 5);
+
+    const built = parts.map((text, partIndex) => ({
+      kind: index === 0 && partIndex === 0 ? 'title' : 'line',
+      text,
+    }));
+
+    return { ...step, blocks: built };
+  });
+}
+
 function sanitizeCachedSteps(value: unknown) {
   const list = Array.isArray(value) ? value : [];
 
@@ -1588,7 +1618,9 @@ ${
       try {
         const prepared = await readPreparedBoard(currentLessonId);
         if (prepared) {
-          const preparedSteps = sanitizeCachedSteps(prepared.steps);
+          const preparedSteps = fillBlocksFromNarration(
+            sanitizeCachedSteps(prepared.steps) as Array<Record<string, unknown>>
+          );
           res.status(200);
           res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-transform');
