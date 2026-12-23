@@ -1436,6 +1436,11 @@ export function TeacherChat({
 
       !availableSubjects.includes(activeSubject) ||
 
+      // The lesson list arrives a moment after the subject does. Starting the
+      // tutor before it lands sent a request with no lesson at all, and the
+      // board sat on "preparing" forever. Wait for the lessons, then start.
+      curriculumLessons.length === 0 ||
+
       // A lesson with no approved content yet has nothing to teach, and asking
       // the model to invent it is what left the board spinning forever. The
       // student sees the "still being prepared" notice instead.
@@ -1494,6 +1499,8 @@ export function TeacherChat({
     currentActiveLesson,
 
     currentLessonContext,
+
+    curriculumLessons.length,
 
   ]);
 
