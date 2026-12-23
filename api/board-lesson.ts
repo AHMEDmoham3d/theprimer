@@ -641,7 +641,9 @@ function mergeAudio(stored: unknown, cached: (string | null)[]): (string | null)
 // Three lines go to the provider in one request, and come back as one take.
 // The lines are split apart at the quietest stretch nearest each expected
 // boundary, so every segment keeps its own clip and its own place on the board.
-const VOICE_BATCH = 3;
+// One line per request unless batching is asked for. A paid key can afford the
+// simple path, and the simple path has no splitting to get wrong.
+const VOICE_BATCH = process.env.TTS_BATCHING === 'on' ? 3 : 1;
 
 function rmsFrames(pcm: Buffer, frameMs = 20): number[] {
   const frameBytes = Math.round((SAMPLE_RATE * frameMs) / 1000) * 2;
@@ -1283,10 +1285,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     'رجّع JSON بالشكل ده بالظبط:',
     '{"title":"عنوان الدرس","segments":[{"say":"فقرة كاملة بالعامية المصرية","shapes":[...]}]}',
     'شكل الدرس — ده الأهم:',
-    '- الدرس حصة كاملة، مش عنوان. من ١٦ لـ ٢٠ segment بالترتيب، مقسومة ٣ أجزاء.',
-    '- كل جزء ٦ لـ ٧ segments وكل segment فيه "part" (١ أو ٢ أو ٣) و"partTitle" (عنوان الجزء بالعربي). كل جزء بيغطي فكرة كاملة من الدرس في ٥ لـ ٧ دقايق كلام.',
+    '- الدرس حصة كاملة، مش عنوان. من ١٤ لـ ١٨ segment بالترتيب، مقسومة ٣ أجزاء.',
+    '- كل جزء ٥ لـ ٦ segments وكل segment فيه "part" (١ أو ٢ أو ٣) و"partTitle" (عنوان الجزء بالعربي). كل جزء بيغطي فكرة كاملة من الدرس في ٣ لـ ٥ دقايق كلام.',
     '- آخر segment في كل جزء يلخّص الجزء في سطرين قبل ما تبدأ اللي بعده.',
-    '- كل segment فقرة شرح كاملة: من ٦ لـ ٨ جمل (١٠٠ لـ ١٤٠ كلمة)، عن محتوى الدرس نفسه من المنهج والمرحلة اللي فوق.',
+    '- كل segment فقرة شرح كاملة: من ٥ لـ ٧ جمل (٩٠ لـ ١٢٠ كلمة)، عن محتوى الدرس نفسه من المنهج والمرحلة اللي فوق. الدرس كله لازم يطلع بين ١٠ و١٥ دقيقة كلام.',
     '- كل segment لازم يكتب على السبورة حاجة مفيدة من محتوى الفقرة: بلوك notes من ٤ لـ ٦ سطور في الدرس اللي مش رياضيات، أو math/mathline في الرياضيات. ممنوع segment من غير بلوك على السبورة.',
     '- الترتيب: أول segment يفتح الدرس ويقول إحنا هنفهم إيه النهاردة من غير ما يسأل الطالب حاجة. بعده فقرات الشرح واحد ورا التاني، كل فقرة تبني على اللي قبلها. آخر segment أو اتنين تلخيص وأسئلة تقييم.',
     '- ممنوع أي segment في وسط الشرح يبدأ بسؤال للطالب أو يقول «عايز تبقى مميز في إيه؟» أو أي سؤال افتتاحي. الأسئلة في الآخر بس، كتقييم.',
@@ -1352,7 +1354,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أحفظ الجزء.');
     const partIndex = Math.min(Math.max(Number(body.part_index) || 1, 1), 6);
-    const partPrompt = `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٦ بس: من ٤ لـ ٥ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و١٠٠ لـ ١٤٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`;
+    const partPrompt = `${prompt}\n\nاطلب دلوقتي الجزء ${partIndex} من ٦ بس: من ٤ لـ ٥ segments، كل segment فيه "part": ${partIndex} و"partTitle"، و٩٠ لـ ١٢٠ كلمة، وبلوك على السبورة في كل segment. ممنوع تكتب أجزاء تانية.`;
     try {
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
