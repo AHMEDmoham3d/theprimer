@@ -454,6 +454,40 @@ export async function fetchLessons(unitId: string): Promise<CurriculumLessonRow[
   return (data || []) as CurriculumLessonRow[];
 }
 
+// A subject can be listed for a grade long before any of its lessons has
+// approved content. This tells the tutor which subjects already carry a
+// prepared board, so a student opens on a lesson that can be taught at once.
+export async function fetchSubjectIdsWithPreparedBoard(
+  subjectIds: string[]
+): Promise<string[]> {
+  const ids = subjectIds.filter(Boolean);
+  if (ids.length === 0) return [];
+
+  const { data, error } = await supabase
+    .from('curriculum_lessons')
+    .select('unit_id, curriculum_units!inner(subject_id)')
+    .ilike('content', '%"board"%')
+    .in('curriculum_units.subject_id', ids)
+    .limit(50);
+
+  if (error) {
+    console.error('fetchSubjectIdsWithPreparedBoard failed:', error);
+    return [];
+  }
+
+  const found = new Set<string>();
+  for (const row of (data || []) as Array<{
+    curriculum_units?: { subject_id?: string } | { subject_id?: string }[];
+  }>) {
+    const unit = Array.isArray(row.curriculum_units)
+      ? row.curriculum_units[0]
+      : row.curriculum_units;
+    if (unit?.subject_id) found.add(unit.subject_id);
+  }
+
+  return Array.from(found);
+}
+
 export async function createCurriculumLesson(input: Omit<CurriculumLessonRow, 'id' | 'created_at' | 'updated_at'>): Promise<CurriculumLessonRow> {
   const { data, error } = await supabase.from('curriculum_lessons').insert(input).select('*').single();
   if (error) throw error;
