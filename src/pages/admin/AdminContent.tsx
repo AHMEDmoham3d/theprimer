@@ -1238,6 +1238,49 @@ export function AdminContent(_: AdminPageProps) {
                                               {lesson.name_ar || lesson.name}
                                             </span>
 
+                                            {(() => {
+                                              // The admin sees the same state the student
+                                              // meets: approved, still a draft, waiting for
+                                              // review, or not prepared at all yet.
+                                              let status = '';
+                                              try {
+                                                const raw = (lesson as { content?: string }).content;
+                                                status = raw
+                                                  ? String(
+                                                      (JSON.parse(raw) as { status?: string })
+                                                        .status || 'draft'
+                                                    )
+                                                  : '';
+                                              } catch {
+                                                status = 'draft';
+                                              }
+                                              const label =
+                                                status === 'approved'
+                                                  ? 'معتمد'
+                                                  : status === 'needs_review'
+                                                    ? 'محتاج مراجعة'
+                                                    : status === 'rejected'
+                                                      ? 'مرفوض'
+                                                      : status === 'draft'
+                                                        ? 'مسودة'
+                                                        : 'لسه بيتجهز';
+                                              const tone =
+                                                status === 'approved'
+                                                  ? 'border-green-500/30 bg-green-500/10 text-green-300'
+                                                  : status === 'needs_review'
+                                                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                                    : status === 'rejected'
+                                                      ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                                                      : 'border-neutral-600/40 bg-neutral-700/20 text-neutral-400';
+                                              return (
+                                                <span
+                                                  className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${tone}`}
+                                                >
+                                                  {label}
+                                                </span>
+                                              );
+                                            })()}
+
                                             <button
                                               title="تعديل الدرس والمحتوى"
                                               onClick={() => editLesson(lesson)}
