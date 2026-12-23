@@ -1,14 +1,25 @@
 import { useState, useEffect } from 'react';
-import { Zap, DollarSign, TrendingUp, Users, Brain, Mic, PenTool, BarChart3, Loader2, Cpu } from 'lucide-react';
-import { Card, StatCard, Badge, Avatar } from '@/components/ui';
+import { Zap, DollarSign, TrendingUp, Brain, Mic, PenTool, BarChart3, Loader2, Cpu } from 'lucide-react';
+import { Card, StatCard } from '@/components/ui';
 import { SUBJECT_META } from '@/data/subjects';
 import type { Subject } from '@/types';
 import {
   fetchApiUsageSummary, fetchApiUsageLogs,
   type ApiUsageLogRow,
 } from '@/lib/db';
-import { formatCurrency, formatNumber } from '@/lib/utils';
+import { formatNumber } from '@/lib/utils';
+import { supabase } from '@/lib/supabase';
 import type { AdminPageProps } from './types';
+
+const SUBJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getUsageSubjectLabel(subject: string | null, subjectNames: Record<string, string>) {
+  if (!subject) return '';
+  if (subjectNames[subject]) return subjectNames[subject];
+
+  const knownMeta = SUBJECT_META[subject as Subject];
+  return knownMeta.labelAr === 'مادة دراسية' ? subject : knownMeta.labelAr;
+}
 
 const TYPE_META: Record<string, { label: string; icon: typeof Brain }> = {
   chat: { label: 'محادثة', icon: Brain },
@@ -18,21 +29,54 @@ const TYPE_META: Record<string, { label: string; icon: typeof Brain }> = {
   progress_analysis: { label: 'تحليل تقدم', icon: TrendingUp },
 };
 
-export function AdminApiUsage({}: AdminPageProps) {
+export function AdminApiUsage(props: AdminPageProps) {
+  void props;
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof fetchApiUsageSummary>> | null>(null);
   const [logs, setLogs] = useState<ApiUsageLogRow[]>([]);
+  const [subjectNames, setSubjectNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
     (async () => {
       const [s, l] = await Promise.all([
         fetchApiUsageSummary(),
         fetchApiUsageLogs(30),
       ]);
+
+      const subjectIds = Array.from(new Set([
+        ...s.bySubject.map((item) => item.subject),
+        ...l.map((log) => log.subject || ''),
+      ].filter((value) => SUBJECT_ID.test(value))));
+
+      let names: Record<string, string> = {};
+      if (subjectIds.length > 0) {
+        try {
+          const { data, error } = await supabase
+            .from('curriculum_grade_subjects')
+            .select('id,subject_name_ar,subject_name')
+            .in('id', subjectIds);
+
+          if (!error && data) {
+            names = Object.fromEntries(data.map((row) => [
+              row.id,
+              row.subject_name_ar || row.subject_name || row.id,
+            ]));
+          }
+        } catch {
+          // Keep showing the stored ID rather than a misleading generic label.
+        }
+      }
+
+      if (cancelled) return;
       setSummary(s);
       setLogs(l);
+      setSubjectNames(names);
       setLoading(false);
     })();
+
+    return () => { cancelled = true; };
   }, []);
 
   if (loading) {
@@ -153,6 +197,7 @@ export function AdminApiUsage({}: AdminPageProps) {
           <div className="space-y-2">
             {summary.bySubject.length > 0 ? summary.bySubject.map((item) => {
               const meta = SUBJECT_META[item.subject as Subject];
+              const subjectLabel = getUsageSubjectLabel(item.subject, subjectNames);
               const Icon = meta?.icon ?? BarChart3;
               const maxCost = Math.max(...summary.bySubject.map((s) => s.total_cost), 0.001);
               const pct = (item.total_cost / maxCost) * 100;
@@ -162,7 +207,7 @@ export function AdminApiUsage({}: AdminPageProps) {
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg" style={{ background: meta?.accent + '20', color: meta?.accent }}>
                       <Icon size={16} />
                     </div>
-                    <span className="text-sm font-medium text-white">{meta?.labelAr ?? item.subject}</span>
+                    <span className="text-sm font-medium text-white">{subjectLabel}</span>
                     <span className="mr-auto text-sm font-bold text-emerald-400">${item.total_cost.toFixed(4)}</span>
                   </div>
                   <div className="h-1.5 rounded-full bg-neutral-800 overflow-hidden">
@@ -208,7 +253,6 @@ export function AdminApiUsage({}: AdminPageProps) {
         <h3 className="mb-4 font-bold text-white">آخر الطلبات</h3>
         <div className="space-y-2 max-h-96 overflow-y-auto">
           {logs.map((log) => {
-            const meta = SUBJECT_META[log.subject as Subject];
             const typeMeta = TYPE_META[log.interaction_type] ?? { label: log.interaction_type, icon: Zap };
             const TypeIcon = typeMeta.icon;
             return (
@@ -223,7 +267,7 @@ export function AdminApiUsage({}: AdminPageProps) {
                   </p>
                   <p className="text-[10px] text-neutral-500 mt-0.5">
                     {typeMeta.label}
-                    {meta && ` — ${meta.labelAr}`}
+                    {log.subject && ` — ${getUsageSubjectLabel(log.subject, subjectNames)}`}
                     {' — '}<span className="text-neutral-600">{log.model}</span>
                   </p>
                 </div>
