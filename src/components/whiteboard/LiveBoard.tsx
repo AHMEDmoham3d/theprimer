@@ -40,6 +40,7 @@ type Pen = {
   shapes: ShapeInstruction[];
   step: number;
   box: Box;
+  part: number;
 };
 
 const ink = BOARD_THEME.ink;
@@ -50,12 +51,23 @@ const at = (pen: Pen, fx: number, fy: number) => ({
   y: Math.round(pen.box.y + pen.box.h * fy),
 });
 
-const push = (pen: Pen, shape: Omit<ShapeInstruction, 'delayMs'>) => {
-  pen.shapes.push({ ...shape, delayMs: pen.step * 260 });
+// Each shape belongs to a part of the drawing. The lesson advances part by
+// part, so the board fills in with the story instead of showing it all at once.
+const push = (pen: Pen, shape: Omit<ShapeInstruction, 'delayMs' | 'id'>) => {
+  pen.shapes.push({
+    ...shape,
+    id: `p${pen.part}-${pen.step}`,
+    delayMs: pen.step * 240,
+  });
   pen.step += 1;
 };
 
-function label(pen: Pen, fx: number, fy: number, text: string, color = ink, fontSize = 22) {
+const partOf = (shape: ShapeInstruction) => {
+  const match = /^p(\d+)-/.exec(shape.id || '');
+  return match ? Number(match[1]) : 0;
+};
+
+function label(pen: Pen, fx: number, fy: number, text: string, color = ink, fontSize = 20) {
   const point = at(pen, fx, fy);
   push(pen, {
     kind: 'text',
@@ -81,174 +93,165 @@ function line(pen: Pen, from: [number, number], to: [number, number], color = in
   push(pen, { kind: 'line', color, x1: a.x, y1: a.y, x2: b.x, y2: b.y, strokeWidth: width });
 }
 
-// A mountain range built from triangles, so the shape reads as terrain even
-// before any label is written.
-function mountains(pen: Pen, color = '#0f766e') {
-  const base = 0.72;
-  const peaks: Array<[number, number, number]> = [
-    [0.08, 0.34, 0.30],
-    [0.24, 0.46, 0.52],
-    [0.44, 0.24, 0.70],
-    [0.62, 0.40, 0.88],
-  ];
+function peak(pen: Pen, fx: number, peakY: number, halfWidth: number, color = '#0f766e') {
+  const base = 0.74;
+  const left = at(pen, Math.max(0.02, fx - halfWidth), base);
+  const top = at(pen, fx, peakY);
+  const right = at(pen, Math.min(0.98, fx + halfWidth), base);
 
-  peaks.forEach(([fx, peakY, halfWidth]) => {
-    const left = at(pen, Math.max(0.02, fx - halfWidth * 0.5), base);
-    const top = at(pen, fx, peakY);
-    const right = at(pen, Math.min(0.98, fx + halfWidth * 0.5), base);
-
-    push(pen, {
-      kind: 'polygon',
-      color,
-      fill: color,
-      fillOpacity: 0.16,
-      strokeWidth: 4,
-      points: [
-        { x: left.x, y: left.y },
-        { x: top.x, y: top.y },
-        { x: right.x, y: right.y },
-      ],
-    });
+  push(pen, {
+    kind: 'polygon',
+    color,
+    fill: color,
+    fillOpacity: 0.14,
+    strokeWidth: 4,
+    points: [
+      { x: left.x, y: left.y },
+      { x: top.x, y: top.y },
+      { x: right.x, y: right.y },
+    ],
   });
-
-  // Snow line on the tallest peak: a short white cap, drawn after the peak.
-  line(pen, [0.41, 0.30], [0.47, 0.30], '#ffffff', 5);
 }
 
+// A landscape built in four parts: the ground and one peak, the rest of the
+// range, water and sun, then weathering with its labels. Labels sit in the
+// empty corners so nothing is written on top of the drawing.
 function landscape(pen: Pen) {
-  // Ground line, then the terrain sitting on it.
-  line(pen, [0.02, 0.72], [0.98, 0.72], '#334155', 4);
-  mountains(pen);
+  pen.part = 0;
+  line(pen, [0.02, 0.74], [0.98, 0.74], '#334155', 4);
+  peak(pen, 0.26, 0.30, 0.16);
 
-  // The river: a curve that cuts through the ground and widens downstream.
+  pen.part = 1;
+  peak(pen, 0.52, 0.18, 0.22);
+  peak(pen, 0.76, 0.40, 0.14);
+  line(pen, [0.47, 0.24], [0.57, 0.24], '#ffffff', 5);
+
+  pen.part = 2;
   push(pen, {
     kind: 'path',
     color: '#0284c7',
     strokeWidth: 6,
     pathData: [
-      `M ${at(pen, 0.30, 0.72).x} ${at(pen, 0.30, 0.72).y}`,
-      `C ${at(pen, 0.40, 0.80).x} ${at(pen, 0.40, 0.80).y},`,
-      `${at(pen, 0.52, 0.86).x} ${at(pen, 0.52, 0.86).y},`,
-      `${at(pen, 0.66, 0.96).x} ${at(pen, 0.66, 0.96).y}`,
+      `M ${at(pen, 0.18, 0.74).x} ${at(pen, 0.18, 0.74).y}`,
+      `Q ${at(pen, 0.34, 0.90).x} ${at(pen, 0.34, 0.90).y},`,
+      `${at(pen, 0.52, 0.80).x} ${at(pen, 0.52, 0.80).y}`,
+      `T ${at(pen, 0.84, 0.92).x} ${at(pen, 0.84, 0.92).y}`,
     ].join(' '),
   });
-
-  // The sun: why the rock breaks down in the first place.
   push(pen, {
     kind: 'circle',
     color: '#f59e0b',
     fill: '#fbbf24',
-    fillOpacity: 0.35,
+    fillOpacity: 0.3,
     strokeWidth: 4,
-    x1: at(pen, 0.86, 0.14).x,
-    y1: at(pen, 0.86, 0.14).y,
-    radius: Math.round(pen.box.w * 0.045),
+    x1: at(pen, 0.90, 0.10).x,
+    y1: at(pen, 0.10, 0.10).y,
+    radius: Math.round(pen.box.w * 0.035),
   });
 
-  // Weathering arrows: sun and water acting on the rock.
-  arrow(pen, [0.84, 0.24], [0.70, 0.42], '#ea580c');
-  arrow(pen, [0.62, 0.80], [0.48, 0.66], '#0284c7');
-
-  // A highlighted band for the sentence being explained.
-  push(pen, {
-    kind: 'highlight',
-    color: '#fde68a',
-    opacity: 0.5,
-    strokeWidth: 26,
-    x1: at(pen, 0.06, 0.06).x,
-    y1: at(pen, 0.06, 0.06).y,
-    x2: at(pen, 0.52, 0.06).x,
-    y2: at(pen, 0.06, 0.06).y,
-  });
-
-  label(pen, 0.30, 0.20, 'الجبال', '#0f766e');
-  label(pen, 0.60, 0.92, 'النهر', '#0284c7');
-  label(pen, 0.88, 0.06, 'الشمس', '#b45309');
-  label(pen, 0.14, 0.88, 'تعرية', '#ea580c');
-  label(pen, 0.50, 0.60, 'تغيّر المناظر الطبيعية', ink, 26);
+  pen.part = 3;
+  arrow(pen, [0.86, 0.20], [0.80, 0.34], '#ea580c');
+  arrow(pen, [0.66, 0.60], [0.58, 0.50], '#0284c7');
+  label(pen, 0.26, 0.14, 'الجبال', '#0f766e');
+  label(pen, 0.50, 0.98, 'النهر', '#0284c7');
+  label(pen, 0.10, 0.30, 'تعرية', '#ea580c');
+  label(pen, 0.90, 0.02, 'الشمس', '#b45309', 18);
 }
 
 function equation(pen: Pen) {
-  const rows: Array<[string, number]> = [
-    ['س + ٣ = ٧', 0.18],
-    ['س = ٧ − ٣', 0.40],
-    ['س = ٤', 0.62],
+  const rows: Array<[string, number, number]> = [
+    ['س + ٣ = ٧', 0.18, 0],
+    ['س = ٧ − ٣', 0.42, 1],
+    ['س = ٤', 0.66, 2],
   ];
 
-  rows.forEach(([text, fy]) => {
+  rows.forEach(([text, fy, part]) => {
+    pen.part = part;
     label(pen, 0.5, fy, text, accent, 34);
   });
 
-  line(pen, [0.22, 0.74], [0.78, 0.74], accent, 4);
-  label(pen, 0.5, 0.86, 'الطرفين متساويان دايمًا', ink, 22);
+  pen.part = 3;
+  line(pen, [0.24, 0.78], [0.76, 0.78], accent, 4);
+  label(pen, 0.5, 0.90, 'الطرفين متساويان دايمًا', ink, 20);
 }
 
 function map(pen: Pen) {
+  pen.part = 0;
   push(pen, {
     kind: 'rect',
     color: '#0f766e',
     fill: '#ecfdf5',
     fillOpacity: 0.6,
     strokeWidth: 4,
-    x1: at(pen, 0.08, 0.12).x,
-    y1: at(pen, 0.08, 0.12).y,
-    x2: at(pen, 0.92, 0.88).x,
-    y2: at(pen, 0.92, 0.88).y,
+    x1: at(pen, 0.10, 0.12).x,
+    y1: at(pen, 0.12, 0.12).y,
+    x2: at(pen, 0.90, 0.86).x,
+    y2: at(pen, 0.86, 0.86).y,
     radius: 12,
   });
 
-  line(pen, [0.20, 0.55], [0.55, 0.30], '#0369a1', 5);
-  line(pen, [0.55, 0.30], [0.80, 0.62], '#0369a1', 5);
-  line(pen, [0.80, 0.62], [0.35, 0.74], '#0369a1', 5);
+  pen.part = 1;
+  line(pen, [0.24, 0.58], [0.52, 0.34], '#0369a1', 5);
+  line(pen, [0.52, 0.34], [0.78, 0.60], '#0369a1', 5);
 
+  pen.part = 2;
+  line(pen, [0.78, 0.60], [0.40, 0.74], '#0369a1', 5);
+
+  pen.part = 3;
   push(pen, {
     kind: 'map-pin',
     color: '#dc2626',
-    x1: at(pen, 0.55, 0.30).x,
-    y1: at(pen, 0.55, 0.30).y,
+    x1: at(pen, 0.52, 0.34).x,
+    y1: at(pen, 0.34, 0.34).y,
     radius: 10,
   });
-
-  label(pen, 0.55, 0.20, 'الموقع', '#dc2626');
-  label(pen, 0.30, 0.86, 'الحدود', '#0369a1');
+  label(pen, 0.52, 0.22, 'الموقع', '#dc2626');
+  label(pen, 0.30, 0.94, 'الحدود', '#0369a1');
 }
 
 function diagram(pen: Pen) {
+  pen.part = 0;
   push(pen, {
     kind: 'rect',
     color: accent,
     fill: '#eff6ff',
     fillOpacity: 0.8,
     strokeWidth: 3,
-    x1: at(pen, 0.08, 0.16).x,
-    y1: at(pen, 0.08, 0.16).y,
-    x2: at(pen, 0.40, 0.40).x,
-    y2: at(pen, 0.40, 0.40).y,
+    x1: at(pen, 0.10, 0.18).x,
+    y1: at(pen, 0.18, 0.18).y,
+    x2: at(pen, 0.40, 0.44).x,
+    y2: at(pen, 0.44, 0.44).y,
     radius: 10,
   });
+
+  pen.part = 1;
   push(pen, {
     kind: 'rect',
     color: accent,
     fill: '#eff6ff',
     fillOpacity: 0.8,
     strokeWidth: 3,
-    x1: at(pen, 0.60, 0.16).x,
-    y1: at(pen, 0.60, 0.16).y,
-    x2: at(pen, 0.92, 0.40).x,
-    y2: at(pen, 0.92, 0.40).y,
+    x1: at(pen, 0.60, 0.18).x,
+    y1: at(pen, 0.18, 0.18).y,
+    x2: at(pen, 0.90, 0.44).x,
+    y2: at(pen, 0.44, 0.44).y,
     radius: 10,
   });
-  arrow(pen, [0.40, 0.28], [0.60, 0.28]);
-  label(pen, 0.24, 0.28, 'سبب', ink, 20);
-  label(pen, 0.76, 0.28, 'نتيجة', ink, 20);
-  label(pen, 0.5, 0.62, 'العلاقة بينهم', ink, 22);
+
+  pen.part = 2;
+  arrow(pen, [0.40, 0.31], [0.60, 0.31]);
+
+  pen.part = 3;
+  label(pen, 0.25, 0.31, 'سبب', ink, 18);
+  label(pen, 0.75, 0.31, 'نتيجة', ink, 18);
+  label(pen, 0.5, 0.60, 'العلاقة بينهم', ink, 20);
 }
 
 // The figure a step draws. An unknown or missing kind draws nothing.
 function figureForStep(kind: string | undefined, box: Box): ShapeInstruction[] {
   if (!kind) return [];
 
-  const pen: Pen = { shapes: [], step: 0, box };
+  const pen: Pen = { shapes: [], step: 0, box, part: 0 };
 
   switch (kind as FigureKind) {
     case 'landscape':
@@ -268,25 +271,6 @@ function figureForStep(kind: string | undefined, box: Box): ShapeInstruction[] {
   }
 
   return pen.shapes;
-}
-
-// Which figure a subject gets. The board should look like the subject being
-// taught, so the choice comes from the lesson, not from one generic drawing.
-function figureForSubject(input: {
-  subjectKey?: string;
-  lessonName?: string;
-}): FigureKind {
-  const key = (input.subjectKey || '').toLowerCase();
-  const name = (input.lessonName || '').toLowerCase();
-
-  if (/math/.test(key)) return 'equation';
-  if (/social|geograph|history/.test(key)) return 'map';
-  if (/science|physics|chemistry|biology|geolog/.test(key)) return 'landscape';
-  if (/فيزياء|كيمياء|أحياء|علوم|جيولوج/.test(name)) return 'landscape';
-  if (/رياض/.test(name)) return 'equation';
-  if (/جغراف|تاريخ|اجتماع/.test(name)) return 'map';
-
-  return 'diagram';
 }
 
 // The tutor's board: a canvas bigger than the screen. The student drags it in
@@ -342,8 +326,11 @@ export function LiveBoard({
     };
 
     // The figure fills in as the lesson goes: each step adds the next pieces.
+    // Each step reveals the next part of the drawing, so the board tells the
+    // same story the narration does.
     const all = figureForStep(step.figure, box);
-    return all.slice(0, Math.min(all.length, 4 + upto * 4));
+    const revealed = Math.min(3, Math.floor((upto * 4) / Math.max(1, steps.length)));
+    return all.filter((shape) => partOf(shape) <= revealed);
   }, [layout.width, layout.height, layout.items, stepIndex, steps]);
 
   // The canvas grows when a figure is drawn below the writing, so nothing is
@@ -577,15 +564,15 @@ export function LiveBoard({
         <div
           className="absolute left-0 top-0"
           style={{
-            width: layout.width,
-            height: canvasHeight,
-            transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`,
+            width: '100%',
+            height: '100%',
           }}
         >
           <svg
             viewBox={`0 0 ${layout.width} ${canvasHeight}`}
-            width={layout.width}
-            height={canvasHeight}
+            width="100%"
+            height="100%"
+            preserveAspectRatio="xMidYMin meet"
             role="img"
             aria-label="سبورة المدرس"
           >
