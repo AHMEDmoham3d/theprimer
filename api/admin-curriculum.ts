@@ -42,7 +42,8 @@ type Action =
   | 'draft_generate'
   | 'draft_list'
   | 'draft_save'
-  | 'draft_decide';
+  | 'draft_decide'
+  | 'draft_approve_unit';
 
 const RESOURCE_COLUMNS: Record<Resource, string[]> = {
   curricula: [
@@ -869,6 +870,49 @@ export default async function handler(
       if (saveError) throw new Error(saveError.message);
 
       return res.status(200).json({ lessonId, draft: payload });
+    }
+
+    if (body.action === 'draft_approve_unit') {
+      const unitId = typeof body.unitId === 'string' ? body.unitId : '';
+      if (!unitId) return sendError(res, 400, 'الوحدة مش محددة.');
+
+      const { data: rows, error: readError } = await adminClient
+        .from('curriculum_lessons')
+        .select('id, content')
+        .eq('unit_id', unitId)
+        .eq('source', 'ministry');
+      if (readError) throw new Error(readError.message);
+
+      let approved = 0;
+      let needsReview = 0;
+
+      for (const row of rows || []) {
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = row.content ? (JSON.parse(String(row.content)) as Record<string, unknown>) : {};
+        } catch {
+          continue;
+        }
+
+        // A lesson with a name and nothing else is not approved: nobody knows
+        // what it is about, so it waits for a human.
+        if (payload.status === 'needs_review') {
+          needsReview += 1;
+          continue;
+        }
+        if (!payload.status || payload.status === 'draft') {
+          payload.status = 'approved';
+          payload.decided_at = new Date().toISOString();
+          const { error: saveError } = await adminClient
+            .from('curriculum_lessons')
+            .update({ content: JSON.stringify(payload) })
+            .eq('id', row.id);
+          if (saveError) throw new Error(saveError.message);
+          approved += 1;
+        }
+      }
+
+      return res.status(200).json({ unitId, approved, needsReview });
     }
 
     if (body.action === 'draft_decide') {
