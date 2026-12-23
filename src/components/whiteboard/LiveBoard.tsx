@@ -332,17 +332,36 @@ export function LiveBoard({
 
     if (!step?.figure) return [];
 
+    // The figure goes under the writing, never on top of it: the box starts
+    // below the last line already on the board.
+    const lowest = layout.items.reduce(
+      (max, item) => Math.max(max, item.y + item.h / 2),
+      0
+    );
+    const top = Math.max(Math.round(layout.height * 0.55), Math.round(lowest + 70));
+
     const box = {
       x: Math.round(layout.width * 0.06),
-      y: Math.round(layout.height * 0.62),
+      y: top,
       w: Math.round(layout.width * 0.88),
-      h: Math.round(layout.height * 0.34),
+      h: Math.round(Math.min(layout.height * 0.42, 460)),
     };
 
     // The figure fills in as the lesson goes: each step adds the next pieces.
     const all = figureForStep(step.figure, box);
     return all.slice(0, Math.min(all.length, 4 + upto * 4));
-  }, [layout.width, layout.height, stepIndex, steps]);
+  }, [layout.width, layout.height, layout.items, stepIndex, steps]);
+
+  // The canvas grows when a figure is drawn below the writing, so nothing is
+  // ever clipped by the edge of the board.
+  const canvasHeight = useMemo(() => {
+    const lowest = figureShapes.reduce(
+      (max, shape) => Math.max(max, (shape.y1 ?? 0) + (shape.radius ?? 0), shape.y2 ?? 0),
+      0
+    );
+
+    return Math.max(layout.height, Math.round(lowest + 60));
+  }, [figureShapes, layout.height]);
 
   // Where the tutor is pointing: the last line written for this step.
   const pointer = useMemo(() => {
@@ -562,14 +581,14 @@ export function LiveBoard({
           className="absolute left-0 top-0"
           style={{
             width: layout.width,
-            height: layout.height,
+            height: canvasHeight,
             transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`,
           }}
         >
           <svg
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            viewBox={`0 0 ${layout.width} ${canvasHeight}`}
             width={layout.width}
-            height={layout.height}
+            height={canvasHeight}
             role="img"
             aria-label="سبورة المدرس"
           >
