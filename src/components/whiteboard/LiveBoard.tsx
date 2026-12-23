@@ -360,9 +360,9 @@ export function LiveBoard({
     // the drawing stays in view for the whole lesson instead of scrolling away.
     const box = {
       x: Math.round(layout.width * 0.06),
-      y: 70,
+      y: 36,
       w: Math.round(layout.width * 0.88),
-      h: 360,
+      h: 250,
     };
 
     // The figure fills in as the lesson goes: each step adds the next pieces.
@@ -382,7 +382,7 @@ export function LiveBoard({
     );
 
     return Math.max(
-      layout.height + (figureShapes.length > 0 ? 420 : 0),
+      layout.height + (figureShapes.length > 0 ? 300 : 0),
       Math.round(lowest + 60)
     );
   }, [figureShapes, layout.height]);
@@ -632,12 +632,12 @@ export function LiveBoard({
 
             {pointer && !hidden.has(`pointer-${pointer.y}`) && (
               <g className="wb-fade" style={{ animationDelay: '120ms' }}>
-                <circle cx={pointer.x} cy={pointer.y + (figureShapes.length > 0 ? 420 : 0)} r={7} fill={BOARD_THEME.accent} opacity={0.85} />
+                <circle cx={pointer.x} cy={pointer.y + (figureShapes.length > 0 ? 300 : 0)} r={7} fill={BOARD_THEME.accent} opacity={0.85} />
                 <line
                   x1={pointer.x - 4}
-                  y1={pointer.y + (figureShapes.length > 0 ? 420 : 0)}
+                  y1={pointer.y + (figureShapes.length > 0 ? 300 : 0)}
                   x2={pointer.tip}
-                  y2={pointer.y + (figureShapes.length > 0 ? 420 : 0)}
+                  y2={pointer.y + (figureShapes.length > 0 ? 300 : 0)}
                   stroke={BOARD_THEME.accent}
                   strokeWidth={4}
                   strokeLinecap="round"
@@ -651,7 +651,7 @@ export function LiveBoard({
               </g>
             ))}
 
-            <g transform={`translate(0, ${figureShapes.length > 0 ? 420 : 0})`}>
+            <g transform={`translate(0, ${figureShapes.length > 0 ? 300 : 0})`}>
               {layout.shapes.map((shape, index) =>
                 shape.id && hidden.has(shape.id) ? null : (
                   <g key={index} className="wb-fade" style={{ animationDelay: `${shape.delayMs ?? 0}ms` }}>
