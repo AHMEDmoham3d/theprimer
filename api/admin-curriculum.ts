@@ -140,7 +140,7 @@ function draftPrompt(context: {
  "mistakes":["خطأ شائع وتصحيحه"],
  "questions":["سؤال قصير للتقويم"]}
 
-قواعد: ٣ إلى ٥ أهداف، ٢ إلى ٤ أقسام، نقاط قصيرة (سطر واحد لكل نقطة)، لغة عربية فصحى بسيطة، ومفيش أي إشارة لصفحات أو أرقام من الكتاب.`;
+قواعد: هدفين لثلاثة أهداف، قسمين لثلاثة أقسام، ٣ أسئلة، نقاط قصيرة (سطر واحد لكل نقطة)، لغة عربية فصحى بسيطة، ومفيش أي إشارة لصفحات أو أرقام من الكتاب.`;
 }
 
 async function askModelForDraft(prompt: string, apiKey: string) {
@@ -159,7 +159,7 @@ async function askModelForDraft(prompt: string, apiKey: string) {
       body: JSON.stringify({
         model: DRAFT_MODEL,
         temperature: 0.3,
-        max_tokens: 1600,
+        max_tokens: 900,
         response_format: { type: 'json_object' },
         messages: [{ role: 'user', content: prompt }],
       }),
