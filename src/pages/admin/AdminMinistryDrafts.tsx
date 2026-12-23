@@ -194,6 +194,31 @@ export function AdminMinistryDrafts(_: AdminPageProps) {
     await loadLessons(unitId);
   };
 
+  // Approving is what puts the lesson in front of the student, so this is the
+  // one click that publishes a whole unit. Lessons marked needs_review are left
+  // alone: nobody knows what they are about yet.
+  const approveAll = async () => {
+    setBusyId('approve');
+    setError('');
+    setNotice('');
+    try {
+      const result = await call<{ approved: number; needsReview: number }>({
+        action: 'draft_approve_unit',
+        unitId,
+      });
+      setNotice(
+        `اتعتمد ${result.approved} درس. ${
+          result.needsReview ? `${result.needsReview} درس محتاج مراجعة ومتعتمدش.` : ''
+        }`
+      );
+      await loadLessons(unitId);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const decide = async (lesson: LessonRow, decision: 'approved' | 'rejected') => {
     setBusyId(lesson.id);
     setError('');
@@ -292,6 +317,15 @@ export function AdminMinistryDrafts(_: AdminPageProps) {
                 <Sparkles size={14} />
               )}
               ولّد مسودات الوحدة
+            </button>
+            <button
+              type="button"
+              onClick={approveAll}
+              disabled={Boolean(busyId) || !counts.draft}
+              className="btn-secondary text-xs"
+            >
+              {busyId === 'approve' ? <Loader2 className="animate-spin" size={14} /> : <Check size={14} />}
+              اعتمد الكل
             </button>
             <span className="text-xs text-slate-400">
               مسودات {counts.draft} · مقبول {counts.approved} · من غير مسودة {counts.empty}
