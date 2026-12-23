@@ -1482,7 +1482,7 @@ export function TeacherChat({
       // student sees the "still being prepared" notice instead.
       (currentLessonContext !== null && !currentLessonContext.hasContent) ||
 
-      autoStartedConversationsRef.current.has(conversation.id)
+      autoStartedConversationsRef.current.has(`${conversation.id}:${activeSubject}`)
 
     ) {
 
@@ -1490,7 +1490,9 @@ export function TeacherChat({
 
     }
 
-    autoStartedConversationsRef.current.add(conversation.id);
+    // One opening per subject: switching the subject inside the same
+    // conversation starts that subject's lesson instead of leaving an empty board.
+    autoStartedConversationsRef.current.add(`${conversation.id}:${activeSubject}`);
 
     const isFirstMessage = messages.length === 0;
 
