@@ -970,17 +970,33 @@ export function TeacherChat({
       curriculumLessons.find((lesson) => (lesson.content || '').trim()) ||
       curriculumLessons[0];
 
-    const base = currentActiveLesson
+    const legacyBase = currentActiveLesson
       ? {
           lessonId: currentActiveLesson.lesson_id,
           lessonTitle: currentActiveLesson.lesson_title,
         }
-      : publishedFirst
-        ? {
-            lessonId: publishedFirst.lessonId,
-            lessonTitle: publishedFirst.lessonTitle,
-          }
-        : null;
+      : null;
+
+    // A legacy lesson row can point at a ministry lesson that has no approved
+    // content yet. The lesson that already carries a prepared board wins, so the
+    // student opens on something the tutor can actually teach.
+    const legacyPublished = legacyBase
+      ? curriculumLessons.find(
+          (lesson) => lesson.lessonId === legacyBase.lessonId
+        )
+      : undefined;
+
+    const legacyHasContent = Boolean((legacyPublished?.content || '').trim());
+
+    const base =
+      legacyBase && legacyHasContent
+        ? legacyBase
+        : publishedFirst
+          ? {
+              lessonId: publishedFirst.lessonId,
+              lessonTitle: publishedFirst.lessonTitle,
+            }
+          : legacyBase;
 
     if (!base) return null;
 
