@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Pause, Play, RotateCcw } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
+import { studentAccountRequest } from '@/lib/studentAuth';
+import { verifyAdminSession } from '@/lib/adminCurriculumApi';
 import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
 
 type Stroke = BoardStroke;
@@ -124,6 +126,33 @@ export default function BoardLesson() {
     async function boot() {
       try {
         const entryToken = new URLSearchParams(window.location.search).get('t');
+
+        // Public trial lessons still use their one-time token. The internal
+        // board requires a verified student session or an authorized admin.
+        if (!entryToken) {
+          const { data: sessionData } = await supabase.auth.getSession();
+          const accessToken = sessionData.session?.access_token;
+          let authorized = false;
+
+          if (accessToken) {
+            try {
+              await verifyAdminSession(accessToken);
+              authorized = true;
+            } catch {
+              try {
+                const student = await studentAccountRequest('current');
+                authorized = Boolean(student?.id);
+              } catch {
+                authorized = false;
+              }
+            }
+          }
+
+          if (!authorized) {
+            window.location.replace('/?portal=1');
+            return;
+          }
+        }
 
         // The single-use link a student was sent: one open, then it is dead.
         if (entryToken) {
