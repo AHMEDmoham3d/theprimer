@@ -61,12 +61,15 @@ import {
 
   type LessonMasteryRow,
 
+  type CurriculumSubjectRow,
+
 } from '@/lib/db';
 
 import { askAITutor, type TutorLessonContext } from '@/lib/ai';
 
 import {
   fetchStudentSubjectLessons,
+  fetchMinistryCurriculumId,
   resolveStudentPlacement,
 } from '@/lib/studentCurriculum';
 
@@ -365,7 +368,36 @@ export function TeacherChat({
 
         }
 
-        const [progress, schedule, curriculumSubjects] =
+        // Subjects can live in two curricula: the one the student is
+        // registered on, and the ministry curriculum imported in bulk. The
+        // ministry row wins because it carries the imported units.
+        const loadSubjects = async (curriculumId?: string | null) => {
+
+          if (!curriculumId) return [] as CurriculumSubjectRow[];
+
+          try {
+
+            return await fetchCurriculumSubjects(
+
+              curriculumId,
+
+              placement.stage,
+
+              placement.gradeCode
+
+            );
+
+          } catch (error) {
+
+            console.error('TeacherChat curriculum subjects error:', error);
+
+            return [] as CurriculumSubjectRow[];
+
+          }
+
+        };
+
+        const [progress, schedule, ownSubjects, ministrySubjects] =
 
           await Promise.all([
 
@@ -373,19 +405,21 @@ export function TeacherChat({
 
             fetchStudentSchedule(activeStudentId),
 
-            fetchCurriculumSubjects(
+            loadSubjects(student.curriculum_id),
 
-              student.curriculum_id,
-
-              placement.stage,
-
-              placement.gradeCode
-
-            ),
+            fetchMinistryCurriculumId().then((id) => loadSubjects(id)),
 
           ]);
 
         if (cancelled) return;
+
+        const subjectMap = new Map<string, CurriculumSubjectRow>();
+
+        for (const row of ownSubjects) subjectMap.set(row.subject_key, row);
+
+        for (const row of ministrySubjects) subjectMap.set(row.subject_key, row);
+
+        const curriculumSubjects = Array.from(subjectMap.values());
 
         // Accept every valid active subject returned by the database.
 
