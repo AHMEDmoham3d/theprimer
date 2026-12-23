@@ -370,7 +370,16 @@ export function LiveBoard({
     // the words decide, not the position of the step in the lesson.
     const narration = String(step.narration || '') + ' ' + String(step.label || '');
     const all = figureForStep(step.figure, box);
-    return all.filter((shape) => partOf(shape) <= partForNarration(narration));
+
+    // The landscape follows the words: mountains when it talks about mountains,
+    // water when it talks about water. The other figures build up with the
+    // lesson instead, because their parts are not named in the sentence.
+    const revealed =
+      step.figure === 'landscape'
+        ? partForNarration(narration)
+        : Math.min(3, Math.floor((upto * 4) / Math.max(1, steps.length)));
+
+    return all.filter((shape) => partOf(shape) <= revealed);
   }, [layout.width, layout.height, layout.items, stepIndex, steps]);
 
   // The canvas grows when a figure is drawn below the writing, so nothing is
