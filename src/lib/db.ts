@@ -131,7 +131,7 @@ export interface CurriculumLessonRow {
 
 export interface WhatsAppTemplateRow {
   id: string;
-  trigger_type: string;
+  trigger_type?: string;
   recipient: 'student' | 'parent';
   template: string;
   enabled: boolean;
@@ -514,8 +514,8 @@ export async function fetchWhatsAppTemplates(): Promise<WhatsAppTemplateRow[]> {
   try {
     const { data, error } = await supabase
       .from('whatsapp_templates')
-      .select('*')
-      .order('trigger_type');
+      .select('id,recipient,template,enabled,variables,company_sending_number')
+      .order('recipient');
 
     if (error) {
       console.warn('fetchWhatsAppTemplates warning:', error.message);
