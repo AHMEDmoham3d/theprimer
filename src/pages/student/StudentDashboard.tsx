@@ -36,6 +36,7 @@ import { ParentCodeCard } from '@/components/ParentCodeCard';
 import type { StudentPageProps } from './types';
 import { fetchStudentExamData } from '@/lib/studentCurriculum';
 import { cn } from '@/lib/utils';
+import { supabase } from '@/lib/supabase';
 
 import {
   fetchStudentById,
@@ -55,6 +56,47 @@ import {
   type SubscriptionSettingsRow,
   type CurriculumSubjectRow,
 } from '@/lib/db';
+
+
+// A student row can carry an explicit stage and grade code, or only the Arabic
+// grade name. Neither is written back: this only decides which subjects to read.
+function resolvePlacement(student: {
+  stage?: string | null;
+  grade_code?: string | null;
+  grade?: string | null;
+}): { stage?: string; gradeCode?: string } {
+  if (student.stage && student.grade_code) {
+    return { stage: student.stage, gradeCode: student.grade_code };
+  }
+
+  const text = String(student.grade || '').replace(/\s+/g, ' ').trim();
+  const digits: Record<string, string> = {
+    'الأول': '1', 'الاول': '1', 'الثاني': '2', 'الثانى': '2', 'الثالث': '3',
+    'الرابع': '4', 'الخامس': '5', 'السادس': '6',
+  };
+
+  let stage = '';
+  if (/الابتدائي|ابتدائي/.test(text)) stage = 'primary';
+  else if (/الإعدادي|الاعدادي|إعدادي|اعدادي/.test(text)) stage = 'preparatory';
+  else if (/الثانوي|ثانوي/.test(text)) stage = 'secondary';
+
+  const word = Object.keys(digits).find(key => text.includes(`الصف ${key}`) || text.includes(` ${key} `));
+  const number = text.match(/الصف\s*(\d)/)?.[1] || (word ? digits[word] : '');
+
+  if (!stage || !number) return {};
+  return { stage, gradeCode: `${stage}_${number}` };
+}
+
+// The ministry curriculum is the one imported with source = 'ministry'.
+async function fetchMinistryCurriculumId(): Promise<string | null> {
+  const { data } = await supabase
+    .from('curricula')
+    .select('id')
+    .eq('source', 'ministry')
+    .limit(1)
+    .maybeSingle();
+  return (data?.id as string) || null;
+}
 
 export function StudentDashboard({
   studentId,
@@ -132,23 +174,37 @@ export function StudentDashboard({
           fetchSubscriptionSettings(),
         ]);
 
-        let subjects: CurriculumSubjectRow[] = [];
+        // Two curricula can hold this student's subjects: the one the student is
+        // registered on, and the ministry curriculum that is imported in bulk.
+        // Either one alone is enough; a failure in one must not empty the screen.
+        const placement = resolvePlacement(s);
 
-        // Subjects must belong to this student's exact curriculum, stage, and grade.
-        if (s.curriculum_id && s.stage && s.grade_code) {
+        const loadSubjects = async (curriculumId?: string | null) => {
+          if (!curriculumId) return [] as CurriculumSubjectRow[];
           try {
-            subjects = await fetchCurriculumSubjects(
-              s.curriculum_id,
-              s.stage,
-              s.grade_code
+            return await fetchCurriculumSubjects(
+              curriculumId,
+              placement.stage,
+              placement.gradeCode
             );
           } catch (error) {
-            console.error(
-              'StudentDashboard curriculum subjects error:',
-              error
-            );
+            console.error('StudentDashboard curriculum subjects error:', error);
+            return [] as CurriculumSubjectRow[];
           }
+        };
+
+        const [ownSubjects, ministrySubjects] = await Promise.all([
+          loadSubjects(s.curriculum_id),
+          loadSubjects(await fetchMinistryCurriculumId()),
+        ]);
+
+        const byKey = new Map<string, CurriculumSubjectRow>();
+        for (const subject of ownSubjects) byKey.set(subject.subject_key, subject);
+        for (const subject of ministrySubjects) {
+          // The ministry row wins: it is the one carrying the imported units.
+          byKey.set(subject.subject_key, subject);
         }
+        const subjects = Array.from(byKey.values());
 
         if (cancelled) return;
 
