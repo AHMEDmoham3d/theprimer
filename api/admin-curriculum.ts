@@ -415,6 +415,7 @@ async function askModelForToc(
   // are ever sent, never the body.
   const images = pageParts.slice(0, 3);
 
+  for (let attempt = 0; attempt < 3; attempt += 1) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TOC_ATTEMPT_MS);
 
@@ -448,6 +449,11 @@ async function askModelForToc(
     } | null;
 
     if (response.status === 429) {
+      // The account's per-minute token ceiling is tight; waiting beats failing.
+      if (attempt < 2) {
+        await sleep(attempt === 0 ? 12000 : 20000);
+        continue;
+      }
       const quotaError = new Error(json?.error?.message || 'HTTP 429') as Error & { quota?: boolean };
       quotaError.quota = true;
       throw quotaError;
@@ -470,12 +476,16 @@ async function askModelForToc(
     return { units: Array.isArray(parsed.units) ? parsed.units : [], model: TOC_MODEL };
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') {
+      if (attempt < 2) continue;
       throw new Error('موديل قراءة الفهرس خد وقت أطول من المسموح. جرّب تاني.');
     }
     throw error;
   } finally {
     clearTimeout(timer);
   }
+  }
+
+  throw new Error('موديل قراءة الفهرس مش متاح دلوقتي. جرّب بعد شوية.');
 }
 
 function cairoDayStartIso(): string {
