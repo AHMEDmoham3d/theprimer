@@ -120,11 +120,13 @@ function landscape(pen: Pen) {
   pen.part = 0;
   line(pen, [0.02, 0.74], [0.98, 0.74], '#334155', 4);
   peak(pen, 0.26, 0.30, 0.16);
+  label(pen, 0.26, 0.14, 'جبال', '#0f766e');
 
   pen.part = 1;
   peak(pen, 0.52, 0.18, 0.22);
   peak(pen, 0.76, 0.40, 0.14);
   line(pen, [0.47, 0.24], [0.57, 0.24], '#ffffff', 5);
+  label(pen, 0.76, 0.26, 'قمم', '#0f766e');
 
   pen.part = 2;
   push(pen, {
@@ -138,6 +140,7 @@ function landscape(pen: Pen) {
       `T ${at(pen, 0.84, 0.92).x} ${at(pen, 0.84, 0.92).y}`,
     ].join(' '),
   });
+  label(pen, 0.30, 0.98, 'نهر', '#0284c7');
   push(pen, {
     kind: 'circle',
     color: '#f59e0b',
@@ -148,14 +151,27 @@ function landscape(pen: Pen) {
     y1: at(pen, 0.10, 0.10).y,
     radius: Math.round(pen.box.w * 0.035),
   });
+  label(pen, 0.90, 0.02, 'شمس', '#b45309', 18);
 
   pen.part = 3;
   arrow(pen, [0.86, 0.20], [0.80, 0.34], '#ea580c');
   arrow(pen, [0.66, 0.60], [0.58, 0.50], '#0284c7');
-  label(pen, 0.26, 0.14, 'الجبال', '#0f766e');
-  label(pen, 0.50, 0.98, 'النهر', '#0284c7');
   label(pen, 0.10, 0.30, 'تعرية', '#ea580c');
-  label(pen, 0.90, 0.02, 'الشمس', '#b45309', 18);
+
+  pen.part = 4;
+  push(pen, {
+    kind: 'rect',
+    color: '#7c3aed',
+    fill: '#ede9fe',
+    fillOpacity: 0.9,
+    strokeWidth: 3,
+    x1: at(pen, 0.10, 0.52).x,
+    y1: at(pen, 0.52, 0.52).y,
+    x2: at(pen, 0.20, 0.74).x,
+    y2: at(pen, 0.74, 0.74).y,
+    radius: 4,
+  });
+  label(pen, 0.15, 0.46, 'نشاط الإنسان', '#7c3aed', 16);
 }
 
 function equation(pen: Pen) {
@@ -247,6 +263,20 @@ function diagram(pen: Pen) {
   label(pen, 0.5, 0.60, 'العلاقة بينهم', ink, 20);
 }
 
+// Which part of the drawing a sentence is about. The tutor draws the peaks
+// when it talks about mountains, the river when it talks about water, and the
+// human mark when it talks about people.
+function partForNarration(text: string): number {
+  const value = text.toLowerCase();
+
+  if (/إنسان|بشري|مدن|طرق|زراعة|بناء|population|human/.test(value)) return 4;
+  if (/تعرية|رياح|حرارة|تجوية|erosion|weather/.test(value)) return 3;
+  if (/نهر|مياه|ماء|مطر|river|water|rain/.test(value)) return 2;
+  if (/قمم|قمّة|جبال|جبل|مرتفع|mountain|peak|range/.test(value)) return 1;
+
+  return 0;
+}
+
 // The figure a step draws. An unknown or missing kind draws nothing.
 function figureForStep(kind: string | undefined, box: Box): ShapeInstruction[] {
   if (!kind) return [];
@@ -309,12 +339,12 @@ export function LiveBoard({
   // The board shows the writing of the moment, not the whole lesson: the last
   // few lines stay large and readable next to the figure, and the whole thing
   // fits the frame without panning.
-  const recent = useMemo(() => entries.slice(-7), [entries]);
+  const recent = useMemo(() => entries.slice(-3), [entries]);
 
   // The writing is laid out for the width of the frame with a short height, so
   // the canvas stays close to its content and the type stays large on screen.
   const layout = useMemo(
-    () => layoutBoard(recent, { w: viewSize.w, h: 260 }),
+    () => layoutBoard(recent, { w: viewSize.w, h: 190 }),
     [recent, viewSize.w]
   );
 
@@ -336,11 +366,11 @@ export function LiveBoard({
     };
 
     // The figure fills in as the lesson goes: each step adds the next pieces.
-    // Each step reveals the next part of the drawing, so the board tells the
-    // same story the narration does.
+    // The part of the drawing that belongs to what this step actually says:
+    // the words decide, not the position of the step in the lesson.
+    const narration = String(step.narration || '') + ' ' + String(step.label || '');
     const all = figureForStep(step.figure, box);
-    const revealed = Math.min(3, Math.floor((upto * 4) / Math.max(1, steps.length)));
-    return all.filter((shape) => partOf(shape) <= revealed);
+    return all.filter((shape) => partOf(shape) <= partForNarration(narration));
   }, [layout.width, layout.height, layout.items, stepIndex, steps]);
 
   // The canvas grows when a figure is drawn below the writing, so nothing is
