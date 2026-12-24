@@ -755,6 +755,7 @@ export default async function handler(
     bookId?: string;
     units?: unknown;
     pages?: unknown;
+    toc_replace?: boolean;
     pdf_base64?: unknown;
     images?: unknown;
     unitId?: string;
@@ -1302,6 +1303,27 @@ export default async function handler(
         .maybeSingle();
       if (bookError) throw new Error(bookError.message);
       if (!book) return sendError(res, 404, 'الكتاب مش موجود.');
+
+      // Correcting a table of contents that was saved with wrong page numbers:
+      // the insert below skips a lesson that already exists, so an explicit
+      // replace clears the book's empty lessons first. Lessons that already
+      // carry content are never touched.
+      if (body.toc_replace === true) {
+        const { data: bookUnits, error: unitsError } = await adminClient
+          .from('curriculum_units')
+          .select('id')
+          .eq('book_id', book.id);
+        if (unitsError) throw new Error(unitsError.message);
+        const unitIds = (bookUnits || []).map((row: { id: string }) => row.id);
+        if (unitIds.length) {
+          const { error: clearError } = await adminClient
+            .from('curriculum_lessons')
+            .delete()
+            .in('unit_id', unitIds)
+            .eq('content', '');
+          if (clearError) throw new Error(clearError.message);
+        }
+      }
 
       let savedUnits = 0;
       let savedLessons = 0;
