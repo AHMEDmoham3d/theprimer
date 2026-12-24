@@ -1255,6 +1255,14 @@ export function TeacherChat({
 
               onGestureReady: () => setAwaitingSoundStart(false),
 
+              // On the shared daily voice budget one answer is one request;
+
+              // the steps are cut out of that single recording. The paid plan
+
+              // sets VITE_TTS_NARRATION=steps and speaks each step instead.
+
+              singleRequest: import.meta.env.VITE_TTS_NARRATION !== 'steps',
+
             }
 
           );

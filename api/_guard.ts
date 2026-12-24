@@ -13,7 +13,11 @@ export function serverDb() {
 
 // Every paid endpoint must verify both the session and ownership. Never trust
 // a localStorage student id, a client-supplied name, or an anonymous JWT alone.
-export async function authorizeStudent(req: VercelRequest, kind: 'chat' | 'transcribe' | 'tts') {
+export async function authorizeStudent(
+  req: VercelRequest,
+  kind: 'chat' | 'transcribe' | 'tts',
+  options: { reserve?: boolean } = {}
+) {
   const db = serverDb();
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return { status: 401, error: 'سجّل دخولك الأول عشان تكمل.' } as const;
@@ -26,14 +30,66 @@ export async function authorizeStudent(req: VercelRequest, kind: 'chat' | 'trans
   if (studentError) throw new Error('Cannot verify student ownership');
   if (!student) return { status: 403, error: 'الحساب ده مش مرتبط بجلسة دخولك. استخدم كود الدخول من الإدارة.' } as const;
   if (student.content_access_enabled === false) return { status: 403, error: 'الوصول للمحتوى متوقف. تواصل مع الإدارة.' } as const;
+  // Speech is reserved where it is really spent, after the cache was checked:
+  // replaying a line that was spoken before must not cost a student a request.
+  if (options.reserve !== false) {
+    const allowed = await reserveStudentQuota(studentId, kind);
+    if (!allowed) return { status: 429, error: 'وصلت لحد الاستخدام اليومي. كمّل بكرة.' } as const;
+  }
+
+  return { status: 200, studentId: student.id as string, studentName: student.name as string } as const;
+}
+
+// The per-student allowance for one kind of call, counted by the day in Cairo.
+export async function reserveStudentQuota(studentId: string, kind: 'chat' | 'transcribe' | 'tts') {
+  const db = serverDb();
   const configured = Number(process.env.AI_DAILY_LIMIT || 30);
-  const limit = kind === 'chat' ? (Number.isInteger(configured) && configured > 0 ? configured : 30) : 60;
-  const { data: allowed, error: quotaError } = await db.rpc('stage0_reserve_ai_request', {
+  const speech = Number(process.env.TTS_STUDENT_DAILY_LIMIT || 60);
+  const limit = kind === 'chat'
+    ? (Number.isInteger(configured) && configured > 0 ? configured : 30)
+    : (Number.isInteger(speech) && speech > 0 ? speech : 60);
+  const { data, error } = await db.rpc('stage0_reserve_ai_request', {
     p_student_id: studentId, p_kind: kind, p_limit: limit,
   });
-  if (quotaError) throw new Error('Cannot reserve AI quota');
-  if (!allowed) return { status: 429, error: 'وصلت لحد الاستخدام اليومي. كمّل بكرة.' } as const;
-  return { status: 200, studentId: student.id as string, studentName: student.name as string } as const;
+  if (error) throw new Error('Cannot reserve AI quota');
+  return data === true;
+}
+
+// The project's own speech budget, shared by every student and every lesson.
+// A per-student limit is not a provider limit: without this, sixty students at
+// sixty lines each all land on a quota of ten. Missing or unreadable settings
+// fail closed — a quiet lesson is better than a spent account.
+export async function ttsReserve(): Promise<boolean> {
+  const configured = Number(process.env.TTS_DAILY_CAP || 10);
+  const cap = Number.isInteger(configured) && configured > 0 ? configured : 10;
+  const db = serverDb();
+  const { data, error } = await db.rpc('tts_reserve', { p_cap: cap });
+  if (error) throw new Error('Cannot reserve speech budget');
+  return data === true;
+}
+
+// One line is spoken once. Whoever claims it first calls the provider; everyone
+// else waits for that audio to land in the cache. A claim older than three
+// minutes is dead and is cleared, so a crashed call cannot hold a line forever.
+export async function ttsClaimInflight(id: string): Promise<boolean> {
+  const db = serverDb();
+  const stale = new Date(Date.now() - 180_000).toISOString();
+  await db.from('tts_inflight').delete().lt('started_at', stale);
+  const { data, error } = await db.from('tts_inflight').insert({ id }).select('id');
+  if (error) {
+    if ((error as { code?: string }).code === '23505') return false;
+    throw new Error(error.message);
+  }
+  return Array.isArray(data) && data.length > 0;
+}
+
+export async function ttsReleaseInflight(id: string) {
+  try {
+    const db = serverDb();
+    await db.from('tts_inflight').delete().eq('id', id);
+  } catch {
+    // A claim that outlives its call is cleared by the next claim.
+  }
 }
 
 // Published list prices for the chat model we actually call, per 1M tokens.
