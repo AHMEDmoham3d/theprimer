@@ -145,6 +145,16 @@ export default function BoardLesson() {
           });
           const payload = await response.json().catch(() => null);
 
+          // A lesson that is not written yet says so and stays shut: opening it
+          // never starts a voice, a generation or a fill.
+          if (payload?.preparing) {
+            if (!cancelled) {
+              setError(payload?.error || 'الدرس ده لسه بيتجهز.');
+              setPhase('error');
+            }
+            return;
+          }
+
           if (!response.ok) {
             window.location.replace(payload?.redirect || '/');
             return;
@@ -154,41 +164,12 @@ export default function BoardLesson() {
           // uses it, a different browser does not have it and is turned away.
           if (payload?.session) window.localStorage.setItem(`board:${entryToken}`, String(payload.session));
 
-          let lessonPayload = payload as Lesson;
-          const resumeKeyStored = payload?.session ? String(payload.session) : resumeKey;
-          let pending = Number(payload?.pending) || 0;
-          const total = Number(payload?.total) || 0;
-
-          // Lines this lesson was stored without are voiced now, a batch at a
-          // time, so the student hears the lesson instead of the gaps in it.
-          for (let round = 0; round < 8 && pending > 0 && resumeKeyStored && !cancelled; round += 1) {
-            setCaption(`بنجهّز الصوت… ${Math.max(0, total - pending)}/${total}`);
-
-            const more = await fetch('/api/board-lesson', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'fill', entry: entryToken, session: resumeKeyStored }),
-            });
-            const next = await more.json().catch(() => null);
-            if (!more.ok || !next) break;
-            pending = Number(next.pending) || 0;
-          }
-
-          if (pending === 0 && total > 0 && !cancelled) {
-            // The clips that just landed are read back with the same key: the
-            // board plays what the lesson now has, not what it had on open.
-            const again = await fetch('/api/board-lesson', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ entry: entryToken, session: resumeKeyStored }),
-            });
-            const refreshed = await again.json().catch(() => null);
-            if (again.ok && refreshed?.segments) lessonPayload = refreshed as Lesson;
-          }
-
+          // The lesson plays with the voice it was saved with. A line without
+          // audio still shows and draws, and nothing here asks for more: a
+          // student's open must not spend a speech request.
           if (!cancelled) {
             setCaption('');
-            setLesson(lessonPayload);
+            setLesson(payload as Lesson);
             setPhase('idle');
           }
           return;

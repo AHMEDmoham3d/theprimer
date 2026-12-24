@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-import { estimateCostUsd, recordUsage } from './_guard.js';
+import { estimateCostUsd, recordUsage, ttsClaimInflight, ttsReleaseInflight, ttsReserve } from './_guard.js';
 import { buildLessonExcerpt } from './_lessonSource.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
@@ -768,6 +768,18 @@ async function voiceSegments(
       break;
     }
 
+    // The day's speech budget is asked before the provider is called, and a
+    // spent budget stops the lesson here: the rest stays silent, never retried.
+    try {
+      if (!(await ttsReserve())) {
+        stopped = 'tts_budget';
+        break;
+      }
+    } catch {
+      stopped = 'tts_budget';
+      break;
+    }
+
     // A group of up to three unvoiced lines goes in one request.
     const group: number[] = [];
     for (let next = index; next < segments.length && group.length < VOICE_BATCH; next += 1) {
@@ -875,14 +887,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string };
 
-  // A lesson stored before a whole lesson could be voiced fills the rest the
-  // first time someone opens it: the opener holds the session key, and every
-  // line is cached, so the spend happens once for every student after that.
+  // What a lesson still needs, read and never spoken. Voicing belongs to the
+  // admin build: a student's open must cost no speech request, so this answers
+  // with the count and leaves the gaps silent instead of filling them.
   if (body.action === 'fill') {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
 
-    const speechKey = process.env.GEMINI_API_KEY;
     const entryToken = String(body.entry || '').trim();
     const sessionKey = String(body.session || '').trim();
 
@@ -897,26 +908,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const kept = mergeAudio(content.audio, cached);
     const missing = kept.filter(clip => !clip).length;
 
-    if (!speechKey || missing === 0) {
-      return res.status(200).json({
-        total: stored.length,
-        voiced: kept.length - missing,
-        pending: missing,
-        stopped: missing === 0 ? undefined : 'no_key',
-      });
-    }
-
-    const voiced = await voiceSegments(speechKey, stored, kept, 25_000, 4);
-    await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', row.id);
-
     return res.status(200).json({
       total: stored.length,
-      voiced: stored.length - voiced.pending,
-      pending: voiced.pending,
-      stopped: voiced.stopped || undefined,
-      tookMs: voiced.tookMs,
-      clips: voiced.clips,
-      batches: voiced.batches,
+      voiced: kept.length - missing,
+      pending: missing,
+      stopped: missing === 0 ? undefined : 'admin_only',
     });
   }
 
@@ -942,8 +938,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       session_key?: string;
     } | null;
 
-    if (!row || content?.kind !== 'board' || !content.segments) {
+    if (!row || content?.kind !== 'board') {
       return res.status(404).json({ error: 'اللينك مش موجود.', redirect: '/' });
+    }
+
+    // A lesson with no lines is a lesson that is not written yet: it says so and
+    // stays shut. Opening it must never start a voice, a generation or a fill.
+    if (!Array.isArray(content.segments) || content.segments.length === 0) {
+      return res.status(409).json({
+        error: 'الدرس ده لسه بيتجهز. جرّب تاني بعد شوية.',
+        preparing: true,
+      });
     }
 
     // An admin opening the link is reviewing, not attending: he sees the
@@ -1564,18 +1569,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!row || stored.length === 0) return sendError(res, 404, 'الدرس مش موجود.');
 
-    const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
-    const voiced = await voiceSegments(speechKey, stored, mergeAudio(content.audio, cached));
+    // One tab voices a lesson. A second tab waits for the first one's clips
+    // instead of speaking the same lines again.
+    const lockKey = `lesson:${lessonId}`;
+    let holdsLock = false;
+    try {
+      holdsLock = await ttsClaimInflight(lockKey);
+    } catch {
+      holdsLock = false;
+    }
+    if (!holdsLock) {
+      return res.status(409).json({
+        error: 'الدرس ده بيتكلم دلوقتي. استنى ثانية.',
+        busy: true,
+      });
+    }
 
-    await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', lessonId);
+    try {
+      const cached = await Promise.all(stored.map(segment => readCachedSpeech(segment.say)));
+      const voiced = await voiceSegments(speechKey, stored, mergeAudio(content.audio, cached));
 
-    return res.status(200).json({
-      lesson_id: lessonId,
-      total: stored.length,
-      voiced: stored.length - voiced.pending,
-      pending: voiced.pending,
-      stopped: voiced.stopped || undefined,
-    });
+      await db.from('trial_lessons').update({ content: { ...content, audio: voiced.audio } }).eq('id', lessonId);
+
+      return res.status(200).json({
+        lesson_id: lessonId,
+        total: stored.length,
+        voiced: stored.length - voiced.pending,
+        pending: voiced.pending,
+        stopped: voiced.stopped || undefined,
+      });
+    } finally {
+      await ttsReleaseInflight(lockKey);
+    }
   }
 
   if (body.action === 'finish') {
