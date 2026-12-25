@@ -999,15 +999,19 @@ export function TeacherChat({
 
     const legacyHasContent = Boolean((legacyPublished?.content || '').trim());
 
+    // A lesson the student picked from the tree is the lesson they asked for:
+    // it outranks both the legacy row and the automatic pick.
     const base =
-      legacyBase && legacyHasContent
-        ? legacyBase
-        : publishedFirst
-          ? {
-              lessonId: publishedFirst.lessonId,
-              lessonTitle: publishedFirst.lessonTitle,
-            }
-          : legacyBase;
+      picked
+        ? { lessonId: picked.lessonId, lessonTitle: picked.lessonTitle }
+        : legacyBase && legacyHasContent
+          ? legacyBase
+          : publishedFirst
+            ? {
+                lessonId: publishedFirst.lessonId,
+                lessonTitle: publishedFirst.lessonTitle,
+              }
+            : legacyBase;
 
     if (!base) return null;
 
