@@ -92,3 +92,26 @@ export function fixElision(text: string): string {
 export function languageNeedsElision(lang: string): boolean {
   return lang === 'fr' || lang === 'it';
 }
+
+// ---------------------------------------------------------------------------
+// A line that calls a correct form wrong
+//
+// The model sometimes writes "Erreur fréquente: l'école (incorrect)": it takes
+// the right elided form and labels it as the mistake. That teaches the student
+// the opposite of the truth, so any line that carries a mistake marker and a
+// correct elided form in the same breath is dropped from the board.
+// ---------------------------------------------------------------------------
+// A label, not any mention of a mistake: a line that begins with "Erreur" or
+// carries "(incorrect)" is calling the form beside it wrong. A line that says
+// "ما تكتبش l'article" is a prohibition and stays.
+const MISTAKE_LABEL = /^\s*(erreur|error|mistake|common mistake|خطأ|خطا|الغلط|غلط)\b|[(\[]\s*(incorrect|erreur|faux|wrong|غلط|خطأ)\s*[)\]]/i;
+const CORRECT_ELISION = /\bl['’]\s*[aeiouàâäéèêëîïôöûüùhA-ZÀ-Ü]/;
+
+export function lineTeachesCorrectAsWrong(line: string): boolean {
+  const text = String(line || '');
+  return MISTAKE_LABEL.test(text) && CORRECT_ELISION.test(text);
+}
+
+export function dropFalseErrorLines(lines: string[]): string[] {
+  return (lines || []).filter(line => !lineTeachesCorrectAsWrong(line));
+}

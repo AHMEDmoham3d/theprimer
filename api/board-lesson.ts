@@ -5,7 +5,7 @@ import { buildLessonExcerpt } from './_lessonSource.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
-import { TEACH_LANGUAGES, fixElision, languageNeedsElision, lessonBrief, teachLanguage } from './_teachBlocks.js';
+import { TEACH_LANGUAGES, dropFalseErrorLines, fixElision, languageNeedsElision, lessonBrief, teachLanguage } from './_teachBlocks.js';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
 // new provider spend. Audio is served from the same cache the tutor already
@@ -1013,7 +1013,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       'شكل الرد:',
       '- من ٥ لـ ٧ segments للجزء الواحد، وكل segment من ٥٠ لـ ٨٠ كلمة كلام حقيقي عن الدرس.',
       '- كل segment فيه بلوك على السبورة: notes لدرس مش رياضيات، أو math / mathline للرياضيات.',
-      '- سطور البلوك بنفس لغة المحتوى، وكل سطر معلومة من الدرس نفسه (تعريف، مثال، خطوة، غلطة شائعة) — مش كلام عام.',
+      '- سطور البلوك بنفس لغة المحتوى، وكل سطر معلومة من الدرس نفسه (تعريف، مثال، خطوة) — مش كلام عام.',
+      '- لو هتنبّه على غلط، اكتبه بصيغة المنع بس: «ما تكتبش le article» أو «الغلط: كتابة le قبل حرف متحرك». ممنوع تمامًا تسمية شكل صحيح بأنه غلط، وممنوع سطر فيه كلمة (incorrect/خطأ/غلط) وهو بيشاور على شكل مضبوط زي l\'école.',
       '- ممنوع segment من غير بلوك على السبورة، وممنوع رسم أشكال هندسية أو إحداثيات في درس مش رياضيات.',
       'رجّع JSON بالشكل ده بالظبط:',
       '{"title":"عنوان الجزء","parts":3,"segments":[{"say":"فقرة شرح كاملة","shapes":[{"kind":"notes","text":["سطر أول","سطر تاني"]}]}]}',
@@ -1081,6 +1082,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const model = String(data?.model || CHAT_MODEL);
       // Elision is corrected on the text that reaches the board, not left to
       // the model: "Le article défini" teaches the wrong article.
+      // A line that labels a correct form as the mistake teaches the opposite
+      // of the lesson: it is dropped before it ever reaches the board.
+      cleaned.forEach(segment => {
+        segment.shapes.forEach(shape => {
+          const block = shape as unknown as { kind?: string; text?: unknown };
+          if (block.kind === 'notes' && Array.isArray(block.text)) {
+            block.text = dropFalseErrorLines(block.text as string[]);
+          }
+        });
+      });
+
       if (languageNeedsElision(lang)) {
         cleaned.forEach(segment => {
           segment.say = fixElision(segment.say);
