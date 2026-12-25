@@ -2734,11 +2734,11 @@ export function TeacherChat({
 
             )}
 
-            {currentActiveLesson && (
+            {currentLessonContext && (
 
               <p className="text-xs text-neutral-400">
 
-                الدرس الحالي: {currentActiveLesson.lesson_title}
+                الدرس الحالي: {currentLessonContext.lessonTitle}
 
               </p>
 
