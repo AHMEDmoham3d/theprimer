@@ -197,7 +197,7 @@ export async function loadLessonSource(lessonId: string): Promise<LessonSource |
   const db = serverDb();
   const { data, error } = await db
     .from('curriculum_lessons')
-    .select('id,name_ar,name,content,source_text')
+    .select('id,name_ar,name,content,source_text,summary,key_points,focus_note')
     .eq('id', lessonId)
     .maybeSingle();
 
@@ -209,7 +209,17 @@ export async function loadLessonSource(lessonId: string): Promise<LessonSource |
   if (!data) return null;
 
   let sourceText = String(data.source_text || '').trim();
-  const content = String(data.content || '').trim();
+
+  // The details the school wrote are part of the lesson the tutor reads: a
+  // lesson whose explanation lives in those fields is not a lesson without
+  // content, and the chat tutor answers from them instead of from the title.
+  const details = [
+    String(data.summary || '').trim() ? `الدرس بيتكلم عن: ${String(data.summary).trim()}` : '',
+    String(data.key_points || '').trim() ? `النقط المهمة:\n${String(data.key_points).trim()}` : '',
+    String(data.focus_note || '').trim() ? `ركّز على ده لو صعب: ${String(data.focus_note).trim()}` : '',
+  ].filter(Boolean).join('\n\n');
+
+  const content = [String(data.content || '').trim(), details].filter(Boolean).join('\n\n');
 
   // One explanation, both doors. When the curriculum row has no text of its
   // own, the explanation already written for this lesson (the library row a

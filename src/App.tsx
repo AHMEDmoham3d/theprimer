@@ -27,6 +27,7 @@ import { LegalPage } from '@/pages/LegalPage';
 import { SubscribeRoute } from '@/pages/SubscribePage';
 import TrialSession from '@/pages/TrialSession';
 import BoardLesson from '@/pages/BoardLesson';
+import StudentLesson from '@/pages/student/StudentLesson';
 import BoardPreview from '@/dev/board-preview';
 import { AdminLogin } from '@/pages/admin/AdminLogin';
 import { TeacherLogin } from '@/pages/teacher/TeacherLogin';
@@ -36,6 +37,7 @@ import { AdminUsers } from '@/pages/admin/AdminUsers';
 import { AdminSchools } from '@/pages/admin/AdminSchools';
 import { AdminTeachers } from '@/pages/admin/AdminTeachers';
 import { AdminContent } from '@/pages/admin/AdminContent';
+import { AdminLessonBuilder } from '@/pages/admin/AdminLessonBuilder';
 import { AdminAnalytics } from '@/pages/admin/AdminAnalytics';
 import { AdminFinance } from '@/pages/admin/AdminFinance';
 import { AdminBilling } from '@/pages/admin/AdminBilling';
@@ -523,6 +525,9 @@ function renderPage(
       case 'content':
         return <AdminContent onNavigate={onNavigate} />;
 
+      case 'content-builder':
+        return <AdminLessonBuilder onNavigate={onNavigate} />;
+
       case 'exams':
         return <AdminExams onNavigate={onNavigate} />;
 
@@ -586,6 +591,8 @@ function App() {
   if (legalPath === '/privacy') return <LegalPage kind="privacy" />;
   if (legalPath === '/terms') return <LegalPage kind="terms" />;
   if (legalPath === '/subscribe') return <SubscribeRoute />;
+  // The student's lesson: one lesson with its details, or the list of them.
+  if (legalPath === '/lesson') return <StudentLesson />;
   return <MainApp />;
 }
 

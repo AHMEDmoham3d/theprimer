@@ -90,6 +90,10 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'subject_name_ar',
     'sort_order',
     'is_active',
+    // The language the subject is taught in, and whether the year is one book
+    // or two terms. Written by the curriculum builder.
+    'language',
+    'term_model',
   ],
 
   curriculum_units: [
@@ -107,6 +111,12 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'content',
     'source_text',
     'sort_order',
+    // What makes a lesson teachable: what it talks about, the points that must
+    // land, what to slow down on, and when those were written.
+    'summary',
+    'key_points',
+    'focus_note',
+    'details_updated_at',
   ],
 };
 
