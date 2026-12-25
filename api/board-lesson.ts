@@ -738,6 +738,7 @@ async function voiceSegments(
   stopped: string;
   tookMs: number;
   clips: { i: number; ms: number; status: number; wait: number; detail: string }[];
+  batches: { segments: number; mode: 'batch' | 'solo' | 'fallback'; ms: number; status: number; reason?: string }[];
 }> {
   const audio = [...cached];
   const started = Date.now();
