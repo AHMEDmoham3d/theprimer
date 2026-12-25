@@ -1583,7 +1583,7 @@ export function TeacherChat({
 
     }
 
-    if (conversationLoading || curriculumLessonsLoading || !conversation) {
+    if (conversationLoading || !conversation) {
 
       setStudentLoadError('محادثة المادة لسه بتتحمّل. استنى لحظة وجرب تاني.');
 
@@ -2543,8 +2543,6 @@ export function TeacherChat({
 
                 conversationLoading ||
 
-                curriculumLessonsLoading ||
-
                 typing
 
               }
@@ -2557,7 +2555,7 @@ export function TeacherChat({
 
               onClick={() => void send()}
 
-              disabled={!input.trim() || availableSubjects.length === 0 || conversationLoading || curriculumLessonsLoading || typing}
+              disabled={!input.trim() || availableSubjects.length === 0 || conversationLoading || typing}
 
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-neutral-800 text-white transition hover:bg-neutral-700 disabled:opacity-30"
 
