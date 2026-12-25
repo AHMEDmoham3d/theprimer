@@ -22,12 +22,14 @@ import {
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
 import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
+import { BulkSourceTextModal } from './BulkSourceTextModal';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
 
 export function AdminContent(_: AdminPageProps) {
   const [curricula, setCurricula] = useState<CurriculumRow[]>([]);
   const [contentTotals, setContentTotals] = useState({ subjects: 0, units: 0, lessons: 0 });
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [expandedCurriculum, setExpandedCurriculum] = useState<string | null>(null);
@@ -800,14 +802,23 @@ export function AdminContent(_: AdminPageProps) {
           إدارة المناهج والمحتوى
         </h2>
 
-        <button
-          disabled={busy}
-          onClick={() => void addCurriculum()}
-          className="btn-primary text-xs"
-        >
-          <Plus size={16} />
-          إضافة منهج
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setBulkOpen(true)}
+            className="rounded-lg border border-[#2f2f2f] px-3 py-2 text-xs text-white hover:border-emerald-500/40"
+          >
+            استيراد نصوص الدروس (CSV)
+          </button>
+
+          <button
+            disabled={busy}
+            onClick={() => void addCurriculum()}
+            className="btn-primary text-xs"
+          >
+            <Plus size={16} />
+            إضافة منهج
+          </button>
+        </div>
       </div>
 
       <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
@@ -1451,6 +1462,12 @@ export function AdminContent(_: AdminPageProps) {
             </div>
           </div>
         </div>
+      )}
+      {bulkOpen && (
+        <BulkSourceTextModal
+          onClose={() => setBulkOpen(false)}
+          onSaved={(message) => setNotice({ kind: 'success', text: message })}
+        />
       )}
       {lessonModal && (
         <LessonEditorModal

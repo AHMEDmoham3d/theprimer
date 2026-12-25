@@ -171,7 +171,17 @@ export async function fetchStudentCurriculum(
 // through. Generated text that is still waiting for review says so in its own
 // record; the student sees the lesson as not ready instead of reading a draft
 // nobody has checked.
-export function teachableContent(content: unknown): string {
+// A lesson is teachable when it carries text a person put there. The book text
+// a school pastes is that text, so a lesson with a source text is ready even
+// before anything is written into its content column.
+export function teachableContent(content: unknown, sourceText?: unknown): string {
+  const book = String(sourceText ?? '').trim();
+  const text = String(content ?? '').trim();
+  if (!text && book) return JSON.stringify({ status: 'approved', source: 'book-text' });
+  return teachableContentOnly(content);
+}
+
+function teachableContentOnly(content: unknown): string {
   const text = String(content ?? '').trim();
   if (!text.startsWith('{')) return text;
   try {
@@ -224,7 +234,7 @@ export async function fetchStudentSubjectOutline(
         // not ready: the text stays in the row, the student does not read it.
         lessons: lessons.map((lesson) => ({
           ...lesson,
-          content: teachableContent(lesson.content),
+          content: teachableContent(lesson.content, lesson.source_text),
         })),
       };
     })
