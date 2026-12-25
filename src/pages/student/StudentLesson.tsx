@@ -31,6 +31,7 @@ type Prepared = {
   pending: number;
   total: number;
   part: number;
+  total_parts?: number | null;
 };
 
 type LessonContext = {
@@ -474,7 +475,23 @@ export default function StudentLesson() {
                 )}
 
                 {prepared && (
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <div className="mt-4 rounded-xl border border-neutral-200 bg-white px-3 py-2">
+                    <p className="text-[12px] font-medium text-neutral-800">
+                      الدرس بيتقسم أجزاء — إنت في الجزء {prepared.part}
+                      {prepared.total_parts && prepared.total_parts > 1
+                        ? ` من ${prepared.total_parts}`
+                        : ''}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-5 text-neutral-500">
+                      {prepared.total_parts && prepared.part >= prepared.total_parts
+                        ? 'ده آخر جزء في الدرس.'
+                        : 'فيه باقي بعد الجزء ده — دوس «كمّل الدرس» عشان تخلصه كله.'}
+                    </p>
+                  </div>
+                )}
+
+                {prepared && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
                     {phase === 'playing' ? (
                       <button onClick={stop} className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white">
                         <Pause className="h-4 w-4" /> وقّف
@@ -491,12 +508,16 @@ export default function StudentLesson() {
                         onClick={() => void prepare(prepared.part + 1)}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-800"
                       >
-                        <Sparkles className="h-4 w-4" /> الجزء اللي بعده
+                        <Sparkles className="h-4 w-4" />
+                        {prepared.total_parts && prepared.part >= prepared.total_parts
+                          ? 'أعد الجزء الأخير'
+                          : `كمّل الدرس — الجزء ${prepared.part + 1}`}
                       </button>
                     )}
 
                     <span className="text-[11px] text-neutral-500">
                       {prepared.segments.length} جملة · صوت {prepared.voice} · جزء {prepared.part}
+                      {prepared.total_parts ? ` من ${prepared.total_parts}` : ''}
                     </span>
                   </div>
                 )}

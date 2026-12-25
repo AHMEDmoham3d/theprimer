@@ -802,6 +802,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         total: storedSegments.length,
         pending,
         part: partIndex,
+        total_parts: Number(storedContent.total_parts) || null,
         language: lang,
         prepared: true,
       });
@@ -845,7 +846,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       '- سطور البلوك بنفس لغة المحتوى، وكل سطر معلومة من الدرس نفسه (تعريف، مثال، خطوة، غلطة شائعة) — مش كلام عام.',
       '- ممنوع segment من غير بلوك على السبورة، وممنوع رسم أشكال هندسية أو إحداثيات في درس مش رياضيات.',
       'رجّع JSON بالشكل ده بالظبط:',
-      '{"title":"عنوان الجزء","segments":[{"say":"فقرة شرح كاملة","shapes":[{"kind":"notes","text":["سطر أول","سطر تاني"]}]}]}',
+      '{"title":"عنوان الجزء","parts":3,"segments":[{"say":"فقرة شرح كاملة","shapes":[{"kind":"notes","text":["سطر أول","سطر تاني"]}]}]}',
+      'و"parts" = عدد أجزاء الدرس الكاملة اللي محتاجها الدرس ده (من ٢ لـ ٤). الطالب لازم يعرف إن فيه باقي.',
       'مثال بلوك notes: {"kind":"notes","text":["Le article défini: le, la, les","le + nom masculin"]}',
       'مثال بلوك رياضيات: {"kind":"math","nodes":[{"t":"text","v":"2x"},{"t":"op","v":"+"},{"t":"text","v":"5"},{"t":"op","v":"="},{"t":"text","v":"13"}]}',
     ].join('\n');
@@ -883,8 +885,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '')) as {
         title?: string;
+        parts?: unknown;
         segments?: unknown;
       };
+      const totalParts = Math.min(Math.max(Math.round(Number(parsed.parts) || 0), 0), 6) || null;
       const cleaned = applyBoardHygiene(layoutMathFlow(layoutTriangleFurniture(cleanSegments(parsed.segments))));
       const spokenChars = cleaned.reduce((total, segment) => total + segment.say.length, 0);
       const withBoard = cleaned.filter(segment => segment.shapes.length > 0).length;
@@ -937,6 +941,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           voice: VOICE,
           language: lang,
           part: partIndex,
+          total_parts: totalParts,
           lesson_id: lessonId,
         },
         // A prepared part is not a link: nothing opens it as one, it is read
@@ -977,6 +982,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         total: cleaned.length,
         pending,
         part: partIndex,
+        total_parts: totalParts,
         language: lang,
         model,
       });
