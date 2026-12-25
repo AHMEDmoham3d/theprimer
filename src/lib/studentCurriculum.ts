@@ -26,6 +26,13 @@ export interface StudentSubjectLesson {
   lesson: CurriculumLessonRow;
 }
 
+// One unit and every lesson under it, including a unit with no lessons at all:
+// the student sees the whole curriculum, not only the parts that are written.
+export interface StudentSubjectUnit {
+  unit: CurriculumUnitRow;
+  lessons: CurriculumLessonRow[];
+}
+
 export interface StudentExamData extends StudentCurriculumData {
   lessons: Array<{
     lesson: CurriculumLessonRow;
@@ -158,6 +165,49 @@ export async function fetchStudentCurriculum(
 /**
  * Loads the actual curriculum lessons for one student and subject.
  */
+// The subject's units and lessons, in curriculum order. A unit with nothing
+// under it is still returned, so an empty shelf shows as an empty shelf.
+export async function fetchStudentSubjectOutline(
+  studentId: string,
+  subjectKey: string
+): Promise<StudentSubjectUnit[]> {
+  const normalizedStudentId = studentId.trim();
+  const normalizedSubjectKey = subjectKey.trim();
+
+  if (!normalizedStudentId || !normalizedSubjectKey) return [];
+
+  const curriculumData = await fetchStudentCurriculum(normalizedStudentId);
+  if (!curriculumData) return [];
+
+  const { student, subjects } = curriculumData;
+  if (!student.curriculum_id) return [];
+
+  const selectedSubject = subjects.find(
+    (subject) =>
+      subject.subject_key.toLowerCase() === normalizedSubjectKey.toLowerCase()
+  );
+  if (!selectedSubject) return [];
+
+  const publicationSettings = await fetchCurriculumPublicationSettings();
+  const currentTerm = publicationSettings.current_term;
+  const fullYear = isFullYearThirdSecondary(student);
+
+  const units = await fetchUnits(selectedSubject.id);
+  const publishedUnits = units.filter((unit) => {
+    if (fullYear) return unit.term === 'full_year';
+    return unit.term === currentTerm || unit.term === 'full_year';
+  });
+
+  const outline = await Promise.all(
+    publishedUnits.map(async (unit) => ({
+      unit,
+      lessons: await fetchLessons(unit.id),
+    }))
+  );
+
+  return outline.sort((a, b) => a.unit.sort_order - b.unit.sort_order);
+}
+
 export async function fetchStudentSubjectLessons(
   studentId: string,
   subjectKey: string

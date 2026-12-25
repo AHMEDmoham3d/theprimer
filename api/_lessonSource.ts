@@ -164,6 +164,23 @@ export type LessonSource = {
 
 // The lesson library stores what was actually said: a lesson plan's sections or
 // a board lesson's spoken segments. Flatten either into the text the tutor reads.
+// The explanation a lesson carries in its own content column: plain text, or a
+// JSON record with the written body inside it.
+function generatedLessonText(content: string): string {
+  const text = content.trim();
+  if (!text.startsWith('{') && !text.startsWith('[')) return text;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    for (const key of ['body', 'text', 'explanation', 'summary']) {
+      const value = String(parsed?.[key] ?? '').trim();
+      if (value) return value;
+    }
+    return libraryText(parsed);
+  } catch {
+    return text;
+  }
+}
+
 function libraryText(content: unknown): string {
   const c = (content || {}) as Record<string, unknown>;
   const parts: string[] = [];
@@ -210,6 +227,12 @@ export async function loadLessonSource(lessonId: string): Promise<LessonSource |
 
   let sourceText = String(data.source_text || '').trim();
   const content = String(data.content || '').trim();
+
+  // A lesson whose explanation was written from its own name carries that
+  // explanation as content; the tutor reads it exactly like a book text.
+  if (!sourceText && content) {
+    sourceText = generatedLessonText(content);
+  }
 
   // One explanation, both doors. When the curriculum row has no text of its
   // own, the explanation already written for this lesson (the library row a

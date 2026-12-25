@@ -1031,8 +1031,11 @@ export function AdminContent(_: AdminPageProps) {
                           لم تتم إضافة صفوف لهذا المنهج بعد.
                         </p>
                       ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {grades[curr.id].map(g => (
+                        (() => {
+                          // A grade row with no subject under it is a grade that has
+                          // not started. It is kept, and folded away, instead of
+                          // colouring the page with empty shelves.
+                          const gradeChips = (g: CurriculumGradeRow) => (
                             <span
                               key={g.id}
                               className="inline-flex items-center gap-2 rounded-md bg-neutral-800 px-2 py-1 text-[11px] text-neutral-300"
@@ -1055,8 +1058,38 @@ export function AdminContent(_: AdminPageProps) {
                                 <Trash2 size={11} />
                               </button>
                             </span>
-                          ))}
-                        </div>
+                          );
+
+                          const allGrades = grades[curr.id];
+                          const started = allGrades.filter(g =>
+                            (subjects[curr.id] ?? []).some(
+                              subject => subject.grade === g.grade_code
+                            )
+                          );
+                          const notStarted = allGrades.filter(
+                            g => !started.some(item => item.id === g.id)
+                          );
+
+                          return (
+                            <>
+                              <div className="flex flex-wrap gap-2">
+                                {started.map(gradeChips)}
+                              </div>
+
+                              {notStarted.length > 0 && (
+                                <details className="mt-2 rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-2">
+                                  <summary className="cursor-pointer text-[11px] text-neutral-500">
+                                    لم يبدأ — {notStarted.length} صف من غير مواد
+                                  </summary>
+
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    {notStarted.map(gradeChips)}
+                                  </div>
+                                </details>
+                              )}
+                            </>
+                          );
+                        })()
                       )}
                     </div>
 
@@ -1242,17 +1275,23 @@ export function AdminContent(_: AdminPageProps) {
                                               // The admin sees the same state the student
                                               // meets: approved, still a draft, waiting for
                                               // review, or not prepared at all yet.
+                                              // A lesson can carry a written body that is
+                                              // not a status record at all. Reading
+                                              // that as a draft told the admin a
+                                              // finished lesson was unfinished.
+                                              const raw = String(
+                                                (lesson as { content?: string }).content || ''
+                                              ).trim();
                                               let status = '';
-                                              try {
-                                                const raw = (lesson as { content?: string }).content;
-                                                status = raw
-                                                  ? String(
-                                                      (JSON.parse(raw) as { status?: string })
-                                                        .status || 'draft'
-                                                    )
-                                                  : '';
-                                              } catch {
-                                                status = 'draft';
+                                              if (raw) {
+                                                try {
+                                                  status = String(
+                                                    (JSON.parse(raw) as { status?: string })
+                                                      .status || 'plain'
+                                                  );
+                                                } catch {
+                                                  status = 'plain';
+                                                }
                                               }
                                               const label =
                                                 status === 'approved'
@@ -1263,7 +1302,9 @@ export function AdminContent(_: AdminPageProps) {
                                                       ? 'مرفوض'
                                                       : status === 'draft'
                                                         ? 'مسودة'
-                                                        : 'لسه بيتجهز';
+                                                        : status === 'plain'
+                                                          ? 'فيه محتوى'
+                                                          : 'لسه مش متاح';
                                               const tone =
                                                 status === 'approved'
                                                   ? 'border-green-500/30 bg-green-500/10 text-green-300'

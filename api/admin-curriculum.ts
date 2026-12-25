@@ -34,6 +34,7 @@ type Action =
   | 'summer_set_status'
   | 'subscription_requests_list'
   | 'subscription_request_decide'
+  | 'generate_lesson_content'
   | 'toc_preview'
   | 'toc_extract'
   | 'toc_save'
@@ -761,6 +762,9 @@ export default async function handler(
     lessonId?: string;
     draft?: unknown;
     decision?: string;
+    grade_code?: string;
+    subject_key?: string;
+    limit?: number;
   };
 
   if (body.action === 'verify') {
@@ -785,6 +789,191 @@ export default async function handler(
   );
 
   try {
+
+    // ==========================================
+    // LESSON CONTENT — written from the lesson's own name
+    // ==========================================
+    //
+    // A ministry lesson exists as a name, a unit and a page. Its explanation is
+    // written here in small batches, stored on the lesson, and checked before
+    // the batch reports success. Nothing is generated when a student opens a
+    // lesson: the catalog is filled by an explicit run.
+    if (body.action === 'generate_lesson_content') {
+      const groqKey = process.env.GROQ_API_KEY;
+      if (!groqKey) return sendError(res, 500, 'مفتاح التوليد مش متظبط.');
+
+      const gradeCode = String(body.grade_code || '').trim();
+      const subjectKey = String(body.subject_key || '').trim();
+      const limit = Math.min(Math.max(Number(body.limit) || 3, 1), 5);
+
+      if (!gradeCode) return sendError(res, 400, 'اختار الصف الأول.');
+
+      const { data: curriculum } = await adminClient
+        .from('curricula')
+        .select('id')
+        .eq('source', 'ministry')
+        .limit(1)
+        .maybeSingle();
+
+      if (!curriculum?.id) return sendError(res, 500, 'منهج الوزارة مش موجود.');
+
+      let subjectQuery = adminClient
+        .from('curriculum_grade_subjects')
+        .select('id,subject_key,subject_name_ar,grade,stage')
+        .eq('curriculum_id', curriculum.id)
+        .eq('grade', gradeCode);
+
+      if (subjectKey) subjectQuery = subjectQuery.eq('subject_key', subjectKey);
+
+      const { data: subjects } = await subjectQuery;
+      const subjectRows = (subjects || []) as Array<{
+        id: string; subject_key: string; subject_name_ar: string; grade: string; stage: string;
+      }>;
+
+      if (subjectRows.length === 0) {
+        return sendError(res, 404, 'مفيش مواد للصف ده في منهج الوزارة.');
+      }
+
+      const { data: units } = await adminClient
+        .from('curriculum_units')
+        .select('id,name_ar,term,subject_id,sort_order')
+        .in('subject_id', subjectRows.map(row => row.id))
+        .order('sort_order');
+
+      const unitRows = (units || []) as Array<{
+        id: string; name_ar: string; term: string; subject_id: string; sort_order: number;
+      }>;
+
+      if (unitRows.length === 0) {
+        return sendError(res, 404, 'مفيش وحدات للصف ده.');
+      }
+
+      const { data: lessons } = await adminClient
+        .from('curriculum_lessons')
+        .select('id,name_ar,name,source_page,unit_id,content,sort_order')
+        .in('unit_id', unitRows.map(unit => unit.id))
+        .order('sort_order');
+
+      const lessonRows = (lessons || []) as Array<{
+        id: string; name_ar: string; name: string; source_page: number | null;
+        unit_id: string; content: string; sort_order: number;
+      }>;
+
+      const pending = lessonRows
+        .filter(lesson => !String(lesson.content || '').trim())
+        .slice(0, limit);
+
+      if (pending.length === 0) {
+        return res.status(200).json({
+          generated: [],
+          failed: [],
+          remaining: 0,
+          message: 'كل دروس الصف ده ليها شرح.',
+        });
+      }
+
+      const unitById = new Map(unitRows.map(unit => [unit.id, unit]));
+      const subjectById = new Map(subjectRows.map(row => [row.id, row]));
+      const gradeName = String((subjectRows[0] as { grade?: string }).grade || gradeCode);
+
+      const generated: Array<{ id: string; name: string; chars: number }> = [];
+      const failed: Array<{ id: string; name: string; reason: string }> = [];
+
+      for (const lesson of pending) {
+        const unit = unitById.get(lesson.unit_id);
+        const subject = unit ? subjectById.get(unit.subject_id) : undefined;
+        const title = lesson.name_ar || lesson.name || '';
+
+        const prompt = [
+          'انت مدرّس مصري بيكتب شرح درس لمنهج وزارة التربية والتعليم.',
+          `الصف: ${gradeName}`,
+          `المادة: ${subject?.subject_name_ar || ''}`,
+          `الوحدة: ${unit?.name_ar || ''}`,
+          `الدرس: ${title}`,
+          lesson.source_page ? `صفحة الدرس في الكتاب: ${lesson.source_page}` : '',
+          '',
+          'اكتب شرح الدرس بالعامية المصرية البسيطة، من ٣٥٠ لـ ٤٥٠ كلمة، فقرات متصلة من غير عناوين ولا نقاط ولا ماركداون.',
+          'ابدأ بتعريف الفكرة الأساسية، بعدها مثال محلول، وبعدها أهم غلطة بيقع فيها الطالب.',
+          'لو الدرس رياضيات اكتب الخطوات بالأرقام العربي (٠١٢٣٤٥٦٧٨٩) وبالرموز العادية.',
+          'ماتألّفش معلومات مش في المنهج، ومتذكرش إن ده شرح من اسم الدرس.',
+          'ماتكتبش أي مقدمة عن نفسك ولا عن الشرح — ابدأ في المضمون مباشرة.',
+        ].filter(Boolean).join('\n');
+
+        try {
+          const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+            body: JSON.stringify({
+              model: 'openai/gpt-oss-120b',
+              temperature: 0.4,
+              max_tokens: 900,
+              messages: [{ role: 'user', content: prompt }],
+            }),
+          });
+
+          if (response.status === 429) {
+            failed.push({ id: lesson.id, name: title, reason: 'الموديل مش راضي يرد دلوقتي (429) — وقفنا.' });
+            break;
+          }
+
+          const payload = (await response.json().catch(() => null)) as {
+            choices?: { message?: { content?: string } }[];
+            error?: { message?: string };
+          } | null;
+
+          const body_ = String(payload?.choices?.[0]?.message?.content || '').trim();
+
+          if (!response.ok || body_.length < 200) {
+            failed.push({ id: lesson.id, name: title, reason: payload?.error?.message || `رد قصير (${body_.length} حرف)` });
+            continue;
+          }
+
+          const record = JSON.stringify({
+            status: 'draft',
+            body: body_,
+            model: 'openai/gpt-oss-120b',
+            source: 'lesson-name',
+            generated_at: new Date().toISOString(),
+          });
+
+          const { error: writeError } = await adminClient
+            .from('curriculum_lessons')
+            .update({ content: record, updated_at: new Date().toISOString() })
+            .eq('id', lesson.id);
+
+          if (writeError) {
+            failed.push({ id: lesson.id, name: title, reason: writeError.message });
+            continue;
+          }
+
+          // Read it back: a batch only counts what is really stored.
+          const { data: check } = await adminClient
+            .from('curriculum_lessons')
+            .select('content')
+            .eq('id', lesson.id)
+            .maybeSingle();
+
+          const stored = String(check?.content || '');
+          if (!stored.includes(body_.slice(0, 80))) {
+            failed.push({ id: lesson.id, name: title, reason: 'المحتوى ما اتخزنش زي ما اتكتب.' });
+            continue;
+          }
+
+          generated.push({ id: lesson.id, name: title, chars: body_.length });
+        } catch (error) {
+          failed.push({ id: lesson.id, name: title, reason: error instanceof Error ? error.message : 'unknown' });
+        }
+      }
+
+      const remaining = lessonRows.filter(lesson => !String(lesson.content || '').trim()).length - generated.length;
+
+      return res.status(200).json({
+        generated,
+        failed,
+        remaining: Math.max(remaining, 0),
+        grade_code: gradeCode,
+      });
+    }
 
     // ==========================================
     // MINISTRY TOC

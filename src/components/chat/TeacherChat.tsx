@@ -70,9 +70,10 @@ import {
 import { askAITutor, type TutorLessonContext } from '@/lib/ai';
 
 import {
-  fetchStudentSubjectLessons,
+  fetchStudentSubjectOutline,
   fetchMinistryCurriculumId,
   resolveStudentPlacement,
+  type StudentSubjectUnit,
 } from '@/lib/studentCurriculum';
 
 import { playTutorAudio, stopTutorAudio } from '@/lib/tts';
@@ -216,6 +217,8 @@ export function TeacherChat({
   const [availableSubjects, setAvailableSubjects] = useState<Subject[]>([]);
 
   const [curriculumLessons, setCurriculumLessons] = useState<TutorLessonContext[]>([]);
+  const [curriculumOutline, setCurriculumOutline] = useState<StudentSubjectUnit[]>([]);
+  const [pickedLessonId, setPickedLessonId] = useState('');
 
   const [curriculumLessonsLoading, setCurriculumLessonsLoading] = useState(false);
 
@@ -758,6 +761,10 @@ export function TeacherChat({
 
     setCurriculumLessons([]);
 
+    setCurriculumOutline([]);
+
+    setPickedLessonId('');
+
     if (
 
       !activeStudentId ||
@@ -784,7 +791,7 @@ export function TeacherChat({
 
       try {
 
-        const result = await fetchStudentSubjectLessons(
+        const result = await fetchStudentSubjectOutline(
 
           activeStudentId,
 
@@ -794,43 +801,40 @@ export function TeacherChat({
 
         if (cancelled) return;
 
-        // The loader returns lesson records containing their parent unit.
+        // The outline carries every unit the student's term publishes, and the
+        // lessons under each one. A unit with nothing in it is kept, so an empty
+        // shelf shows as an empty shelf instead of disappearing.
+        const outline: StudentSubjectUnit[] = Array.isArray(result) ? result : [];
 
-        // Accept a single record or an array to keep this integration tolerant
+        if (!cancelled) setCurriculumOutline(outline);
 
-        // of the helper's return shape without inventing lesson data.
+        const mappedLessons: TutorLessonContext[] = outline
 
-        const rows = Array.isArray(result)
+          .flatMap((group) =>
 
-          ? result
+            (group.lessons || []).map((lesson) => ({
 
-          : result
+              lessonId: lesson.id,
 
-            ? [result]
+              lessonTitle:
 
-            : [];
+                lesson.name_ar || lesson.name || 'درس بدون اسم',
 
-        const mappedLessons: TutorLessonContext[] = rows
+              unitTitle:
 
-          .filter((item) => item?.lesson && item?.unit)
+                group.unit.name_ar || group.unit.name || 'وحدة بدون اسم',
 
-          .map((item) => ({
+              unitId: group.unit.id,
 
-            lessonId: item.lesson.id,
+              unitOrder: group.unit.sort_order || 0,
 
-            lessonTitle:
+              content: lesson.content || '',
 
-              item.lesson.name_ar || item.lesson.name || 'درس بدون اسم',
+              order: lesson.sort_order || 0,
 
-            unitTitle:
+            }))
 
-              item.unit.name_ar || item.unit.name || 'وحدة بدون اسم',
-
-            content: item.lesson.content || '',
-
-            order: item.lesson.sort_order || 0,
-
-          }));
+          );
 
         setCurriculumLessons(mappedLessons);
 
@@ -963,7 +967,14 @@ export function TeacherChat({
     // prepared board stored on the lesson was never found.
     // A lesson that already carries a prepared board is the one the tutor can
     // open with no model call at all, so it wins over any other lesson.
+    // A lesson the student picked from the curriculum tree wins over the
+    // automatic pick: the tree is the only place a student can choose.
+    const picked = pickedLessonId
+      ? curriculumLessons.find((lesson) => lesson.lessonId === pickedLessonId)
+      : undefined;
+
     const publishedFirst =
+      picked ||
       curriculumLessons.find((lesson) =>
         (lesson.content || '').includes('"board"')
       ) ||
@@ -1012,7 +1023,7 @@ export function TeacherChat({
       // student is told that plainly instead of being dropped on an empty board.
       hasContent: Boolean((published?.content || '').trim()),
     };
-  }, [currentActiveLesson, curriculumLessons]);
+  }, [currentActiveLesson, curriculumLessons, pickedLessonId]);
 
   // Use database names for dynamic subjects and existing metadata for known ones.
 
@@ -2075,8 +2086,8 @@ export function TeacherChat({
             role="status"
             className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs leading-relaxed text-amber-300"
           >
-            الدرس ده لسه بيتجهز — «{currentLessonContext.lessonTitle}» هيتفتح لك أول ما محتواه
-            يخلص. تقدر تذاكر أي درس تاني من قائمة الدروس دلوقتي.
+            الشرح لسه مش متاح لدرس «{currentLessonContext.lessonTitle}». تقدر تفتح أي درس
+            مكتوب جنبه «متاح» من قائمة المنهج. 
           </div>
         )}
 
@@ -2609,6 +2620,95 @@ export function TeacherChat({
               {studentCurriculum}
 
             </p>
+
+            {/* The whole subject, unit by unit: a shelf with nothing on it is
+                still a shelf, and every lesson says honestly whether it can be
+                taught yet. */}
+            <div className="space-y-3 pt-1">
+
+              {curriculumOutline.length === 0 && !curriculumLessonsLoading && (
+
+                <p className="text-xs text-neutral-500">
+
+                  المادة دي لسه من غير وحدات.
+
+                </p>
+
+              )}
+
+              {curriculumOutline.map((group) => (
+
+                <div key={group.unit.id} className="space-y-1">
+
+                  <p className="text-[11px] font-bold text-neutral-300">
+
+                    {group.unit.name_ar || group.unit.name || 'وحدة بدون اسم'}
+
+                  </p>
+
+                  {(group.lessons || []).length === 0 ? (
+
+                    <p className="pr-2 text-[11px] text-neutral-600">
+
+                      مفيش دروس في الوحدة دي.
+
+                    </p>
+
+                  ) : (
+
+                    (group.lessons || []).map((lesson) => {
+
+                      const ready = Boolean((lesson.content || '').trim());
+
+                      const active = pickedLessonId
+
+                        ? pickedLessonId === lesson.id
+
+                        : currentLessonContext?.lessonId === lesson.id;
+
+                      return (
+
+                        <button
+
+                          key={lesson.id}
+
+                          type="button"
+
+                          onClick={() => setPickedLessonId(lesson.id)}
+
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-right text-[11px] ${active ? 'bg-emerald-500/10 text-emerald-300' : 'text-neutral-400 hover:bg-[#171717]'}`}
+
+                        >
+
+                          <span className="truncate">
+
+                            {lesson.name_ar || lesson.name || 'درس بدون اسم'}
+
+                          </span>
+
+                          <span
+
+                            className={`shrink-0 rounded border px-1 py-0.5 text-[9px] ${ready ? 'border-emerald-500/30 text-emerald-300' : 'border-neutral-600/40 text-neutral-500'}`}
+
+                          >
+
+                            {ready ? 'متاح' : 'لسه مش متاح'}
+
+                          </span>
+
+                        </button>
+
+                      );
+
+                    })
+
+                  )}
+
+                </div>
+
+              ))}
+
+            </div>
 
             {studentStage && (
 
