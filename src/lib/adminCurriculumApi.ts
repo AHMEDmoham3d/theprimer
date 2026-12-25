@@ -28,7 +28,8 @@ type Action =
   | 'summer_generate'
   | 'summer_set_status'
   | 'subscription_requests_list'
-  | 'subscription_request_decide';
+  | 'subscription_request_decide'
+  | 'bulk_source_text';
 
 export interface AdminStudentRow {
   id: string;
@@ -61,6 +62,10 @@ async function adminRequest<T>(payload: {
   student_id?: string;
   content_access_enabled?: boolean;
   status?: string;
+  rows?: BulkSourceTextRow[];
+  dry?: boolean;
+  grade_code?: string;
+  subject_key?: string;
 }): Promise<T> {
   const {
     data: sessionData,
@@ -442,3 +447,38 @@ export const adminDecideSubscriptionRequest = (
   status: 'contacted' | 'activated' | 'cancelled'
 ) =>
   adminRequest<SubscriptionRequestRow>({ action: 'subscription_request_decide', id, status });
+
+// Bulk import of lesson text a person pasted from a book. The same call runs
+// twice: once with dry to show the plan, once to write it.
+export interface BulkSourceTextRow {
+  lesson_id?: string;
+  name?: string;
+  text: string;
+}
+
+export interface BulkSourceTextResult {
+  dry: boolean;
+  rows: number;
+  toSave?: number;
+  saved?: number;
+  verified?: number;
+  rejected: Array<{ row: number; name: string; reason: string }>;
+  truncated: Array<{ row: number; name: string; chars: number }>;
+  failed?: Array<{ row: string; name: string; reason: string }>;
+  lessons?: Array<{ id: string; name: string; chars: number; previousChars: number }>;
+}
+
+export async function adminBulkSourceText(payload: {
+  rows: BulkSourceTextRow[];
+  dry: boolean;
+  grade_code?: string;
+  subject_key?: string;
+}): Promise<BulkSourceTextResult> {
+  return adminRequest<BulkSourceTextResult>({
+    action: 'bulk_source_text',
+    rows: payload.rows,
+    dry: payload.dry,
+    grade_code: payload.grade_code,
+    subject_key: payload.subject_key,
+  });
+}

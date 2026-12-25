@@ -53,6 +53,8 @@ import {
 
   fetchCurriculumSubjects,
 
+  fetchSubjectIdsWithPreparedBoard,
+
   fetchStudentById,
 
   type StudentProgressRow,
@@ -61,11 +63,18 @@ import {
 
   type LessonMasteryRow,
 
+  type CurriculumSubjectRow,
+
 } from '@/lib/db';
 
 import { askAITutor, type TutorLessonContext } from '@/lib/ai';
 
-import { fetchStudentSubjectLessons } from '@/lib/studentCurriculum';
+import {
+  fetchStudentSubjectOutline,
+  fetchMinistryCurriculumId,
+  resolveStudentPlacement,
+  type StudentSubjectUnit,
+} from '@/lib/studentCurriculum';
 
 import { playTutorAudio, stopTutorAudio } from '@/lib/tts';
 import { playTutorNarration, stopTutorNarration } from '@/lib/tutorNarration';
@@ -208,6 +217,8 @@ export function TeacherChat({
   const [availableSubjects, setAvailableSubjects] = useState<Subject[]>([]);
 
   const [curriculumLessons, setCurriculumLessons] = useState<TutorLessonContext[]>([]);
+  const [curriculumOutline, setCurriculumOutline] = useState<StudentSubjectUnit[]>([]);
+  const [pickedLessonId, setPickedLessonId] = useState('');
 
   const [curriculumLessonsLoading, setCurriculumLessonsLoading] = useState(false);
 
@@ -345,7 +356,12 @@ export function TeacherChat({
 
         }
 
-        if (!student.stage || !student.grade_code) {
+        // A student row may carry only the Arabic grade name. Resolve the
+        // placement in memory instead of stopping the screen: nothing is
+        // written back to the student row.
+        const placement = resolveStudentPlacement(student);
+
+        if (!placement.stage || !placement.gradeCode) {
 
           setStudentLoadError(
 
@@ -357,7 +373,36 @@ export function TeacherChat({
 
         }
 
-        const [progress, schedule, curriculumSubjects] =
+        // Subjects can live in two curricula: the one the student is
+        // registered on, and the ministry curriculum imported in bulk. The
+        // ministry row wins because it carries the imported units.
+        const loadSubjects = async (curriculumId?: string | null) => {
+
+          if (!curriculumId) return [] as CurriculumSubjectRow[];
+
+          try {
+
+            return await fetchCurriculumSubjects(
+
+              curriculumId,
+
+              placement.stage,
+
+              placement.gradeCode
+
+            );
+
+          } catch (error) {
+
+            console.error('TeacherChat curriculum subjects error:', error);
+
+            return [] as CurriculumSubjectRow[];
+
+          }
+
+        };
+
+        const [progress, schedule, ownSubjects, ministrySubjects] =
 
           await Promise.all([
 
@@ -365,19 +410,21 @@ export function TeacherChat({
 
             fetchStudentSchedule(activeStudentId),
 
-            fetchCurriculumSubjects(
+            loadSubjects(student.curriculum_id),
 
-              student.curriculum_id,
-
-              student.stage,
-
-              student.grade_code
-
-            ),
+            fetchMinistryCurriculumId().then((id) => loadSubjects(id)),
 
           ]);
 
         if (cancelled) return;
+
+        const subjectMap = new Map<string, CurriculumSubjectRow>();
+
+        for (const row of ownSubjects) subjectMap.set(row.subject_key, row);
+
+        for (const row of ministrySubjects) subjectMap.set(row.subject_key, row);
+
+        const curriculumSubjects = Array.from(subjectMap.values());
 
         // Accept every valid active subject returned by the database.
 
@@ -449,11 +496,29 @@ export function TeacherChat({
 
         setSubjectDisplayNames(namesMap);
 
+        // Open on a subject that already has a lesson with a prepared board, so
+        // the first lesson a student sees can be taught without a model call.
+        const boardSubjectIds = await fetchSubjectIdsWithPreparedBoard(
+
+          curriculumSubjects.map((row) => row.id)
+
+        );
+
+        if (cancelled) return;
+
+        const boardSubjectKeys = boardSubjectIds
+
+          .map((id) => curriculumSubjects.find((row) => row.id === id))
+
+          .map((row) => row?.subject_key as Subject | undefined)
+
+          .filter((key): key is Subject => Boolean(key) && validSubjects.includes(key as Subject));
+
         setAvailableSubjects(validSubjects);
 
         if (validSubjects.length > 0) {
 
-          setActiveSubject(validSubjects[0]);
+          setActiveSubject(boardSubjectKeys[0] || validSubjects[0]);
 
         } else {
 
@@ -696,6 +761,10 @@ export function TeacherChat({
 
     setCurriculumLessons([]);
 
+    setCurriculumOutline([]);
+
+    setPickedLessonId('');
+
     if (
 
       !activeStudentId ||
@@ -722,7 +791,7 @@ export function TeacherChat({
 
       try {
 
-        const result = await fetchStudentSubjectLessons(
+        const result = await fetchStudentSubjectOutline(
 
           activeStudentId,
 
@@ -732,43 +801,40 @@ export function TeacherChat({
 
         if (cancelled) return;
 
-        // The loader returns lesson records containing their parent unit.
+        // The outline carries every unit the student's term publishes, and the
+        // lessons under each one. A unit with nothing in it is kept, so an empty
+        // shelf shows as an empty shelf instead of disappearing.
+        const outline: StudentSubjectUnit[] = Array.isArray(result) ? result : [];
 
-        // Accept a single record or an array to keep this integration tolerant
+        if (!cancelled) setCurriculumOutline(outline);
 
-        // of the helper's return shape without inventing lesson data.
+        const mappedLessons: TutorLessonContext[] = outline
 
-        const rows = Array.isArray(result)
+          .flatMap((group) =>
 
-          ? result
+            (group.lessons || []).map((lesson) => ({
 
-          : result
+              lessonId: lesson.id,
 
-            ? [result]
+              lessonTitle:
 
-            : [];
+                lesson.name_ar || lesson.name || 'درس بدون اسم',
 
-        const mappedLessons: TutorLessonContext[] = rows
+              unitTitle:
 
-          .filter((item) => item?.lesson && item?.unit)
+                group.unit.name_ar || group.unit.name || 'وحدة بدون اسم',
 
-          .map((item) => ({
+              unitId: group.unit.id,
 
-            lessonId: item.lesson.id,
+              unitOrder: group.unit.sort_order || 0,
 
-            lessonTitle:
+              content: lesson.content || '',
 
-              item.lesson.name_ar || item.lesson.name || 'درس بدون اسم',
+              order: lesson.sort_order || 0,
 
-            unitTitle:
+            }))
 
-              item.unit.name_ar || item.unit.name || 'وحدة بدون اسم',
-
-            content: item.lesson.content || '',
-
-            order: item.lesson.sort_order || 0,
-
-          }));
+          );
 
         setCurriculumLessons(mappedLessons);
 
@@ -810,6 +876,54 @@ export function TeacherChat({
 
   }, [activeStudentId, activeSubject, availableSubjects]);
 
+  // A grade can list subjects that have no lessons imported yet. The first
+  // subject in the list is often one of those, and opening the tutor on it
+  // leaves the student on an empty subject with nothing to start. Walk the
+  // list once, before any message exists, until a subject with lessons shows up.
+  const initialSubjectScanRef = useRef(0);
+
+  useEffect(() => {
+
+    if (curriculumLessonsLoading) return;
+
+    if (
+      curriculumLessons.some((lesson) =>
+        (lesson.content || '').includes('"board"')
+      )
+    ) {
+      return;
+    }
+
+    if (messages.length > 0) return;
+
+    if (!activeSubject || availableSubjects.length < 2) return;
+
+    if (initialSubjectScanRef.current >= availableSubjects.length) return;
+
+    const index = availableSubjects.indexOf(activeSubject);
+
+    if (index < 0) return;
+
+    initialSubjectScanRef.current += 1;
+
+    setActiveSubject(
+      availableSubjects[(index + 1) % availableSubjects.length]
+    );
+
+  }, [
+
+    curriculumLessons,
+
+    curriculumLessonsLoading,
+
+    messages.length,
+
+    activeSubject,
+
+    availableSubjects,
+
+  ]);
+
   // Stop audio and invalidate pending requests when the component unmounts.
 
   useEffect(() => {
@@ -847,16 +961,73 @@ export function TeacherChat({
   }, [dbLessons]);
 
   const currentLessonContext = useMemo(() => {
-    if (!currentActiveLesson) return null;
+    // A student on the ministry curriculum has no legacy lesson rows, so the
+    // active lesson has to come from the published ministry lessons themselves.
+    // Without this the tutor's first turn carried no lesson id at all, and the
+    // prepared board stored on the lesson was never found.
+    // A lesson that already carries a prepared board is the one the tutor can
+    // open with no model call at all, so it wins over any other lesson.
+    // A lesson the student picked from the curriculum tree wins over the
+    // automatic pick: the tree is the only place a student can choose.
+    const picked = pickedLessonId
+      ? curriculumLessons.find((lesson) => lesson.lessonId === pickedLessonId)
+      : undefined;
+
+    const publishedFirst =
+      picked ||
+      curriculumLessons.find((lesson) =>
+        (lesson.content || '').includes('"board"')
+      ) ||
+      curriculumLessons.find((lesson) => (lesson.content || '').trim()) ||
+      curriculumLessons[0];
+
+    const legacyBase = currentActiveLesson
+      ? {
+          lessonId: currentActiveLesson.lesson_id,
+          lessonTitle: currentActiveLesson.lesson_title,
+        }
+      : null;
+
+    // A legacy lesson row can point at a ministry lesson that has no approved
+    // content yet. The lesson that already carries a prepared board wins, so the
+    // student opens on something the tutor can actually teach.
+    const legacyPublished = legacyBase
+      ? curriculumLessons.find(
+          (lesson) => lesson.lessonId === legacyBase.lessonId
+        )
+      : undefined;
+
+    const legacyHasContent = Boolean((legacyPublished?.content || '').trim());
+
+    // A lesson the student picked from the tree is the lesson they asked for:
+    // it outranks both the legacy row and the automatic pick.
+    const base =
+      picked
+        ? { lessonId: picked.lessonId, lessonTitle: picked.lessonTitle }
+        : legacyBase && legacyHasContent
+          ? legacyBase
+          : publishedFirst
+            ? {
+                lessonId: publishedFirst.lessonId,
+                lessonTitle: publishedFirst.lessonTitle,
+              }
+            : legacyBase;
+
+    if (!base) return null;
+
     const published = curriculumLessons.find(
-      (lesson) => lesson.lessonId === currentActiveLesson.lesson_id
+      (lesson) => lesson.lessonId === base.lessonId
     );
+
     return {
-      lessonId: currentActiveLesson.lesson_id,
-      lessonTitle: currentActiveLesson.lesson_title,
+      lessonId: base.lessonId,
+      lessonTitle: base.lessonTitle,
       unitTitle: published?.unitTitle || '',
+      // A ministry lesson can exist with a name and no approved draft yet. The
+      // student is told that plainly instead of being dropped on an empty board.
+      hasContent: Boolean((published?.content || '').trim()),
     };
-  }, [currentActiveLesson, curriculumLessons]);
+  }, [currentActiveLesson, curriculumLessons, pickedLessonId]);
 
   // Use database names for dynamic subjects and existing metadata for known ones.
 
@@ -1256,11 +1427,8 @@ export function TeacherChat({
               onGestureReady: () => setAwaitingSoundStart(false),
 
               // On the shared daily voice budget one answer is one request;
-
               // the steps are cut out of that single recording. The paid plan
-
               // sets VITE_TTS_NARRATION=steps and speaks each step instead.
-
               singleRequest: import.meta.env.VITE_TTS_NARRATION !== 'steps',
 
             }
@@ -1324,7 +1492,17 @@ export function TeacherChat({
 
       !availableSubjects.includes(activeSubject) ||
 
-      autoStartedConversationsRef.current.has(conversation.id)
+      // The lesson list arrives a moment after the subject does. Starting the
+      // tutor before it lands sent a request with no lesson at all, and the
+      // board sat on "preparing" forever. Wait for the lessons, then start.
+      curriculumLessons.length === 0 ||
+
+      // A lesson with no approved content yet has nothing to teach, and asking
+      // the model to invent it is what left the board spinning forever. The
+      // student sees the "still being prepared" notice instead.
+      (currentLessonContext !== null && !currentLessonContext.hasContent) ||
+
+      autoStartedConversationsRef.current.has(`${conversation.id}:${activeSubject}`)
 
     ) {
 
@@ -1332,7 +1510,9 @@ export function TeacherChat({
 
     }
 
-    autoStartedConversationsRef.current.add(conversation.id);
+    // One opening per subject: switching the subject inside the same
+    // conversation starts that subject's lesson instead of leaving an empty board.
+    autoStartedConversationsRef.current.add(`${conversation.id}:${activeSubject}`);
 
     const isFirstMessage = messages.length === 0;
 
@@ -1376,6 +1556,10 @@ export function TeacherChat({
 
     currentActiveLesson,
 
+    currentLessonContext,
+
+    curriculumLessons.length,
+
   ]);
 
   const send = async (text?: string) => {
@@ -1404,7 +1588,7 @@ export function TeacherChat({
 
     }
 
-    if (conversationLoading || curriculumLessonsLoading || !conversation) {
+    if (conversationLoading || !conversation) {
 
       setStudentLoadError('محادثة المادة لسه بتتحمّل. استنى لحظة وجرب تاني.');
 
@@ -1906,6 +2090,16 @@ export function TeacherChat({
 
         </div>
 
+        {currentLessonContext && !currentLessonContext.hasContent && (
+          <div
+            role="status"
+            className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs leading-relaxed text-amber-300"
+          >
+            الشرح لسه مش متاح لدرس «{currentLessonContext.lessonTitle}». تقدر تفتح أي درس
+            مكتوب جنبه «متاح» من قائمة المنهج. 
+          </div>
+        )}
+
         {studentLoadError && (
 
           <div
@@ -2354,8 +2548,6 @@ export function TeacherChat({
 
                 conversationLoading ||
 
-                curriculumLessonsLoading ||
-
                 typing
 
               }
@@ -2368,7 +2560,7 @@ export function TeacherChat({
 
               onClick={() => void send()}
 
-              disabled={!input.trim() || availableSubjects.length === 0 || conversationLoading || curriculumLessonsLoading || typing}
+              disabled={!input.trim() || availableSubjects.length === 0 || conversationLoading || typing}
 
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-neutral-800 text-white transition hover:bg-neutral-700 disabled:opacity-30"
 
@@ -2436,6 +2628,95 @@ export function TeacherChat({
 
             </p>
 
+            {/* The whole subject, unit by unit: a shelf with nothing on it is
+                still a shelf, and every lesson says honestly whether it can be
+                taught yet. */}
+            <div className="space-y-3 pt-1">
+
+              {curriculumOutline.length === 0 && !curriculumLessonsLoading && (
+
+                <p className="text-xs text-neutral-500">
+
+                  المادة دي لسه من غير وحدات.
+
+                </p>
+
+              )}
+
+              {curriculumOutline.map((group) => (
+
+                <div key={group.unit.id} className="space-y-1">
+
+                  <p className="text-[11px] font-bold text-neutral-300">
+
+                    {group.unit.name_ar || group.unit.name || 'وحدة بدون اسم'}
+
+                  </p>
+
+                  {(group.lessons || []).length === 0 ? (
+
+                    <p className="pr-2 text-[11px] text-neutral-600">
+
+                      مفيش دروس في الوحدة دي.
+
+                    </p>
+
+                  ) : (
+
+                    (group.lessons || []).map((lesson) => {
+
+                      const ready = Boolean((lesson.content || '').trim());
+
+                      const active = pickedLessonId
+
+                        ? pickedLessonId === lesson.id
+
+                        : currentLessonContext?.lessonId === lesson.id;
+
+                      return (
+
+                        <button
+
+                          key={lesson.id}
+
+                          type="button"
+
+                          onClick={() => setPickedLessonId(lesson.id)}
+
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-right text-[11px] ${active ? 'bg-emerald-500/10 text-emerald-300' : 'text-neutral-400 hover:bg-[#171717]'}`}
+
+                        >
+
+                          <span className="truncate">
+
+                            {lesson.name_ar || lesson.name || 'درس بدون اسم'}
+
+                          </span>
+
+                          <span
+
+                            className={`shrink-0 rounded border px-1 py-0.5 text-[9px] ${ready ? 'border-emerald-500/30 text-emerald-300' : 'border-neutral-600/40 text-neutral-500'}`}
+
+                          >
+
+                            {ready ? 'متاح' : 'لسه مش متاح'}
+
+                          </span>
+
+                        </button>
+
+                      );
+
+                    })
+
+                  )}
+
+                </div>
+
+              ))}
+
+            </div>
+
             {studentStage && (
 
               <p className="text-xs text-neutral-300">
@@ -2456,11 +2737,11 @@ export function TeacherChat({
 
             )}
 
-            {currentActiveLesson && (
+            {currentLessonContext && (
 
               <p className="text-xs text-neutral-400">
 
-                الدرس الحالي: {currentActiveLesson.lesson_title}
+                الدرس الحالي: {currentLessonContext.lessonTitle}
 
               </p>
 

@@ -24,6 +24,10 @@ export interface TutorLessonContext {
   unitTitle: string;
   content: string;
   order: number;
+  // The unit a lesson belongs to, so the student's curriculum tree can be built
+  // from the same records the tutor reads.
+  unitId?: string;
+  unitOrder?: number;
 }
 
 export interface TutorCurrentLesson {

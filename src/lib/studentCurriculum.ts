@@ -26,6 +26,13 @@ export interface StudentSubjectLesson {
   lesson: CurriculumLessonRow;
 }
 
+// One unit and every lesson under it, including a unit with no lessons at all:
+// the student sees the whole curriculum, not only the parts that are written.
+export interface StudentSubjectUnit {
+  unit: CurriculumUnitRow;
+  lessons: CurriculumLessonRow[];
+}
+
 export interface StudentExamData extends StudentCurriculumData {
   lessons: Array<{
     lesson: CurriculumLessonRow;
@@ -158,6 +165,84 @@ export async function fetchStudentCurriculum(
 /**
  * Loads the actual curriculum lessons for one student and subject.
  */
+// The subject's units and lessons, in curriculum order. A unit with nothing
+// under it is still returned, so an empty shelf shows as an empty shelf.
+// A lesson only counts as teachable when a person has let its explanation
+// through. Generated text that is still waiting for review says so in its own
+// record; the student sees the lesson as not ready instead of reading a draft
+// nobody has checked.
+// A lesson is teachable when it carries text a person put there. The book text
+// a school pastes is that text, so a lesson with a source text is ready even
+// before anything is written into its content column.
+export function teachableContent(content: unknown, sourceText?: unknown): string {
+  const book = String(sourceText ?? '').trim();
+  const text = String(content ?? '').trim();
+  if (!text && book) return JSON.stringify({ status: 'approved', source: 'book-text' });
+  return teachableContentOnly(content);
+}
+
+function teachableContentOnly(content: unknown): string {
+  const text = String(content ?? '').trim();
+  if (!text.startsWith('{')) return text;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const status = String(parsed?.status ?? '').trim().toLowerCase();
+    if (status === 'needs_review' || status === 'rejected') return '';
+    return text;
+  } catch {
+    return text;
+  }
+}
+
+export async function fetchStudentSubjectOutline(
+  studentId: string,
+  subjectKey: string
+): Promise<StudentSubjectUnit[]> {
+  const normalizedStudentId = studentId.trim();
+  const normalizedSubjectKey = subjectKey.trim();
+
+  if (!normalizedStudentId || !normalizedSubjectKey) return [];
+
+  const curriculumData = await fetchStudentCurriculum(normalizedStudentId);
+  if (!curriculumData) return [];
+
+  const { student, subjects } = curriculumData;
+  if (!student.curriculum_id) return [];
+
+  const selectedSubject = subjects.find(
+    (subject) =>
+      subject.subject_key.toLowerCase() === normalizedSubjectKey.toLowerCase()
+  );
+  if (!selectedSubject) return [];
+
+  const publicationSettings = await fetchCurriculumPublicationSettings();
+  const currentTerm = publicationSettings.current_term;
+  const fullYear = isFullYearThirdSecondary(student);
+
+  const units = await fetchUnits(selectedSubject.id);
+  const publishedUnits = units.filter((unit) => {
+    if (fullYear) return unit.term === 'full_year';
+    return unit.term === currentTerm || unit.term === 'full_year';
+  });
+
+  const outline = await Promise.all(
+    publishedUnits.map(async (unit) => {
+      const lessons = await fetchLessons(unit.id);
+      return {
+        unit,
+        // A lesson whose explanation is still waiting for review is shown as
+        // not ready: the text stays in the row, the student does not read it.
+        lessons: lessons.map((lesson) => ({
+          ...lesson,
+          content: teachableContent(lesson.content, lesson.source_text),
+        })),
+      };
+    })
+  );
+
+  return outline.sort((a, b) => a.unit.sort_order - b.unit.sort_order);
+}
+
 export async function fetchStudentSubjectLessons(
   studentId: string,
   subjectKey: string
