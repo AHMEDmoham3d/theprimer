@@ -1,6 +1,13 @@
 import { createHash } from 'crypto';
 
-import { authorizeStudent, serverDb } from './_guard.js';
+import {
+  authorizeStudent,
+  reserveStudentQuota,
+  serverDb,
+  ttsClaimInflight,
+  ttsReleaseInflight,
+  ttsReserve,
+} from './_guard.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
@@ -68,9 +75,13 @@ export default async function handler(
     });
   }
 
+  // Who is asking is checked first; what it costs is checked after the cache,
+  // so a line that was already spoken costs the student nothing.
+  let studentId = '';
   try {
-    const access = await authorizeStudent(req, 'tts');
+    const access = await authorizeStudent(req, 'tts', { reserve: false });
     if (access.status !== 200) return res.status(access.status).json({ error: access.error });
+    studentId = access.studentId;
   } catch {
     return res.status(503).json({ error: 'الخدمة غير متاحة مؤقتًا.' });
   }
@@ -101,19 +112,60 @@ export default async function handler(
 
   // A cache hit is streamed back exactly like fresh speech, so the player cannot
   // tell the difference and the board stays in step with the voice.
+  const serveCached = (cached: Buffer) => {
+    res.status(200);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-TTS-Cache', 'hit');
+    return res.end(cached);
+  };
+
   try {
     const cached = await readCachedAudio(key);
 
-    if (cached && cached.length > 0) {
-      res.status(200);
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('X-TTS-Cache', 'hit');
-      return res.end(cached);
-    }
+    if (cached && cached.length > 0) return serveCached(cached);
   } catch (error) {
     console.warn('TTS cache read skipped:', error);
+  }
+
+  // This line is not spoken yet. One caller may speak it; the rest wait for that
+  // audio instead of paying for the same sentence twice.
+  let holdsClaim = false;
+  try {
+    holdsClaim = await ttsClaimInflight(key);
+  } catch (error) {
+    console.warn('TTS claim skipped:', error);
+  }
+
+  if (!holdsClaim) {
+    for (let waited = 0; waited < 20_000; waited += 1_000) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      const landed = await readCachedAudio(key).catch(() => null);
+      if (landed && landed.length > 0) return serveCached(landed);
+    }
+    // The other caller never produced audio: rather than go silent, speak it.
+  }
+
+  // What it costs, asked only when the line really has to be spoken.
+  try {
+    if (!(await reserveStudentQuota(studentId, 'tts'))) {
+      await ttsReleaseInflight(key);
+      return res.status(429).json({ error: 'وصلت لحد الاستخدام اليومي. كمّل بكرة.' });
+    }
+  } catch {
+    await ttsReleaseInflight(key);
+    return res.status(503).json({ error: 'الخدمة غير متاحة مؤقتًا.' });
+  }
+
+  try {
+    if (!(await ttsReserve())) {
+      await ttsReleaseInflight(key);
+      return res.status(503).json({ error: 'الصوت مش متاح دلوقتي. الدرس هيمشي مكتوب.' });
+    }
+  } catch {
+    await ttsReleaseInflight(key);
+    return res.status(503).json({ error: 'الصوت مش متاح دلوقتي. الدرس هيمشي مكتوب.' });
   }
 
   try {
@@ -302,5 +354,7 @@ export default async function handler(
     return res.status(502).json({
       error: 'Unable to connect to the speech service',
     });
+  } finally {
+    await ttsReleaseInflight(key);
   }
 }

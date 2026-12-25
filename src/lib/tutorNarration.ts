@@ -43,6 +43,10 @@ function cacheSet(text: string, bytes: Uint8Array) {
 }
 
 export interface NarrationOptions {
+  // One answer, one speech request: the steps are cut out of that single
+  // recording by their share of the words, so a six-step answer costs one
+  // request instead of six. The paid plan turns this off and speaks each step.
+  singleRequest?: boolean;
   // The page has no user gesture yet, so the browser will not let it play.
   onNeedsGesture?: () => void;
   // The gesture arrived and speech is about to start.
@@ -198,6 +202,125 @@ export async function playTutorNarration(
 
     if (!playable) {
       await speakWithoutAudio(0);
+      return;
+    }
+
+    // One answer, one request. The steps are revealed at the point their share
+    // of the words starts inside that single recording.
+    if (options.singleRequest && segments.length > 1) {
+      const joined = segments.map((segment) => segment.text).join(' ');
+      let whole = cacheGet(joined);
+
+      if (!whole) {
+        const reader = await Promise.race([
+          openSpeechStream(joined, abort.signal),
+          sleep(SEGMENT_TIMEOUT_MS).then(() => null),
+        ]);
+
+        if (cancelled()) return;
+
+        if (reader) {
+          const parts: Uint8Array[] = [];
+
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (cancelled()) {
+              void reader.cancel().catch(() => undefined);
+              return;
+            }
+            if (value && value.length > 0) parts.push(value);
+          }
+
+          if (parts.length > 0) {
+            const total = parts.reduce((sum, part) => sum + part.length, 0);
+            const bytes = new Uint8Array(total);
+            let offset = 0;
+
+            for (const part of parts) {
+              bytes.set(part, offset);
+              offset += part.length;
+            }
+
+            cacheSet(joined, bytes);
+            whole = bytes;
+          }
+        }
+      }
+
+      if (!whole) {
+        await speakWithoutAudio(0);
+        return;
+      }
+
+      const sampleCount = Math.floor(whole.length / 2);
+      const samples = new Int16Array(whole.buffer, whole.byteOffset, sampleCount);
+      const totalChars = segments.reduce((sum, segment) => sum + segment.text.length, 0);
+      let cursor = 0;
+
+      for (const segment of segments) {
+        if (cancelled()) return;
+
+        const share = totalChars > 0 ? segment.text.length / totalChars : 1 / segments.length;
+        const take = Math.max(1, Math.round(sampleCount * share));
+        const slice = samples.subarray(cursor, Math.min(cursor + take, sampleCount));
+        cursor += take;
+
+        if (slice.length === 0) {
+          due.push({ at: Math.max(nextStartTime, context.currentTime + 0.05), index: segment.index });
+          nextStartTime += estimatedSeconds(segment.text);
+          continue;
+        }
+
+        const buffer = context.createBuffer(1, slice.length, SAMPLE_RATE);
+        const channel = buffer.getChannelData(0);
+
+        for (let sample = 0; sample < slice.length; sample++) {
+          channel[sample] = slice[sample] / 32768;
+        }
+
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.onended = () => {
+          activeSources.delete(source);
+        };
+
+        const startTime = Math.max(nextStartTime, context.currentTime + 0.05);
+        source.start(startTime);
+        activeSources.add(source);
+        nextStartTime = startTime + buffer.duration;
+        due.push({ at: startTime, index: segment.index });
+      }
+
+      let lastClock = context.currentTime;
+      let stalledMs = 0;
+
+      for (;;) {
+        if (cancelled()) return;
+
+        flushDue();
+
+        if (context.currentTime >= nextStartTime && due.length === 0) break;
+
+        if (context.currentTime === lastClock) {
+          stalledMs += 60;
+        } else {
+          stalledMs = 0;
+          lastClock = context.currentTime;
+        }
+
+        if (stalledMs > CLOCK_CHECK_MS) {
+          while (due.length > 0) {
+            const next = due.shift();
+            if (next) onSegmentStart(next.index);
+          }
+          break;
+        }
+
+        await sleep(60);
+      }
+
       return;
     }
 

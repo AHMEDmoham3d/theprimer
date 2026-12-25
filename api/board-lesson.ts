@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-import { estimateCostUsd, recordUsage } from './_guard.js';
+import { estimateCostUsd, recordUsage, ttsClaimInflight, ttsReleaseInflight, ttsReserve } from './_guard.js';
 import { buildLessonExcerpt } from './_lessonSource.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
@@ -637,6 +637,94 @@ function mergeAudio(stored: unknown, cached: (string | null)[]): (string | null)
   });
 }
 
+const VOICE_BATCH = process.env.TTS_BATCHING === 'on' ? 3 : 1;
+
+function rmsFrames(pcm: Buffer, frameMs = 20): number[] {
+  const frameBytes = Math.round((SAMPLE_RATE * frameMs) / 1000) * 2;
+  const out: number[] = [];
+  for (let offset = 0; offset + frameBytes <= pcm.length; offset += frameBytes) {
+    let sum = 0;
+    for (let i = offset; i < offset + frameBytes; i += 2) {
+      const sample = pcm.readInt16LE(i) / 32768;
+      sum += sample * sample;
+    }
+    out.push(Math.sqrt(sum / (frameBytes / 2)));
+  }
+  return out;
+}
+
+// Split at silences, using character share as the expected boundary. A take
+// whose pieces do not look right is refused, and the caller falls back to
+// asking for the lines one at a time.
+function splitTake(
+  pcm: Buffer,
+  texts: string[]
+): { ok: boolean; pieces: Buffer[]; reason: string } {
+  const levels = rmsFrames(pcm);
+  if (levels.length < 40) return { ok: false, pieces: [], reason: 'too-short' };
+
+  const totalChars = texts.reduce((sum, text) => sum + text.length, 0) || 1;
+  const peak = Math.max(...levels, 0.0001);
+  const quiet = levels.map(value => value < peak * 0.12);
+
+  // Every silence long enough to be a pause between lines, wherever it is.
+  const pauses: number[] = [];
+  let cursor = 0;
+  while (cursor < quiet.length) {
+    if (!quiet[cursor]) {
+      cursor += 1;
+      continue;
+    }
+    let end = cursor;
+    while (end < quiet.length && quiet[end]) end += 1;
+    if (end - cursor >= 5) pauses.push(Math.round((cursor + end) / 2));
+    cursor = end;
+  }
+  if (pauses.length === 0) return { ok: false, pieces: [], reason: 'no-silence' };
+
+  const totalSeconds = pcm.length / 2 / SAMPLE_RATE;
+
+  // Where each boundary should fall, by character share. The share is only a
+  // hint: the cut goes to the pause nearest it, not to a guess between words.
+  const expected: { frame: number; seconds: number }[] = [];
+  let running = 0;
+  for (const text of texts.slice(0, -1)) {
+    running += text.length;
+    const share = running / totalChars;
+    expected.push({ frame: levels.length * share, seconds: totalSeconds * share });
+  }
+
+  const cuts: number[] = [];
+  let previous = 0;
+  for (const boundary of expected) {
+    const candidates = pauses.filter(pause => pause > previous + 5);
+    if (candidates.length === 0) return { ok: false, pieces: [], reason: 'no-silence' };
+    candidates.sort((a, b) => Math.abs(a - boundary.frame) - Math.abs(b - boundary.frame));
+    cuts.push(candidates[0]);
+    previous = candidates[0];
+  }
+
+  cuts.sort((a, b) => a - b);
+  const frameBytes = Math.round((SAMPLE_RATE * 20) / 1000) * 2;
+  const bounds = [0, ...cuts, levels.length];
+  const pieces = bounds.slice(0, -1).map((from, index) => pcm.subarray(from * frameBytes, bounds[index + 1] * frameBytes));
+
+  if (pieces.length !== texts.length) return { ok: false, pieces: [], reason: 'count' };
+
+  // A piece far from its expected length means the cut landed in the wrong
+  // pause: refuse the take rather than ship a line that lost its words.
+  for (let index = 0; index < pieces.length; index += 1) {
+    const share = texts[index].length / totalChars;
+    const expectedSeconds = totalSeconds * share;
+    const actual = pieces[index].length / 2 / SAMPLE_RATE;
+    if (expectedSeconds > 2 && (actual < expectedSeconds * 0.5 || actual > expectedSeconds * 1.5)) {
+      return { ok: false, pieces: [], reason: 'piece-length' };
+    }
+  }
+
+  return { ok: true, pieces, reason: '' };
+}
+
 async function voiceSegments(
   apiKey: string,
   segments: Segment[],
@@ -656,6 +744,11 @@ async function voiceSegments(
   let refusals = 0;
   let stopped = '';
 
+  // The platform kills the function at 60s: stop well before that, whatever
+  // the budget says, so a slow batch is a pause and never a lost call.
+  const hardDeadline = started + 45_000;
+  const batchLog: { segments: number; mode: 'batch' | 'solo' | 'fallback'; ms: number; status: number; reason?: string }[] = [];
+
   for (let index = 0; index < segments.length; index += 1) {
     if (audio[index]) continue;
 
@@ -664,45 +757,118 @@ async function voiceSegments(
       stopped = 'budget';
       break;
     }
+    if (Date.now() > hardDeadline) {
+      stopped = 'deadline';
+      break;
+    }
 
-    const remaining = Math.max(budgetMs - spent, 0);
-    const result = await speak(
-      apiKey,
-      segments[index].say,
-      Math.min(SPEECH_REQUEST_TIMEOUT_MS, remaining + 5_000),
-      maxWaitSeconds
-    );
-    clips.push({ i: index, ms: result.ms, status: result.status, wait: result.waitSeconds, detail: result.detail });
-
-    if (result.audio) {
-      audio[index] = result.audio;
-      refusals = 0;
-
-      try {
-        await writeCachedSpeech(segments[index].say, result.audio);
-      } catch {
-        // A cache that will not write never stops the lesson from playing.
-      }
-    } else {
-      refusals += 1;
-      if (result.waitSeconds > maxWaitSeconds) {
-        stopped = 'provider_wait';
+    // The day's speech budget is asked before the provider is called, and a
+    // spent budget stops the lesson here: the rest stays silent, never retried.
+    try {
+      if (!(await ttsReserve())) {
+        stopped = 'tts_budget';
         break;
       }
-      if (result.waitSeconds > 0) {
-        await sleep(Math.min(result.waitSeconds, maxWaitSeconds) * 1000);
-      }
-      if (refusals >= 3) {
-        stopped = 'provider';
-        break;
+    } catch {
+      stopped = 'tts_budget';
+      break;
+    }
+
+    // A group of up to three unvoiced lines goes in one request.
+    const group: number[] = [];
+    for (let next = index; next < segments.length && group.length < VOICE_BATCH; next += 1) {
+      if (!audio[next]) group.push(next);
+    }
+
+    const texts = group.map(segmentIndex => segments[segmentIndex].say);
+    let handled = false;
+
+    if (group.length > 1) {
+      const leftToDeadline = Math.max(hardDeadline - Date.now(), 1_000);
+      const batched = await speak(
+        apiKey,
+        texts.join('\n\n'),
+        Math.min(25_000, leftToDeadline),
+        maxWaitSeconds
+      );
+
+      if (batched.audio) {
+        const take = Buffer.from(batched.audio, 'base64');
+        const split = splitTake(take, texts);
+
+        if (split.ok) {
+          group.forEach((segmentIndex, position) => {
+            const clip = split.pieces[position].toString('base64');
+            audio[segmentIndex] = clip;
+            void writeCachedSpeech(segments[segmentIndex].say, clip).catch(() => undefined);
+          });
+          batchLog.push({ segments: group.length, mode: 'batch', ms: batched.ms, status: batched.status });
+          refusals = 0;
+          handled = true;
+        } else {
+          // A take that will not split cleanly is thrown away and the lines are
+          // asked for one at a time: a lesson never ships with a clipped line.
+          batchLog.push({ segments: group.length, mode: 'fallback', ms: batched.ms, status: batched.status, reason: split.reason });
+        }
+      } else {
+        batchLog.push({ segments: group.length, mode: 'fallback', ms: batched.ms, status: batched.status, reason: 'no-audio' });
+        if (batched.waitSeconds > maxWaitSeconds) {
+          stopped = 'provider_wait';
+          break;
+        }
       }
     }
+
+    if (handled) continue;
+
+    for (const segmentIndex of group) {
+      const left = budgetMs - (Date.now() - started);
+      if (left <= 0) {
+        stopped = 'budget';
+        break;
+      }
+
+      const result = await speak(
+        apiKey,
+        segments[segmentIndex].say,
+        Math.min(SPEECH_REQUEST_TIMEOUT_MS, left + 5_000),
+        maxWaitSeconds
+      );
+      clips.push({ i: segmentIndex, ms: result.ms, status: result.status, wait: result.waitSeconds, detail: result.detail });
+      batchLog.push({ segments: 1, mode: 'solo', ms: result.ms, status: result.status });
+
+      if (result.audio) {
+        audio[segmentIndex] = result.audio;
+        refusals = 0;
+        try {
+          await writeCachedSpeech(segments[segmentIndex].say, result.audio);
+        } catch {
+          // A cache that will not write never stops the lesson from playing.
+        }
+      } else {
+        refusals += 1;
+        if (result.waitSeconds > maxWaitSeconds) {
+          stopped = 'provider_wait';
+          break;
+        }
+        if (result.waitSeconds > 0) {
+          await sleep(Math.min(result.waitSeconds, maxWaitSeconds) * 1000);
+        }
+        if (refusals >= 3) {
+          stopped = 'provider';
+          break;
+        }
+      }
+    }
+
+    if (stopped) break;
   }
 
   const pending = audio.filter(clip => !clip).length;
 
-  return { audio, pending, stopped, tookMs: Date.now() - started, clips };
+  return { audio, pending, stopped, tookMs: Date.now() - started, clips, batches: batchLog };
 }
+
 
 function serviceDb() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
