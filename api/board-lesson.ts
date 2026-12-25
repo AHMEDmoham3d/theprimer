@@ -715,7 +715,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string; student_id?: string; part?: number };
 
   // A student opening a lesson the school wrote. The lesson's details are the
   // only source the tutor is given, the language is the subject's, and a lesson

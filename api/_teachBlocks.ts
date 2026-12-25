@@ -6,9 +6,9 @@
 // on the board — is in the language of the book, and the teacher's own talk
 // around it is Egyptian Arabic. An Arabic subject is Arabic throughout.
 // ---------------------------------------------------------------------------
-type TeachLanguage = 'ar' | 'en' | 'fr' | 'de' | 'it' | 'es' | 'ja';
+export type TeachLanguage = 'ar' | 'en' | 'fr' | 'de' | 'it' | 'es' | 'ja';
 
-const TEACH_LANGUAGES: Record<TeachLanguage, { name: string; rule: string }> = {
+export const TEACH_LANGUAGES: Record<TeachLanguage, { name: string; rule: string }> = {
   ar: {
     name: 'عربي',
     rule: 'كل الكلام واللي بيتكتب على السبورة بالعربي المصري، والمصطلحات زي ما هي في المنهج.',
@@ -39,7 +39,7 @@ const TEACH_LANGUAGES: Record<TeachLanguage, { name: string; rule: string }> = {
   },
 };
 
-function teachLanguage(value: unknown): TeachLanguage {
+export function teachLanguage(value: unknown): TeachLanguage {
   const code = String(value || '').trim().toLowerCase();
   return (Object.keys(TEACH_LANGUAGES) as TeachLanguage[]).find(language => language === code) || 'ar';
 }
@@ -47,7 +47,7 @@ function teachLanguage(value: unknown): TeachLanguage {
 // The lesson's details, as the tutor reads them. This is the whole source: a
 // lesson with a name and nothing else returns an empty brief, and an empty
 // brief is refused instead of being filled with an invented lesson.
-function lessonBrief(row: {
+export function lessonBrief(row: {
   summary?: unknown;
   key_points?: unknown;
   focus_note?: unknown;
