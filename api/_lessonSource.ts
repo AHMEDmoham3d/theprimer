@@ -171,6 +171,10 @@ function generatedLessonText(content: string): string {
   if (!text.startsWith('{') && !text.startsWith('[')) return text;
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
+    // An explanation still waiting for review is not a source the tutor may
+    // teach from, even though the text is kept on the lesson.
+    const status = String(parsed?.status ?? '').trim().toLowerCase();
+    if (status === 'needs_review' || status === 'rejected') return '';
     for (const key of ['body', 'text', 'explanation', 'summary']) {
       const value = String(parsed?.[key] ?? '').trim();
       if (value) return value;

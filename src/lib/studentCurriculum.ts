@@ -167,6 +167,23 @@ export async function fetchStudentCurriculum(
  */
 // The subject's units and lessons, in curriculum order. A unit with nothing
 // under it is still returned, so an empty shelf shows as an empty shelf.
+// A lesson only counts as teachable when a person has let its explanation
+// through. Generated text that is still waiting for review says so in its own
+// record; the student sees the lesson as not ready instead of reading a draft
+// nobody has checked.
+export function teachableContent(content: unknown): string {
+  const text = String(content ?? '').trim();
+  if (!text.startsWith('{')) return text;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const status = String(parsed?.status ?? '').trim().toLowerCase();
+    if (status === 'needs_review' || status === 'rejected') return '';
+    return text;
+  } catch {
+    return text;
+  }
+}
+
 export async function fetchStudentSubjectOutline(
   studentId: string,
   subjectKey: string
@@ -199,10 +216,18 @@ export async function fetchStudentSubjectOutline(
   });
 
   const outline = await Promise.all(
-    publishedUnits.map(async (unit) => ({
-      unit,
-      lessons: await fetchLessons(unit.id),
-    }))
+    publishedUnits.map(async (unit) => {
+      const lessons = await fetchLessons(unit.id);
+      return {
+        unit,
+        // A lesson whose explanation is still waiting for review is shown as
+        // not ready: the text stays in the row, the student does not read it.
+        lessons: lessons.map((lesson) => ({
+          ...lesson,
+          content: teachableContent(lesson.content),
+        })),
+      };
+    })
   );
 
   return outline.sort((a, b) => a.unit.sort_order - b.unit.sort_order);
