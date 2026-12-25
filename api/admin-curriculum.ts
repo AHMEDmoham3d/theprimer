@@ -936,7 +936,8 @@ export default async function handler(
           }
 
           const record = JSON.stringify({
-            status: 'draft',
+            // Nothing a machine wrote is teachable until a person has read it.
+            status: 'needs_review',
             body: body_,
             model: 'openai/gpt-oss-120b',
             source: 'lesson-name',
