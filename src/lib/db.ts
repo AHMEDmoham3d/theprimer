@@ -82,6 +82,10 @@ export interface CurriculumSubjectRow {
   subject_name_ar: string;
   sort_order: number;
   is_active?: boolean;
+  // The language this subject is taught in (ar, en, fr, de, it, es, ja), and
+  // whether the year is one book or two terms.
+  language?: string | null;
+  term_model?: 'two_terms' | 'full_year' | null;
 }
 
 export interface CurriculumGradeRow {
@@ -124,6 +128,12 @@ export interface CurriculumLessonRow {
   // structured sections; this is what the tutor and the board teach from.
   source_text?: string | null;
   source_hash?: string | null;
+  // The details a school (or the admin) writes so the lesson can be taught:
+  // what it talks about, the points that must land, and what to slow down on.
+  summary?: string | null;
+  key_points?: string | null;
+  focus_note?: string | null;
+  details_updated_at?: string | null;
   sort_order: number;
   created_at?: string;
   updated_at?: string;

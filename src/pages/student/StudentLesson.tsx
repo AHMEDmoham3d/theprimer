@@ -1,0 +1,643 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen, ChevronDown, ChevronLeft, Loader2, Pause, Play, RotateCcw,
+  AlertTriangle, CheckCircle2, Languages, Sparkles,
+} from 'lucide-react';
+
+import { supabase } from '@/lib/supabase';
+import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
+import { fetchStudentCurriculum } from '@/lib/studentCurriculum';
+import { readLessonDetails, lessonIsTeachable, lessonGaps, subjectLanguage, TERM_LABELS } from '@/lib/lessonDetails';
+import type { CurriculumSubjectRow } from '@/lib/db';
+
+// The student's lesson.
+//
+// A lesson opens with the details the school wrote: what it talks about, its
+// key points, and what to slow down on. Those details are what the tutor
+// teaches from — the lesson is taught in the language of its subject, with the
+// teacher's own talk around it in Egyptian Arabic.
+//
+// A lesson that still carries only a name says so, and is not taught. Nothing
+// here invents content.
+
+type Segment = { say: string; shapes: BoardStroke[] };
+
+type Prepared = {
+  title: string;
+  segments: Segment[];
+  audio: (string | null)[];
+  sampleRate: number;
+  voice: string;
+  pending: number;
+  total: number;
+  part: number;
+  total_parts?: number | null;
+};
+
+type LessonContext = {
+  lesson: {
+    id: string;
+    name: string;
+    name_ar: string | null;
+    content: string | null;
+    source_text: string | null;
+    summary: string | null;
+    key_points: string | null;
+    focus_note: string | null;
+    details_updated_at: string | null;
+  };
+  unit: { id: string; name: string; name_ar: string | null; term: string } | null;
+  subject: { id: string; subject_name: string; subject_name_ar: string; language: string } | null;
+};
+
+type UnitWithLessons = {
+  id: string;
+  name: string;
+  name_ar: string | null;
+  term: string;
+  sort_order: number;
+  curriculum_lessons: {
+    id: string;
+    name: string;
+    name_ar: string | null;
+    summary: string | null;
+    key_points: string | null;
+    details_updated_at: string | null;
+    sort_order: number;
+  }[];
+};
+
+function decodeAudio(base64: string, sampleRate: number, context: AudioContext) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const samples = new Float32Array(Math.floor(bytes.length / 2));
+  const view = new DataView(bytes.buffer);
+  for (let index = 0; index < samples.length; index += 1) {
+    samples[index] = view.getInt16(index * 2, true) / 32768;
+  }
+  const buffer = context.createBuffer(1, samples.length, sampleRate);
+  buffer.copyToChannel(samples, 0);
+  return buffer;
+}
+
+function spokenSeconds(text: string) {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(words / 2.4, 1.2);
+}
+
+export default function StudentLesson() {
+  const [studentId] = useState(() => localStorage.getItem('current_student_id') || '');
+  const [lessonId, setLessonId] = useState(() => new URLSearchParams(window.location.search).get('id') || '');
+
+  const [context, setContext] = useState<LessonContext | null>(null);
+  const [subjects, setSubjects] = useState<CurriculumSubjectRow[]>([]);
+  const [openSubjectId, setOpenSubjectId] = useState('');
+  const [units, setUnits] = useState<UnitWithLessons[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [prepared, setPrepared] = useState<Prepared | null>(null);
+  const [phase, setPhase] = useState<'idle' | 'preparing' | 'playing' | 'done'>('idle');
+  const [status, setStatus] = useState('');
+  const [visible, setVisible] = useState<Set<number>>(() => new Set());
+  const [caption, setCaption] = useState('');
+  const [spoken, setSpoken] = useState(0);
+  const [part, setPart] = useState(1);
+
+  const timers = useRef<number[]>([]);
+  const contextRef = useRef<AudioContext | null>(null);
+  const stopRef = useRef(false);
+
+  const flat = useMemo<BoardItem[]>(() => {
+    if (!prepared) return [];
+    const rows: BoardItem[] = [];
+    prepared.segments.forEach((segment, segmentIndex) => {
+      segment.shapes.forEach((stroke, offset) => {
+        rows.push({ stroke, segment: segmentIndex, offset, index: rows.length });
+      });
+    });
+    return rows;
+  }, [prepared]);
+
+  const offsets = useMemo(() => {
+    if (!prepared) return [0];
+    const result: number[] = [];
+    let running = 0;
+    prepared.segments.forEach(segment => {
+      result.push(running);
+      running += segment.shapes.length;
+    });
+    return result;
+  }, [prepared]);
+
+  // The subject list: the student's own curriculum, subject by subject.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!studentId) {
+        setError('افتح الدرس من حساب الطالب.');
+        setLoading(false);
+        return;
+      }
+      try {
+        const data = await fetchStudentCurriculum(studentId);
+        if (cancelled) return;
+        if (!data) {
+          setError('مش لاقي حساب الطالب ده.');
+        } else {
+          setSubjects(data.subjects || []);
+        }
+      } catch (e) {
+        if (!cancelled) setError((e as Error).message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [studentId]);
+
+  // The lesson itself, with its unit and subject read in one request.
+  useEffect(() => {
+    let cancelled = false;
+    if (!lessonId) {
+      setContext(null);
+      return;
+    }
+    setLoading(true);
+    (async () => {
+      const { data, error: readError } = await supabase
+        .from('curriculum_lessons')
+        .select('id,name,name_ar,content,source_text,summary,key_points,focus_note,details_updated_at,unit_id')
+        .eq('id', lessonId)
+        .maybeSingle();
+
+      if (cancelled) return;
+      if (readError || !data) {
+        setError(readError?.message || 'الدرس مش موجود.');
+        setLoading(false);
+        return;
+      }
+
+      const { data: unitRow } = await supabase
+        .from('curriculum_units')
+        .select('id,name,name_ar,term,subject_id')
+        .eq('id', data.unit_id)
+        .maybeSingle();
+
+      const { data: subjectRow } = unitRow?.subject_id
+        ? await supabase
+          .from('curriculum_grade_subjects')
+          .select('id,subject_name,subject_name_ar,language')
+          .eq('id', unitRow.subject_id)
+          .maybeSingle()
+        : { data: null };
+
+      if (cancelled) return;
+      setContext({ lesson: data, unit: unitRow || null, subject: subjectRow || null });
+      setLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [lessonId]);
+
+  // One subject opened: its units and their lessons.
+  useEffect(() => {
+    let cancelled = false;
+    if (!openSubjectId) {
+      setUnits([]);
+      return;
+    }
+    (async () => {
+      const { data, error: readError } = await supabase
+        .from('curriculum_units')
+        .select('id,name,name_ar,term,sort_order,curriculum_lessons(id,name,name_ar,summary,key_points,details_updated_at,sort_order)')
+        .eq('subject_id', openSubjectId)
+        .order('sort_order');
+      if (cancelled) return;
+      if (readError) {
+        setError(readError.message);
+        return;
+      }
+      setUnits((data || []) as unknown as UnitWithLessons[]);
+    })();
+    return () => { cancelled = true; };
+  }, [openSubjectId]);
+
+  const clearTimers = useCallback(() => {
+    timers.current.forEach(timer => window.clearTimeout(timer));
+    timers.current = [];
+  }, []);
+
+  useEffect(() => () => {
+    stopRef.current = true;
+    clearTimers();
+    contextRef.current?.close().catch(() => undefined);
+  }, [clearTimers]);
+
+  const details = readLessonDetails(context?.lesson || null);
+  const teachable = lessonIsTeachable(details);
+  const gaps = lessonGaps(details);
+  const language = subjectLanguage(context?.subject?.language);
+  const lessonTitle = context?.lesson.name_ar || context?.lesson.name || '';
+
+  const ask = useCallback(async (body: Record<string, unknown>) => {
+    const response = await fetch('/api/board-lesson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, student_id: studentId }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const failure = new Error(payload?.error || 'مش قادر أحضّر الدرس.') as Error & { retry?: number };
+      failure.retry = Number(payload?.retry_after) || 0;
+      throw failure;
+    }
+    return payload as Prepared & { pending?: number; total?: number };
+  }, [studentId]);
+
+  const prepare = useCallback(async (partIndex: number) => {
+    if (!lessonId) return;
+    setPhase('preparing');
+    setError('');
+    setStatus(partIndex > 1 ? `بحضّر الجزء ${partIndex}…` : 'بحضّر الدرس والصوت…');
+
+    try {
+      let payload = await ask({ action: 'teach', lesson_id: lessonId, part: partIndex });
+
+      // The whole part is written first, then voiced a batch at a time, so a
+      // long part never becomes one request the platform cuts in half.
+      for (let round = 0; round < 6 && Number(payload.pending) > 0; round += 1) {
+        setStatus(`بسجّل الصوت… ${Number(payload.total) - Number(payload.pending)}/${Number(payload.total)}`);
+        const filled = await ask({ action: 'teach_fill', lesson_id: lessonId, part: partIndex });
+        payload = { ...payload, ...filled } as Prepared;
+      }
+
+      setStatus('');
+      setPrepared(payload);
+      setPart(partIndex);
+      setVisible(new Set());
+      setCaption('');
+      setSpoken(0);
+      setPhase('idle');
+    } catch (e) {
+      setStatus('');
+      setError((e as Error).message);
+      setPhase('idle');
+    }
+  }, [ask, lessonId]);
+
+  const start = useCallback(async () => {
+    if (!prepared) return;
+
+    stopRef.current = false;
+    clearTimers();
+    setVisible(new Set());
+    setCaption('');
+    setSpoken(0);
+    setPhase('playing');
+
+    const audioContext = contextRef.current ?? new AudioContext({ sampleRate: prepared.sampleRate });
+    contextRef.current = audioContext;
+    await audioContext.resume();
+
+    for (let segmentIndex = 0; segmentIndex < prepared.segments.length; segmentIndex += 1) {
+      if (stopRef.current) return;
+
+      const segment = prepared.segments[segmentIndex];
+      const base = offsets[segmentIndex] ?? 0;
+      const count = segment.shapes.length;
+      const encoded = prepared.audio?.[segmentIndex] ?? null;
+
+      let buffer: AudioBuffer | null = null;
+      if (encoded) {
+        try {
+          buffer = decodeAudio(encoded, prepared.sampleRate, audioContext);
+        } catch {
+          buffer = null;
+        }
+      }
+
+      const durationMs = buffer ? buffer.duration * 1000 : spokenSeconds(segment.say) * 1000;
+
+      setCaption(segment.say);
+      setSpoken(segmentIndex);
+
+      const reveal = (index: number) => {
+        setVisible(current => {
+          if (current.has(index)) return current;
+          const next = new Set(current);
+          next.add(index);
+          return next;
+        });
+      };
+
+      for (let step = 0; step < count; step += 1) {
+        const stroke = segment.shapes[step];
+        const scheduled = typeof stroke.delayMs === 'number'
+          ? Math.min(stroke.delayMs, Math.max(durationMs - 220, 0))
+          : (durationMs * step) / count;
+        if (scheduled <= 0) {
+          reveal(base + step);
+          continue;
+        }
+        timers.current.push(window.setTimeout(() => reveal(base + step), scheduled));
+      }
+
+      await new Promise<void>(resolve => {
+        if (!buffer) {
+          const timer = window.setTimeout(resolve, durationMs);
+          timers.current.push(timer);
+          return;
+        }
+        const source = audioContext.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioContext.destination);
+        source.onended = () => resolve();
+        source.start();
+      });
+    }
+
+    if (!stopRef.current) {
+      setVisible(new Set(flat.map(item => item.index)));
+      setPhase('done');
+    }
+  }, [clearTimers, flat, offsets, prepared]);
+
+  const stop = useCallback(() => {
+    stopRef.current = true;
+    clearTimers();
+    contextRef.current?.close().catch(() => undefined);
+    contextRef.current = null;
+    setPhase('idle');
+    setVisible(new Set());
+    setCaption('');
+    setSpoken(0);
+  }, [clearTimers]);
+
+  function goToLesson(id: string) {
+    setLessonId(id);
+    setPrepared(null);
+    setPhase('idle');
+    setError('');
+    window.history.replaceState(null, '', `/lesson?id=${id}`);
+    window.scrollTo({ top: 0 });
+  }
+
+  // ---------------------------------------------------------------- the lesson
+  if (lessonId) {
+    return (
+      <div className="min-h-screen bg-[#fbfaf6]" dir="rtl">
+        <header className="border-b border-neutral-200 bg-white/80 px-4 py-3">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
+            <a href="/lesson" className="flex items-center gap-1.5 text-xs font-medium text-neutral-600">
+              <ChevronLeft className="h-4 w-4 rotate-180" /> كل الدروس
+            </a>
+            <p className="text-[11px] text-neutral-500">Your prime · درس</p>
+          </div>
+        </header>
+
+        <main className="mx-auto max-w-5xl space-y-4 px-4 py-5">
+          {loading && (
+            <div className="flex items-center gap-2 text-sm text-neutral-500">
+              <Loader2 className="h-4 w-4 animate-spin" /> بجيب الدرس...
+            </div>
+          )}
+
+          {!loading && context && (
+            <>
+              <div className="rounded-2xl border border-neutral-200 bg-white p-5">
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="rounded-lg bg-neutral-900 px-2 py-1 font-medium text-white">
+                    {language.labelAr}
+                  </span>
+                  <span className="rounded-lg border border-neutral-300 px-2 py-1 text-neutral-600">
+                    {context.subject?.subject_name_ar || context.subject?.subject_name || 'مادة'}
+                  </span>
+                  {context.unit && (
+                    <span className="rounded-lg border border-neutral-300 px-2 py-1 text-neutral-600">
+                      {context.unit.name_ar || context.unit.name} · {TERM_LABELS[context.unit.term] || context.unit.term}
+                    </span>
+                  )}
+                </div>
+
+                <h1 className="mt-3 text-xl font-bold text-neutral-900">{lessonTitle}</h1>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+                    <p className="mb-1 flex items-center gap-1 text-[10px] font-medium text-neutral-500">
+                      <BookOpen className="h-3 w-3" /> الدرس بيتكلم عن
+                    </p>
+                    <p className="text-[13px] leading-6 text-neutral-800">{details.summary || '—'}</p>
+                  </div>
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+                    <p className="mb-1 flex items-center gap-1 text-[10px] font-medium text-neutral-500">
+                      <CheckCircle2 className="h-3 w-3" /> النقط المهمة
+                    </p>
+                    <p className="whitespace-pre-line text-[13px] leading-6 text-neutral-800">{details.keyPoints || '—'}</p>
+                  </div>
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+                    <p className="mb-1 flex items-center gap-1 text-[10px] font-medium text-neutral-500">
+                      <AlertTriangle className="h-3 w-3" /> ركّز على ده لو صعب
+                    </p>
+                    <p className="text-[13px] leading-6 text-neutral-800">{details.focusNote || '—'}</p>
+                  </div>
+                </div>
+
+                <p className="mt-3 flex items-center gap-1.5 text-[11px] text-neutral-500">
+                  <Languages className="h-3.5 w-3.5" />
+                  {language.code === 'ar'
+                    ? 'الدرس بيتشرح بالعربي المصري.'
+                    : `المحتوى بيتشرح ${language.labelNative}، والمدرّس بيتكلم حواليه بالمصري.`}
+                </p>
+
+                {!teachable && (
+                  <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[12px] leading-6 text-amber-900">
+                    الدرس ده لسه عليه اسمه بس — ناقص: {gaps.join(' و ')}. مش هيتشرح لحد ما المدرسة أو الأدمن
+                    يكتبوا تفاصيله، لأن المدرّس مش هيألّف محتوى من عنوان.
+                  </div>
+                )}
+
+                {error && (
+                  <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700">
+                    {error}
+                  </p>
+                )}
+
+                {teachable && !prepared && (
+                  <button
+                    onClick={() => void prepare(part)}
+                    disabled={phase === 'preparing'}
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    {phase === 'preparing' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    {phase === 'preparing' ? status || 'بحضّر…' : part > 1 ? `حضّر الجزء ${part}` : 'اشرحلي الدرس'}
+                  </button>
+                )}
+
+                {prepared && (
+                  <div className="mt-4 rounded-xl border border-neutral-200 bg-white px-3 py-2">
+                    <p className="text-[12px] font-medium text-neutral-800">
+                      الدرس بيتقسم أجزاء — إنت في الجزء {prepared.part}
+                      {prepared.total_parts && prepared.total_parts > 1
+                        ? ` من ${prepared.total_parts}`
+                        : ''}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-5 text-neutral-500">
+                      {prepared.total_parts && prepared.part >= prepared.total_parts
+                        ? 'ده آخر جزء في الدرس.'
+                        : 'فيه باقي بعد الجزء ده — دوس «كمّل الدرس» عشان تخلصه كله.'}
+                    </p>
+                  </div>
+                )}
+
+                {prepared && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {phase === 'playing' ? (
+                      <button onClick={stop} className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white">
+                        <Pause className="h-4 w-4" /> وقّف
+                      </button>
+                    ) : (
+                      <button onClick={() => void start()} className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white">
+                        {phase === 'done' ? <RotateCcw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                        {phase === 'done' ? 'من الأول' : `شغّل الجزء ${prepared.part}`}
+                      </button>
+                    )}
+
+                    {phase !== 'playing' && (
+                      <button
+                        onClick={() => void prepare(prepared.part + 1)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-800"
+                      >
+                        <Sparkles className="h-4 w-4" />
+                        {prepared.total_parts && prepared.part >= prepared.total_parts
+                          ? 'أعد الجزء الأخير'
+                          : `كمّل الدرس — الجزء ${prepared.part + 1}`}
+                      </button>
+                    )}
+
+                    <span className="text-[11px] text-neutral-500">
+                      {prepared.segments.length} جملة · صوت {prepared.voice} · جزء {prepared.part}
+                      {prepared.total_parts ? ` من ${prepared.total_parts}` : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {prepared && (
+                <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-[#fbfaf6]">
+                  <div className="flex items-center justify-center px-2 py-3">
+                    <BoardCanvas items={flat} visible={visible} />
+                  </div>
+                  <div className="border-t border-neutral-200 px-4 py-3">
+                    <p className="mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed text-neutral-800">
+                      {caption || 'دوس «شغّل» والسبورة هتترسم مع الكلام.'}
+                    </p>
+                    <p className="mt-1 text-center text-[10px] text-neutral-400">
+                      {phase === 'playing' ? `${spoken + 1} / ${prepared.segments.length}` : ' '}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {!loading && !context && !error && (
+            <p className="text-sm text-neutral-500">الدرس مش موجود.</p>
+          )}
+        </main>
+      </div>
+    );
+  }
+
+  // ------------------------------------------------------------------ the list
+  return (
+    <div className="min-h-screen bg-[#0b0b0b]" dir="rtl">
+      <header className="border-b border-[#1c1c1c] px-4 py-4">
+        <div className="mx-auto max-w-4xl">
+          <h1 className="text-lg font-bold text-white">دروسي</h1>
+          <p className="mt-1 text-xs text-neutral-400">
+            اختار مادة، وبعدين الوحدة، وافتح الدرس — هيتشرح من التفاصيل اللي المدرسة كتبتها.
+          </p>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl space-y-3 px-4 py-4">
+        {loading && (
+          <p className="flex items-center gap-2 text-sm text-neutral-400">
+            <Loader2 className="h-4 w-4 animate-spin" /> بجيب مناهجك...
+          </p>
+        )}
+
+        {error && (
+          <p className="rounded-xl border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-300">{error}</p>
+        )}
+
+        {!loading && !error && subjects.length === 0 && (
+          <p className="text-sm text-neutral-400">
+            مفيش مواد مسجلة على منهجك لسه. اختار منهجك من الرئيسية، أو كلّم المدرسة.
+          </p>
+        )}
+
+        {subjects.map(row => {
+          const language = subjectLanguage(row.language);
+          const open = openSubjectId === row.id;
+          return (
+            <div key={row.id} className="overflow-hidden rounded-xl border border-[#232323] bg-[#111]">
+              <button
+                onClick={() => setOpenSubjectId(open ? '' : row.id)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-right"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-white">
+                    {row.subject_name_ar || row.subject_name}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-neutral-500">
+                    بيتشرح {language.labelAr} · {row.term_model === 'full_year' ? 'سنة كاملة' : 'ترمين'}
+                  </span>
+                </span>
+                <ChevronDown className={`h-4 w-4 shrink-0 text-neutral-500 transition ${open ? 'rotate-180' : ''}`} />
+              </button>
+
+              {open && (
+                <div className="border-t border-[#232323] px-3 py-2">
+                  {units.length === 0 && (
+                    <p className="px-1 py-2 text-[11px] text-neutral-500">مفيش وحدات في المادة دي لسه.</p>
+                  )}
+                  {units.map(unitRow => (
+                    <div key={unitRow.id} className="mb-2">
+                      <p className="px-1 py-1 text-[11px] font-medium text-neutral-400">
+                        {unitRow.name_ar || unitRow.name} · {TERM_LABELS[unitRow.term] || unitRow.term}
+                      </p>
+                      <div className="space-y-1">
+                        {(unitRow.curriculum_lessons || [])
+                          .slice()
+                          .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+                          .map(lessonRow => {
+                            const ready = Boolean(lessonRow.summary && lessonRow.key_points);
+                            return (
+                              <button
+                                key={lessonRow.id}
+                                onClick={() => goToLesson(lessonRow.id)}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg bg-[#161616] px-3 py-2 text-right hover:bg-[#1c1c1c]"
+                              >
+                                <span className="min-w-0 truncate text-[12px] text-neutral-200">
+                                  {lessonRow.name_ar || lessonRow.name}
+                                </span>
+                                <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] ${ready ? 'bg-green-500/10 text-green-400' : 'bg-neutral-800 text-neutral-500'}`}>
+                                  {ready ? 'فيه تفاصيل' : 'اسم بس'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </main>
+    </div>
+  );
+}

@@ -27,6 +27,7 @@ import {
   Sun,
   CreditCard,
   Zap,
+  Layers,
   type LucideIcon,
 } from 'lucide-react';
 import type { Role } from '@/types';
@@ -68,6 +69,7 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
     { id: 'schools', label: 'المدارس', icon: School },
     { id: 'teachers', label: 'المدرّسين', icon: GraduationCap },
     { id: 'content', label: 'المحتوى', icon: BookOpen },
+    { id: 'content-builder', label: 'بناء المنهج', icon: Layers },
     { id: 'exams', label: 'الامتحانات', icon: ClipboardCheck },
     { id: 'paper-exams', label: 'تصحيح الورقي', icon: ScanLine },
     { id: 'ministry-import', label: 'فهارس الوزارة', icon: BookOpen },

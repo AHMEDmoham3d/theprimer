@@ -5,6 +5,7 @@ import { buildLessonExcerpt } from './_lessonSource.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
+import { TEACH_LANGUAGES, lessonBrief, teachLanguage } from './_teachBlocks.js';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
 // new provider spend. Audio is served from the same cache the tutor already
@@ -880,7 +881,286 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string; student_id?: string; part?: number };
+
+  // A student opening a lesson the school wrote. The lesson's details are the
+  // only source the tutor is given, the language is the subject's, and a lesson
+  // that carries only a name is refused instead of being invented.
+  if (body.action === 'teach' || body.action === 'teach_fill') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
+
+    const lessonId = String(body.lesson_id || '').trim();
+    if (!lessonId) return sendError(res, 400, 'الدرس مش محدد.');
+
+    const studentId = String(body.student_id || '').trim();
+    const { data: student } = await db
+      .from('students')
+      .select('id,name,content_access_enabled')
+      .eq('id', studentId)
+      .maybeSingle();
+
+    if (!student) return sendError(res, 403, 'افتح الدرس من حساب الطالب.');
+    if ((student as { content_access_enabled?: boolean }).content_access_enabled === false) {
+      return sendError(res, 403, 'الوصول للمحتوى مقفول على الحساب ده.');
+    }
+
+    const { data: lessonRow } = await db
+      .from('curriculum_lessons')
+      .select('id,name,name_ar,content,source_text,summary,key_points,focus_note,unit_id')
+      .eq('id', lessonId)
+      .maybeSingle();
+    if (!lessonRow) return sendError(res, 404, 'الدرس مش موجود.');
+
+    const { data: unitRow } = await db
+      .from('curriculum_units')
+      .select('name,name_ar,term,subject_id')
+      .eq('id', (lessonRow as { unit_id?: string }).unit_id || '')
+      .maybeSingle();
+
+    const { data: subjectRow } = unitRow?.subject_id
+      ? await db
+        .from('curriculum_grade_subjects')
+        .select('subject_name,subject_name_ar,language,grade')
+        .eq('id', unitRow.subject_id)
+        .maybeSingle()
+      : { data: null };
+
+    const lang = teachLanguage(subjectRow?.language);
+    const partIndex = Math.min(Math.max(Number(body.part) || 1, 1), 6);
+    const token = `teach_${lessonId}_${lang}_p${partIndex}`;
+
+    const { data: storedRow } = await db
+      .from('trial_lessons')
+      .select('id,content')
+      .eq('entry_token', token)
+      .maybeSingle();
+
+    const storedContent = (storedRow?.content || {}) as Record<string, unknown>;
+    const storedSegments = (Array.isArray(storedContent.segments) ? storedContent.segments : []) as Segment[];
+    const speechKey = process.env.GEMINI_API_KEY;
+
+    // Already prepared: serve what is stored and voice what is still missing.
+    // The part is paid for once, and every student after that opens it.
+    if (storedSegments.length > 0) {
+      const cached = await Promise.all(storedSegments.map(segment => readCachedSpeech(segment.say)));
+      const kept = mergeAudio(storedContent.audio, cached);
+      const missing = kept.filter(clip => !clip).length;
+      let audio = kept;
+      let pending = missing;
+
+      if (speechKey && missing > 0) {
+        const voiced = await voiceSegments(speechKey, storedSegments, kept, 30_000, 3);
+        audio = voiced.audio;
+        pending = voiced.pending;
+        await db
+          .from('trial_lessons')
+          .update({ content: { ...storedContent, audio } })
+          .eq('id', (storedRow as { id: string }).id);
+      }
+
+      return res.status(200).json({
+        title: String(storedContent.title || ''),
+        segments: storedSegments,
+        audio,
+        sampleRate: Number(storedContent.sampleRate) || SAMPLE_RATE,
+        voice: String(storedContent.voice || VOICE),
+        total: storedSegments.length,
+        pending,
+        part: partIndex,
+        total_parts: Number(storedContent.total_parts) || null,
+        language: lang,
+        prepared: true,
+      });
+    }
+
+    if (body.action === 'teach_fill') {
+      return sendError(res, 404, 'الجزء ده لسه ما اتولّدش.');
+    }
+
+    const brief = lessonBrief(lessonRow as Record<string, unknown>);
+    if (!brief.text || brief.missing.length === 2) {
+      return res.status(422).json({
+        error: 'الدرس ده لسه عليه اسمه بس: مفيش تفاصيل (بيتكلم عن إيه / النقط المهمة). مش هألّف محتوى من عنوان — المدرسة أو الأدمن لازم يكتبوا تفاصيله الأول.',
+        lesson_id: lessonId,
+        missing: brief.missing,
+      });
+    }
+
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
+
+    const languageInfo = TEACH_LANGUAGES[lang];
+    const lessonName = String(
+      (lessonRow as { name_ar?: string; name?: string }).name_ar
+      || (lessonRow as { name?: string }).name
+      || ''
+    );
+    const subjectName = String(subjectRow?.subject_name_ar || subjectRow?.subject_name || 'غير محددة');
+    const unitName = String(unitRow?.name_ar || unitRow?.name || 'غير محددة');
+
+    const teachPrompt = [
+      'أنت مدرّس مصري قدام سبورة، بتشرح درس من المنهج، والسبورة بتترسم مع كلامك.',
+      `الدرس: ${lessonName}. المادة: ${subjectName}. الوحدة: ${unitName}. الصف: ${subjectRow?.grade || 'غير محدد'}.`,
+      `الجزء المطلوب: ${partIndex}. ${partIndex === 1 ? 'ابدأ من أول فكرة في الدرس.' : 'كمّل من غير ما تعيد اللي قبله.'}`,
+      `لغة الشرح: ${languageInfo.name}. ${languageInfo.rule}`,
+      'مصدر الحقيقة الوحيد هو تفاصيل الدرس دي (اللي المدرسة كتبتها). ممنوع تألّف محتوى من عندك، وممنوع تتكلم عن العنوان كفكرة عامة:',
+      brief.text,
+      'شكل الرد:',
+      '- من ٦ لـ ٨ segments للجزء الواحد، وكل segment من ٦٠ لـ ١٠٠ كلمة كلام حقيقي عن الدرس.',
+      '- كل segment فيه بلوك على السبورة: notes لدرس مش رياضيات، أو math / mathline للرياضيات.',
+      '- سطور البلوك بنفس لغة المحتوى، وكل سطر معلومة من الدرس نفسه (تعريف، مثال، خطوة، غلطة شائعة) — مش كلام عام.',
+      '- ممنوع segment من غير بلوك على السبورة، وممنوع رسم أشكال هندسية أو إحداثيات في درس مش رياضيات.',
+      'رجّع JSON بالشكل ده بالظبط:',
+      '{"title":"عنوان الجزء","parts":3,"segments":[{"say":"فقرة شرح كاملة","shapes":[{"kind":"notes","text":["سطر أول","سطر تاني"]}]}]}',
+      'و"parts" = عدد أجزاء الدرس الكاملة اللي محتاجها الدرس ده (من ٢ لـ ٤). الطالب لازم يعرف إن فيه باقي.',
+      'مثال بلوك notes: {"kind":"notes","text":["Le article défini: le, la, les","le + nom masculin"]}',
+      'مثال بلوك رياضيات: {"kind":"math","nodes":[{"t":"text","v":"2x"},{"t":"op","v":"+"},{"t":"text","v":"5"},{"t":"op","v":"="},{"t":"text","v":"13"}]}',
+    ].join('\n');
+
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: CHAT_MODEL,
+          messages: [{ role: 'user', content: teachPrompt }],
+          temperature: 0.4,
+          max_completion_tokens: 3200,
+          response_format: { type: 'json_object' },
+          stream: false,
+        }),
+      });
+
+      const data = (await response.json().catch(() => null)) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        model?: string;
+        error?: { message?: string };
+      } | null;
+
+      if (!response.ok) {
+        const message = String(data?.error?.message || '');
+        const wait = Number((message.match(/try again in ([0-9.]+)s/i) || [])[1]);
+        return res.status(response.status === 429 ? 429 : 502).json({
+          error: 'المزوّد مش راضي يشرح دلوقتي. جرّب تاني بعد شوية.',
+          detail: message.slice(0, 300),
+          retry_after: Number.isFinite(wait) ? Math.ceil(wait) + 2 : 20,
+        });
+      }
+
+      const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '')) as {
+        title?: string;
+        parts?: unknown;
+        segments?: unknown;
+      };
+      const totalParts = Math.min(Math.max(Math.round(Number(parsed.parts) || 0), 0), 6) || null;
+      const cleaned = applyBoardHygiene(layoutMathFlow(layoutTriangleFurniture(cleanSegments(parsed.segments))));
+      const spokenChars = cleaned.reduce((total, segment) => total + segment.say.length, 0);
+      const withBoard = cleaned.filter(segment => segment.shapes.length > 0).length;
+
+      // A part that talks but never draws is not a board lesson, and a part
+      // that stops after two lines is the model giving up: both are refused,
+      // and nothing is stored or invoiced.
+      if (cleaned.length < 4 || spokenChars < 700 || withBoard < Math.ceil(cleaned.length / 2)) {
+        return res.status(502).json({
+          error: 'الجزء ده مرجّعش شرح صالح، فمفيش حاجة اتسجلت. جرّب تاني.',
+          segments: cleaned.length,
+          chars: spokenChars,
+          drawn: withBoard,
+          retry_after: 5,
+        });
+      }
+
+      const promptTokens = Number(data?.usage?.prompt_tokens) || 0;
+      const completionTokens = Number(data?.usage?.completion_tokens) || 0;
+      const model = String(data?.model || CHAT_MODEL);
+      const title = String(parsed.title || lessonName).slice(0, 80);
+
+      // Voicing is budgeted like every other lesson: what does not fit now is
+      // filled on the next open, and every line is cached the moment it lands.
+      let audio = await Promise.all(cleaned.map(segment => readCachedSpeech(segment.say)));
+      let pending = audio.filter(clip => !clip).length;
+
+      if (speechKey && pending > 0) {
+        const voiced = await voiceSegments(speechKey, cleaned, audio, 30_000, 3);
+        audio = voiced.audio;
+        pending = voiced.pending;
+      }
+
+      const term = unitRow?.term === 'first' ? 'term1' : unitRow?.term === 'second' ? 'term2' : 'full';
+
+      const { error: insertError } = await db.from('trial_lessons').insert({
+        curriculum: String(subjectRow?.subject_name_ar || subjectRow?.subject_name || '').slice(0, 120) || null,
+        stage: String(subjectRow?.grade || '').slice(0, 80) || null,
+        lesson_name: lessonName.slice(0, 120),
+        term,
+        language: lang,
+        students_count: 1,
+        prerequisites: [],
+        content: {
+          kind: 'board',
+          title,
+          segments: cleaned,
+          audio,
+          sampleRate: SAMPLE_RATE,
+          voice: VOICE,
+          language: lang,
+          part: partIndex,
+          total_parts: totalParts,
+          lesson_id: lessonId,
+        },
+        // A prepared part is not a link: nothing opens it as one, it is read
+        // back by lesson, language and part.
+        entry_token: token,
+        status: 'used',
+        used_at: new Date().toISOString(),
+        model,
+        tokens_used: promptTokens + completionTokens,
+        cost_usd: estimateCostUsd(promptTokens, completionTokens),
+        created_by: 'school-content',
+      });
+
+      if (insertError) {
+        console.warn('teach lesson store skipped', insertError.message);
+      }
+
+      try {
+        await recordUsage({
+          studentId: String((student as { id?: string }).id || '') || null,
+          studentName: String((student as { name?: string }).name || 'طالب'),
+          type: 'board_lesson',
+          subject: subjectName,
+          promptTokens,
+          completionTokens,
+          model,
+        });
+      } catch (error) {
+        console.warn('teach usage logging skipped', error);
+      }
+
+      return res.status(200).json({
+        title,
+        segments: cleaned,
+        audio,
+        sampleRate: SAMPLE_RATE,
+        voice: VOICE,
+        total: cleaned.length,
+        pending,
+        part: partIndex,
+        total_parts: totalParts,
+        language: lang,
+        model,
+      });
+    } catch (error) {
+      return res.status(502).json({
+        error: 'الشرح فشل. جرّب تاني.',
+        detail: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+        retry_after: 10,
+      });
+    }
+  }
+
 
   // A lesson stored before a whole lesson could be voiced fills the rest the
   // first time someone opens it: the opener holds the session key, and every
