@@ -5,7 +5,7 @@ import { buildLessonExcerpt } from './_lessonSource.js';
 import { layoutTriangleFurniture } from './_boardLayout.js';
 import { applyBoardHygiene, checkArithmetic, cleanMathBlock, isBoardBlock, isMathBlock, layoutMathFlow } from './_boardMath.js';
 import { createHash, randomBytes } from 'crypto';
-import { TEACH_LANGUAGES, lessonBrief, teachLanguage } from './_teachBlocks.js';
+import { TEACH_LANGUAGES, fixElision, languageNeedsElision, lessonBrief, teachLanguage } from './_teachBlocks.js';
 
 // The demo has to open for him on a preview link, with no admin sign-in and no
 // new provider spend. Audio is served from the same cache the tutor already
@@ -1005,6 +1005,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       `الدرس: ${lessonName}. المادة: ${subjectName}. الوحدة: ${unitName}. الصف: ${subjectRow?.grade || 'غير محدد'}.`,
       `الجزء المطلوب: ${partIndex}. ${partIndex === 1 ? 'ابدأ من أول فكرة في الدرس.' : 'كمّل من غير ما تعيد اللي قبله.'}`,
       `لغة الشرح: ${languageInfo.name}. ${languageInfo.rule}`,
+      languageNeedsElision(lang)
+        ? 'قاعدة إلزامية في اللغة دي: الإليزيون. الأداة المعرفة قبل حرف متحرك بتندمج: l\'article مش le article، l\'école مش la école، l\'amico مش lo amico، l\'italiano مش la italiano. أي عنوان أو سطر على السبورة فيه أداة قبل حرف متحرك لازم يتكتب بالشكل المضغوط ده.'
+        : '',
       'مصدر الحقيقة الوحيد هو تفاصيل الدرس دي (اللي المدرسة كتبتها). ممنوع تألّف محتوى من عندك، وممنوع تتكلم عن العنوان كفكرة عامة:',
       brief.text,
       'شكل الرد:',
@@ -1076,7 +1079,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const promptTokens = Number(data?.usage?.prompt_tokens) || 0;
       const completionTokens = Number(data?.usage?.completion_tokens) || 0;
       const model = String(data?.model || CHAT_MODEL);
-      const title = String(parsed.title || lessonName).slice(0, 80);
+      // Elision is corrected on the text that reaches the board, not left to
+      // the model: "Le article défini" teaches the wrong article.
+      if (languageNeedsElision(lang)) {
+        cleaned.forEach(segment => {
+          segment.say = fixElision(segment.say);
+          segment.shapes.forEach(shape => {
+            const block = shape as unknown as { kind?: string; text?: unknown };
+            if (block.kind === 'notes' && Array.isArray(block.text)) {
+              block.text = (block.text as string[]).map(line => fixElision(line));
+            }
+          });
+        });
+      }
+
+      const title = (languageNeedsElision(lang) ? fixElision(String(parsed.title || lessonName)) : String(parsed.title || lessonName)).slice(0, 80);
 
       // Voicing is budgeted like every other lesson: what does not fit now is
       // filled on the next open, and every line is cached the moment it lands.

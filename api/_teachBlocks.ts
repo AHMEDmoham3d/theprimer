@@ -74,3 +74,21 @@ export function lessonBrief(row: {
   return { text: parts.join('\n\n'), missing };
 }
 
+
+// ---------------------------------------------------------------------------
+// Elision, checked instead of trusted
+//
+// "Le article défini" is wrong French: le/la/lo before a vowel (or a mute h)
+// become l'. A lesson that teaches the definite articles cannot carry the wrong
+// form of the article on its own board, so the rule is enforced on the text
+// that reaches the board — the prompt asks for it, and this makes sure.
+// ---------------------------------------------------------------------------
+const ELISION = /\b(le|la|lo|Le|La|Lo|LE|LA|LO)\s+([aeiouàâäéèêëîïôöûüùhA-ZÀ-Ü])/g;
+
+export function fixElision(text: string): string {
+  return String(text || '').replace(ELISION, (_match, _article, next: string) => `l'${next}`);
+}
+
+export function languageNeedsElision(lang: string): boolean {
+  return lang === 'fr' || lang === 'it';
+}
