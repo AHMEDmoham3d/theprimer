@@ -9,6 +9,7 @@ import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/boar
 import { AskCallout, AskDock, type AskAnswer } from '@/components/board/AskBoard';
 import { LessonPlayer } from '@/lib/lessonPlayer';
 import { blobToBase64, createPushToTalk, type PushToTalk } from '@/lib/pushToTalk';
+import { LessonListener } from '@/lib/lessonListener';
 import { fetchStudentCurriculum } from '@/lib/studentCurriculum';
 import { readLessonDetails, lessonIsTeachable, lessonGaps, subjectLanguage, TERM_LABELS } from '@/lib/lessonDetails';
 import type { CurriculumSubjectRow } from '@/lib/db';
@@ -103,9 +104,14 @@ export default function StudentLesson() {
   const [speaking, setSpeaking] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  // The lesson listens while it teaches: 'listening' means the microphone is
+  // open, 'denied' means the student said no and the lesson still works.
+  const [voiceState, setVoiceState] = useState<'off' | 'listening' | 'denied'>('off');
+  const [voiceHint, setVoiceHint] = useState('');
 
   const playerRef = useRef<LessonPlayer | null>(null);
   const talkRef = useRef<PushToTalk | null>(null);
+  const listenerRef = useRef<LessonListener | null>(null);
 
   const flat = useMemo<BoardItem[]>(() => {
     if (!prepared) return [];
@@ -355,8 +361,15 @@ export default function StudentLesson() {
       setSpoken(0);
     }
 
+    // The first play is the gesture that lets the browser open the microphone.
+    if (listenerRef.current && voiceState !== 'denied') {
+      void listenerRef.current.start().then(ok => {
+        setVoiceState(ok ? 'listening' : 'denied');
+      });
+    }
+
     await player.play();
-  }, [logPause, phase]);
+  }, [logPause, phase, voiceState]);
 
   const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
     if (!lessonId) return;
@@ -418,6 +431,7 @@ export default function StudentLesson() {
     const position = player ? player.pause() : { segment: spoken, elapsedMs: 0 };
     if (wasPlaying) logPause(position);
 
+    listenerRef.current?.suspend();
     setDraft('');
     setAskError('');
     setAnswerOpen(true);
@@ -517,8 +531,63 @@ export default function StudentLesson() {
 
   const resumeAfterAnswer = useCallback(() => {
     setAnswerOpen(false);
+    listenerRef.current?.resume();
     void playerRef.current?.play();
   }, []);
+
+  // One listener for the open lesson. It is created once per prepared part and
+  // closed when the part is left; the page only tells it when to open the mic
+  // and when to stop hearing (while the tutor's own answer is playing).
+  useEffect(() => {
+    if (!prepared || voiceState === 'denied') return undefined;
+
+    const listener = new LessonListener({
+      onSpeechStart: () => {
+        const player = playerRef.current;
+        if (player?.currentState === 'playing') {
+          const position = player.pause();
+          logPause(position);
+        }
+        setVoiceHint('سامعك…');
+      },
+      onTranscript: text => {
+        setVoiceHint('');
+        const clean = text.trim();
+        // "استنى" on its own is a stop, not a question: the lesson waits, and
+        // the student says what they want next.
+        if (/^(استنى|استني|استنوا|وقف|وقفي|لحظة|لحظه|معلش|ثانية|ثانيه|stop|wait)[\s.!،؟]*$/i.test(clean)) {
+          setVoiceHint('الدرس واقف — اسأل سؤالك، أو دوس «كمّل».');
+          setAskOpen(true);
+          return;
+        }
+        if (clean.length < 3) return;
+        setAskOpen(true);
+        void askQuestion(clean);
+      },
+      onError: message => setVoiceHint(message),
+      onDenied: () => {
+        setVoiceState('denied');
+        setVoiceHint('الميكروفون مقفول — تقدر تسأل بالكتابة أو تدوس المايك.');
+      },
+      transcribe: async ({ base64, mimeType }) => {
+        const response = await fetch('/api/board-lesson', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'ask_audio', audioBase64: base64, mimeType }),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(payload?.error || 'مسعتش السؤال. جرّب تكتبه.');
+        return String(payload?.text || '');
+      },
+    });
+
+    listenerRef.current = listener;
+
+    return () => {
+      listener.stop();
+      if (listenerRef.current === listener) listenerRef.current = null;
+    };
+  }, [askQuestion, logPause, prepared, voiceState]);
 
   function goToLesson(id: string) {
     setLessonId(id);
@@ -705,6 +774,14 @@ export default function StudentLesson() {
                       {prepared.segments.length} جملة · صوت {prepared.voice} · جزء {prepared.part}
                       {prepared.total_parts ? ` من ${prepared.total_parts}` : ''}
                     </span>
+
+                    <span className="text-[11px] text-neutral-500">
+                      {voiceState === 'listening'
+                        ? '🎙️ بيسمعك — اتكلم في أي وقت والدرس هيوقف'
+                        : voiceState === 'denied'
+                          ? 'الميكروفون مقفول — اسأل بالكتابة'
+                          : 'دوس «شغّل» وهيسمعك'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -736,6 +813,9 @@ export default function StudentLesson() {
                   )}
 
                   <div className="border-t border-neutral-200 px-4 py-3">
+                    {voiceHint && (
+                      <p className="mx-auto mb-1 max-w-3xl text-center text-[11px] text-amber-700">{voiceHint}</p>
+                    )}
                     <p className="mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed text-neutral-800">
                       {phase === 'paused'
                         ? 'الشرح واقف — اسأل براحتك، و«كمّل الشرح» يرجّعك لنفس المكان.'

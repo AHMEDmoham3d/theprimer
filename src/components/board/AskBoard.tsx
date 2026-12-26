@@ -200,8 +200,15 @@ export function AskCallout({ answer, busy, error, speaking, onResume, onClose }:
             </button>
             <span className="text-[10px] text-neutral-400">
               الرد في {Math.max(1, Math.round(answer.latencyMs / 100) / 10)} ثانية
-              {answer.voiceMs ? ` · الصوت في ${Math.max(1, Math.round(answer.voiceMs / 100) / 10)} ثانية` : ' · من غير صوت'}
+              {answer.voiceMs
+                ? ` · الصوت في ${Math.max(1, Math.round(answer.voiceMs / 100) / 10)} ثانية`
+                : ''}
             </span>
+            {!answer.voiceMs && !busy && (
+              <span className="rounded-lg bg-neutral-100 px-2 py-1 text-[10px] text-neutral-600">
+                الصوت مش متاح دلوقتي — الرد مكتوب على السبورة
+              </span>
+            )}
           </div>
         </>
       )}
