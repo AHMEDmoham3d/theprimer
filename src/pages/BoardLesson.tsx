@@ -54,6 +54,8 @@ export default function BoardLesson() {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceState, setVoiceState] = useState<'off' | 'listening' | 'denied'>('off');
+  // A refusal must not rebuild the listener; the effect that owns it reads this.
+  const voiceDeniedRef = useRef(false);
   const [voiceHint, setVoiceHint] = useState('');
 
   const playerRef = useRef<LessonPlayer | null>(null);
@@ -311,14 +313,14 @@ export default function BoardLesson() {
       setSpoken(0);
     }
 
-    if (listenerRef.current && voiceState !== 'denied') {
+    if (listenerRef.current && !voiceDeniedRef.current) {
       void listenerRef.current.start().then(ok => {
         setVoiceState(ok ? 'listening' : 'denied');
       });
     }
 
     await player.play();
-  }, [logPause, phase, voiceState]);
+  }, [logPause, phase]);
 
   const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
     void fetch('/api/board-lesson', {
@@ -487,7 +489,7 @@ export default function BoardLesson() {
 
   // The board listens while it teaches: the student talks, the narration stops.
   useEffect(() => {
-    if (!lesson || voiceState === 'denied') return undefined;
+    if (!lesson || voiceDeniedRef.current) return undefined;
 
     const listener = new LessonListener({
       onSpeechStart: () => {
@@ -512,6 +514,7 @@ export default function BoardLesson() {
       },
       onError: message => setVoiceHint(message),
       onDenied: () => {
+        voiceDeniedRef.current = true;
         setVoiceState('denied');
         setVoiceHint('الميكروفون مقفول — تقدر تسأل بالكتابة أو تدوس المايك.');
       },
@@ -533,7 +536,7 @@ export default function BoardLesson() {
       listener.stop();
       if (listenerRef.current === listener) listenerRef.current = null;
     };
-  }, [lesson, voiceState]);
+  }, [lesson]);
 
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);

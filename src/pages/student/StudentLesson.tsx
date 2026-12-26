@@ -107,6 +107,8 @@ export default function StudentLesson() {
   // The lesson listens while it teaches: 'listening' means the microphone is
   // open, 'denied' means the student said no and the lesson still works.
   const [voiceState, setVoiceState] = useState<'off' | 'listening' | 'denied'>('off');
+  // A refusal must not rebuild the listener; the effect that owns it reads this.
+  const voiceDeniedRef = useRef(false);
   const [voiceHint, setVoiceHint] = useState('');
 
   const playerRef = useRef<LessonPlayer | null>(null);
@@ -368,14 +370,14 @@ export default function StudentLesson() {
     }
 
     // The first play is the gesture that lets the browser open the microphone.
-    if (listenerRef.current && voiceState !== 'denied') {
+    if (listenerRef.current && !voiceDeniedRef.current) {
       void listenerRef.current.start().then(ok => {
         setVoiceState(ok ? 'listening' : 'denied');
       });
     }
 
     await player.play();
-  }, [logPause, phase, voiceState]);
+  }, [logPause, phase]);
 
   const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
     if (!lessonId) return;
@@ -547,7 +549,7 @@ export default function StudentLesson() {
   // closed when the part is left; the page only tells it when to open the mic
   // and when to stop hearing (while the tutor's own answer is playing).
   useEffect(() => {
-    if (!prepared || voiceState === 'denied') return undefined;
+    if (!prepared || voiceDeniedRef.current) return undefined;
 
     const listener = new LessonListener({
       onSpeechStart: () => {
@@ -574,6 +576,7 @@ export default function StudentLesson() {
       },
       onError: message => setVoiceHint(message),
       onDenied: () => {
+        voiceDeniedRef.current = true;
         setVoiceState('denied');
         setVoiceHint('الميكروفون مقفول — تقدر تسأل بالكتابة أو تدوس المايك.');
       },
@@ -595,7 +598,7 @@ export default function StudentLesson() {
       listener.stop();
       if (listenerRef.current === listener) listenerRef.current = null;
     };
-  }, [prepared, voiceState]);
+  }, [prepared]);
 
   function goToLesson(id: string) {
     setLessonId(id);
