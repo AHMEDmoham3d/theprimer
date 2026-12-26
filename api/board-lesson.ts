@@ -882,7 +882,7 @@ function serviceDb() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
 
-  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string; student_id?: string; part?: number };
+  const body = (req.body || {}) as { topic?: string; probe?: boolean; students?: unknown; entry?: string; session?: string; deliver?: boolean; students_count?: unknown; audience?: string; cleanup?: string; dry?: boolean; curriculum?: string; stage?: string; term?: string; language?: string; action?: string; lesson_id?: string; part_index?: number; audio_limit?: number; lesson_content?: string; lesson_url?: string; student_id?: string; part?: number; question?: string; segment?: number; position_ms?: number; answer?: string; audioBase64?: string; mimeType?: string };
 
   // A student opening a lesson the school wrote. The lesson's details are the
   // only source the tutor is given, the language is the subject's, and a lesson
@@ -1195,6 +1195,359 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // A lesson stored before a whole lesson could be voiced fills the rest the
   // first time someone opens it: the opener holds the session key, and every
   // line is cached, so the spend happens once for every student after that.
+
+  // ------------------------------------------------------------- stop and ask
+  //
+  // A student stops the explanation and asks a question. The answer is written
+  // from the lesson's own content only, drawn on the board beside what was
+  // being explained, and logged with the place the student stopped at — the
+  // record a per-student profile is built from later. Nothing here guesses who
+  // the student is or what they already know: it answers what they asked.
+  if (body.action === 'ask' || body.action === 'ask_voice' || body.action === 'ask_audio' || body.action === 'pause') {
+    const db = serviceDb();
+    if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
+
+    const startedAt = Date.now();
+    const part = Math.min(Math.max(Number(body.part) || 1, 1), 12);
+    const segmentIndex = Math.max(Number(body.segment) || 0, 0);
+    const lessonId = String(body.lesson_id || '').trim();
+    const entryToken = String(body.entry || '').trim();
+    const sessionKey = String(body.session || '').trim();
+    const studentId = String(body.student_id || '').trim();
+    const positionMs = Math.max(Number(body.position_ms) || 0, 0);
+
+    // A question asked by voice: the recording is transcribed here, on the
+    // same board the answer will be written on, so the student never leaves
+    // the lesson to ask.
+    if (body.action === 'ask_audio') {
+      const speechKey = process.env.GROQ_API_KEY;
+      if (!speechKey) return sendError(res, 500, 'خدمة الصوت مش مضبوطة على الخادم.');
+
+      const raw = String(body.audioBase64 || '').replace(/^data:audio\/[^;]+;base64,/, '').trim();
+      const mimeType = String(body.mimeType || '').split(';')[0].trim().toLowerCase();
+      const extensions: Record<string, string> = {
+        'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mp4': 'mp4', 'audio/mpeg': 'mp3',
+      };
+      const extension = extensions[mimeType];
+      if (!extension || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw)) {
+        return sendError(res, 400, 'الصوت مش مقروء.');
+      }
+
+      const bytes = Buffer.from(raw, 'base64');
+      if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
+        return sendError(res, 413, 'الصوت طويل أوي. اسأل في جملة واحدة.');
+      }
+
+      const audioBlob = new Blob(
+        [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+        { type: mimeType }
+      );
+      const form = new FormData();
+      form.append('file', audioBlob, `question.${extension}`);
+      form.append('model', 'whisper-large-v3');
+      form.append('language', 'ar');
+      form.append('response_format', 'json');
+      form.append('temperature', '0');
+      form.append(
+        'prompt',
+        [
+          'The speaker is an Egyptian student asking a question about a school lesson.',
+          'Transcribe exactly what the speaker says in Egyptian Arabic, in Arabic script.',
+          'Preserve English words and technical terms in English.',
+          'Do not translate, paraphrase or correct the speaker.',
+        ].join(' ')
+      );
+
+      const transcribed = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${speechKey.trim()}` },
+        body: form,
+      });
+
+      if (!transcribed.ok) {
+        return res.status(502).json({ error: 'مسعتش السؤال. جرّب تكتبه.', text: '' });
+      }
+
+      const result = (await transcribed.json().catch(() => null)) as { text?: string } | null;
+      const text = String(result?.text || '').trim().slice(0, 600);
+      return res.status(200).json({ text, hasSpeech: Boolean(text) });
+    }
+
+    // Where the student stopped is worth keeping on its own: the parts they
+    // stop in are the parts that need a better explanation.
+    if (body.action === 'pause') {
+      const { error: pauseError } = await db.from('lesson_questions').insert({
+        kind: 'pause',
+        student_id: studentId || null,
+        lesson_id: lessonId || null,
+        entry_token: entryToken || null,
+        part,
+        segment_index: segmentIndex,
+        position_ms: Math.round(positionMs),
+      });
+      if (pauseError) console.warn('pause log skipped', pauseError.message);
+      return res.status(200).json({ logged: true });
+    }
+
+    const question = String(body.question || '').trim().slice(0, 600);
+    if (question.length < 2) return sendError(res, 400, 'اكتب سؤالك الأول.');
+
+    // What the student is being taught, from the board they are looking at.
+    let title = '';
+    let says: string[] = [];
+    let sourceLessonId = lessonId;
+
+    if (entryToken) {
+      const { data: row } = await db
+        .from('trial_lessons')
+        .select('id,lesson_name,content')
+        .eq('entry_token', entryToken)
+        .maybeSingle();
+      const content = (row?.content || {}) as Record<string, unknown>;
+      const storedKey = String(content.session_key || '');
+      if (storedKey && sessionKey && storedKey !== sessionKey) {
+        return sendError(res, 403, 'اللينك مش مفتوح من هنا.');
+      }
+      const segments = Array.isArray(content.segments) ? (content.segments as { say?: string }[]) : [];
+      says = segments.map(item => String(item?.say || '')).filter(Boolean);
+      title = String(content.title || row?.lesson_name || '');
+      sourceLessonId = String(content.lesson_id || '') || lessonId;
+    }
+
+    if (says.length === 0 && sourceLessonId) {
+      // The prepared part the board plays: the answer is written from the same
+      // words the student heard, so a part that was already explained is never
+      // answered from a different lesson.
+      const { data: rows } = await db
+        .from('trial_lessons')
+        .select('id,content')
+        .like('entry_token', `teach_${sourceLessonId}_%`);
+      const stored = (rows || []).map(row => ({ row, content: (row.content || {}) as Record<string, unknown> }));
+      const match = stored.find(item => Number(item.content.part || 1) === part) || stored[0];
+      if (match) {
+        const segments = Array.isArray(match.content.segments) ? (match.content.segments as { say?: string }[]) : [];
+        says = segments.map(item => String(item?.say || '')).filter(Boolean);
+        title = title || String(match.content.title || '');
+      }
+    }
+
+    let details = '';
+    if (sourceLessonId) {
+      const { data: lessonRow } = await db
+        .from('curriculum_lessons')
+        .select('name,name_ar,summary,key_points,focus_note,source_text,content')
+        .eq('id', sourceLessonId)
+        .maybeSingle();
+      if (lessonRow) {
+        title = title || String(lessonRow.name_ar || lessonRow.name || '');
+        details = [
+          String(lessonRow.summary || '').trim(),
+          String(lessonRow.key_points || '').trim(),
+          String(lessonRow.focus_note || '').trim(),
+          String(lessonRow.source_text || lessonRow.content || '').trim().slice(0, 3000),
+        ].filter(Boolean).join('\n');
+      }
+    }
+
+    const sourceText = [details, says.join('\n')].filter(Boolean).join('\n').trim();
+
+    // A lesson that carries only its name is not taught, and it is not
+    // answered from a model's memory either: the student is told the truth.
+    if (!sourceText) {
+      const honest = 'الدرس ده لسه عليه اسمه بس، مفيش شرح مكتوب أجاوب منه. مش هألّف إجابة من عندي.';
+      const { error: emptyError } = await db.from('lesson_questions').insert({
+        kind: 'ask',
+        student_id: studentId || null,
+        lesson_id: sourceLessonId || null,
+        entry_token: entryToken || null,
+        part,
+        segment_index: segmentIndex,
+        position_ms: Math.round(positionMs),
+        question,
+        answer: honest,
+        scope: 'no_content',
+        latency_ms: Date.now() - startedAt,
+      });
+      if (emptyError) console.warn('ask log skipped', emptyError.message);
+      return res.status(200).json({
+        answer: honest,
+        scope: 'no_content',
+        board: [],
+        audio: null,
+        sampleRate: SAMPLE_RATE,
+        latency_ms: Date.now() - startedAt,
+      });
+    }
+
+    // A prepared answer is served again for the same question on the same
+    // part: a second student asking what the first one asked costs nothing.
+    const questionKey = createHash('sha256')
+      .update(`${sourceLessonId || entryToken}|${part}|${question.replace(/\s+/g, ' ').trim()}`)
+      .digest('hex');
+
+    if (body.action === 'ask_voice') {
+      // The voice is fetched on its own so the written answer is on the board
+      // while the speech is still being made.
+      const spokenText = String(body.answer || '').trim().slice(0, 700);
+      if (!spokenText) return sendError(res, 400, 'مفيش نص يتقال.');
+      const cached = await readCachedSpeech(spokenText);
+      if (cached) {
+        return res.status(200).json({ audio: cached, sampleRate: SAMPLE_RATE, cached: true, latency_ms: Date.now() - startedAt });
+      }
+      const speechKey = process.env.GEMINI_API_KEY;
+      if (!speechKey) return res.status(200).json({ audio: null, sampleRate: SAMPLE_RATE, reason: 'no-key' });
+      try {
+        if (!(await ttsReserve())) return res.status(200).json({ audio: null, sampleRate: SAMPLE_RATE, reason: 'budget' });
+      } catch {
+        return res.status(200).json({ audio: null, sampleRate: SAMPLE_RATE, reason: 'budget' });
+      }
+      const spoken = await speak(speechKey, spokenText, 20_000, 2);
+      if (!spoken.audio) {
+        return res.status(200).json({ audio: null, sampleRate: SAMPLE_RATE, reason: 'provider', detail: spoken.detail });
+      }
+      await writeCachedSpeech(spokenText, spoken.audio);
+      return res.status(200).json({ audio: spoken.audio, sampleRate: SAMPLE_RATE, latency_ms: Date.now() - startedAt });
+    }
+
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) return sendError(res, 500, 'مفتاح الموديل مش مضبوط على الخادم.');
+
+    const askPrompt = [
+      'أنت المدرّس اللي بيشرح الدرس ده على السبورة، وطالب وقّف الشرح عشان يسأل سؤال.',
+      title ? `الدرس: ${title}.` : '',
+      'مصدر الحقيقة الوحيد هو محتوى الدرس ده بالظبط:',
+      '"""',
+      sourceText.slice(0, 6000),
+      '"""',
+      'السؤال:',
+      question,
+      'قواعد إلزامية:',
+      '- جاوب من محتوى الدرس ده بس. ممنوع تجيب معلومة من بره الدرس.',
+      '- لو السؤال مش موجود في الدرس، خلي scope = "outside"، واكتب في answer جملة واحدة صريحة إن الحاجة دي مش في الدرس ده، واذكر أقرب حاجة في الدرس ليها من المحتوى اللي فوق، من غير ما تخترع.',
+      '- answer هتتقال بصوت: من ٢٥ لـ ٦٠ كلمة، مصري بسيط، وتبدأ بالجواب على طول من غير مقدمات.',
+      '- board: من سطر لـ ٤ سطور قصيرة (كل سطر أقل من ٦٠ حرف) هتتكتب على السبورة جنب الشرح: خلاصة الجواب أو الخطوة.',
+      '- لو الدرس رياضيات والجواب فيه معادلة، استخدم {"kind":"math","nodes":[...]} بدل notes، بنفس شكل {"t":"text","v":"2x"},{"t":"op","v":"+"}.',
+      'رجّع JSON بالشكل ده بالظبط: {"scope":"lesson","answer":"...","board":{"kind":"notes","text":["سطر أول","سطر تاني"]}}',
+    ].filter(Boolean).join('\n');
+
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: CHAT_MODEL,
+          messages: [{ role: 'user', content: askPrompt }],
+          temperature: 0.3,
+          max_completion_tokens: 900,
+          response_format: { type: 'json_object' },
+          stream: false,
+        }),
+      });
+
+      const data = (await response.json().catch(() => null)) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        model?: string;
+        error?: { message?: string };
+      } | null;
+
+      if (!response.ok) {
+        const message = String(data?.error?.message || '');
+        const wait = Number((message.match(/try again in ([0-9.]+)s/i) || [])[1]);
+        return res.status(response.status === 429 ? 429 : 502).json({
+          error: 'مش قادر أجاوب دلوقتي. جرّب تاني بعد شوية.',
+          detail: message.slice(0, 300),
+          retry_after: Number.isFinite(wait) ? Math.ceil(wait) + 2 : 10,
+        });
+      }
+
+      const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content || '{}')) as {
+        scope?: string;
+        answer?: string;
+        board?: unknown;
+      };
+
+      const answer = String(parsed.answer || '').trim().slice(0, 700);
+      if (!answer) {
+        return res.status(502).json({ error: 'الرد جه فاضي. جرّب تسأل تاني.', retry_after: 5 });
+      }
+
+      // Only the two block kinds the board can draw are accepted; anything else
+      // is dropped rather than drawn as a broken shape.
+      const boardInput = Array.isArray(parsed.board) ? parsed.board : parsed.board ? [parsed.board] : [];
+      const shapes: Stroke[] = [];
+      boardInput.slice(0, 2).forEach(item => {
+        const block = (item || {}) as Record<string, unknown>;
+        if (block.kind === 'notes') {
+          const lines = (Array.isArray(block.text) ? block.text : [])
+            .map(line => String(line || '').trim().slice(0, 80))
+            .filter(Boolean)
+            .slice(0, 4);
+          if (lines.length > 0) shapes.push({ kind: 'notes', text: lines } as unknown as Stroke);
+          return;
+        }
+        if (block.kind === 'math' || block.kind === 'mathline') {
+          const cleaned = cleanStroke({ ...block, kind: block.kind });
+          if (cleaned) shapes.push(cleaned);
+        }
+      });
+
+      const scope = String(parsed.scope || 'lesson') === 'outside' ? 'outside' : 'lesson';
+      const promptTokens = Number(data?.usage?.prompt_tokens) || 0;
+      const completionTokens = Number(data?.usage?.completion_tokens) || 0;
+      const model = String(data?.model || CHAT_MODEL);
+
+      const { error: logError } = await db.from('lesson_questions').insert({
+        kind: 'ask',
+        student_id: studentId || null,
+        lesson_id: sourceLessonId || null,
+        entry_token: entryToken || null,
+        part,
+        segment_index: segmentIndex,
+        position_ms: Math.round(positionMs),
+        question,
+        question_hash: questionKey,
+        answer,
+        scope,
+        board: shapes as unknown as Record<string, unknown>[],
+        model,
+        tokens: promptTokens + completionTokens,
+        latency_ms: Date.now() - startedAt,
+      });
+      if (logError) console.warn('ask log skipped', logError.message);
+
+      try {
+        await recordUsage({
+          studentId: studentId || null,
+          studentName: 'طالب',
+          type: 'board_question',
+          subject: null,
+          promptTokens,
+          completionTokens,
+          model,
+        });
+      } catch (error) {
+        console.warn('ask usage logging skipped', error);
+      }
+
+      return res.status(200).json({
+        answer,
+        scope,
+        board: shapes,
+        audio: null,
+        sampleRate: SAMPLE_RATE,
+        model,
+        latency_ms: Date.now() - startedAt,
+      });
+    } catch (error) {
+      return res.status(502).json({
+        error: 'الرد فشل. جرّب تسأل تاني.',
+        detail: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+        retry_after: 10,
+      });
+    }
+  }
+
   if (body.action === 'fill') {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');

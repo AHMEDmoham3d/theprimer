@@ -1,11 +1,14 @@
 import { humanError } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Pause, Play, RotateCcw } from 'lucide-react';
+import { Loader2, MessageCircleQuestion, Pause, Play, RotateCcw } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
 import { studentAccountRequest } from '@/lib/studentAuth';
 import { verifyAdminSession } from '@/lib/adminCurriculumApi';
 import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
+import { AskCallout, AskDock, type AskAnswer } from '@/components/board/AskBoard';
+import { LessonPlayer } from '@/lib/lessonPlayer';
+import { blobToBase64, createPushToTalk, type PushToTalk } from '@/lib/pushToTalk';
 
 type Stroke = BoardStroke;
 type Segment = { say: string; shapes: Stroke[] };
@@ -32,43 +35,26 @@ const BOARD = '#fbfaf6';
 // board, each remembering which spoken line it belongs to.
 type Flat = BoardItem;
 
-function decodeAudio(base64: string, sampleRate: number, context: AudioContext) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-
-  const samples = new Float32Array(Math.floor(bytes.length / 2));
-  const view = new DataView(bytes.buffer);
-
-  for (let index = 0; index < samples.length; index += 1) {
-    samples[index] = view.getInt16(index * 2, true) / 32768;
-  }
-
-  const buffer = context.createBuffer(1, samples.length, sampleRate);
-  buffer.copyToChannel(samples, 0);
-
-  return buffer;
-}
-
-function spokenSeconds(text: string) {
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(words / 2.4, 1.2);
-}
-
 export default function BoardLesson() {
   const [lesson, setLesson] = useState<Lesson | null>(null);
-  const [phase, setPhase] = useState<'loading' | 'idle' | 'playing' | 'done' | 'error'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'idle' | 'playing' | 'paused' | 'done' | 'error'>('loading');
   const [error, setError] = useState('');
   const [visible, setVisible] = useState<Set<number>>(() => new Set());
   const [caption, setCaption] = useState('');
   const [spoken, setSpoken] = useState(0);
 
-  const timers = useRef<number[]>([]);
-  const contextRef = useRef<AudioContext | null>(null);
-  const stopRef = useRef(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState('');
+  const [answer, setAnswer] = useState<AskAnswer | null>(null);
+  const [answerOpen, setAnswerOpen] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+
+  const playerRef = useRef<LessonPlayer | null>(null);
+  const talkRef = useRef<PushToTalk | null>(null);
 
   const flat = useMemo<Flat[]>(() => {
     if (!lesson) return [];
@@ -82,20 +68,6 @@ export default function BoardLesson() {
     });
 
     return rows;
-  }, [lesson]);
-
-  const offsets = useMemo(() => {
-    if (!lesson) return [0];
-
-    const result: number[] = [];
-    let running = 0;
-
-    lesson.segments.forEach(segment => {
-      result.push(running);
-      running += segment.shapes.length;
-    });
-
-    return result;
   }, [lesson]);
 
   const askLesson = useCallback(async (body: Record<string, unknown>) => {
@@ -246,112 +218,234 @@ export default function BoardLesson() {
     };
   }, [askLesson]);
 
-  const clearTimers = useCallback(() => {
-    timers.current.forEach(timer => window.clearTimeout(timer));
-    timers.current = [];
-  }, []);
+  // The player keeps the lesson's place: a question pauses it where it stands
+  // and resuming continues from the same word.
+  useEffect(() => {
+    if (!lesson) {
+      playerRef.current?.destroy();
+      playerRef.current = null;
+      return undefined;
+    }
+
+    const player = new LessonPlayer(lesson.segments, lesson.audio, lesson.sampleRate, {
+      onState: state => {
+        setPhase(current => {
+          if (current === 'loading' || current === 'error') return current;
+          if (state === 'playing') return 'playing';
+          if (state === 'paused') return 'paused';
+          if (state === 'done') return 'done';
+          return 'idle';
+        });
+        if (state === 'idle') {
+          setVisible(new Set());
+          setCaption('');
+          setSpoken(0);
+        }
+      },
+      onSegment: index => setSpoken(index),
+      onCaption: text => setCaption(text),
+      onReveal: index => setVisible(current => {
+        if (current.has(index)) return current;
+        const next = new Set(current);
+        next.add(index);
+        return next;
+      }),
+    });
+
+    playerRef.current = player;
+
+    return () => {
+      player.destroy();
+      if (playerRef.current === player) playerRef.current = null;
+    };
+  }, [lesson]);
 
   useEffect(() => () => {
-    stopRef.current = true;
-    clearTimers();
-    contextRef.current?.close().catch(() => undefined);
-  }, [clearTimers]);
+    talkRef.current?.cancel();
+  }, []);
 
-  const start = useCallback(async () => {
-    if (!lesson) return;
+  const entryTokenValue = useMemo(
+    () => new URLSearchParams(window.location.search).get('t') || '',
+    []
+  );
 
-    stopRef.current = false;
-    clearTimers();
+  const logPause = useCallback((position: { segment: number; elapsedMs: number }) => {
+    void fetch('/api/board-lesson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        action: 'pause',
+        entry: entryTokenValue || undefined,
+        part: 1,
+        segment: position.segment,
+        position_ms: Math.round(position.elapsedMs),
+      }),
+    }).catch(() => undefined);
+  }, [entryTokenValue]);
+
+  const togglePlay = useCallback(async () => {
+    const player = playerRef.current;
+    if (!player) return;
+
+    if (phase === 'playing') {
+      const position = player.pause();
+      logPause(position);
+      return;
+    }
+
+    if (phase === 'done') {
+      player.reset();
+      setVisible(new Set());
+      setCaption('');
+      setSpoken(0);
+    }
+
+    await player.play();
+  }, [logPause, phase]);
+
+  const restart = useCallback(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    player.reset();
     setVisible(new Set());
     setCaption('');
     setSpoken(0);
-    setPhase('playing');
+    void player.play();
+  }, []);
 
-    const context = contextRef.current ?? new AudioContext({ sampleRate: lesson.sampleRate });
-    contextRef.current = context;
-    await context.resume();
-
-    for (let segmentIndex = 0; segmentIndex < lesson.segments.length; segmentIndex += 1) {
-      if (stopRef.current) return;
-
-      const segment = lesson.segments[segmentIndex];
-      const base = offsets[segmentIndex] ?? 0;
-      const count = segment.shapes.length;
-      const encoded = lesson.audio?.[segmentIndex] ?? null;
-
-      let buffer: AudioBuffer | null = null;
-
-      if (encoded) {
-        try {
-          buffer = decodeAudio(encoded, lesson.sampleRate, context);
-        } catch {
-          buffer = null;
-        }
-      }
-
-      const durationMs = buffer ? buffer.duration * 1000 : spokenSeconds(segment.say) * 1000;
-
-      setCaption(segment.say);
-      setSpoken(segmentIndex);
-
-      // A stroke with its own delayMs lands on the clause that talks about it;
-      // without one, the line's strokes are spread across the time it takes to
-      // say. Nothing is ever drawn ahead of the sentence that explains it.
-      const reveal = (index: number) => {
-        setVisible(current => {
-          if (current.has(index)) return current;
-          const next = new Set(current);
-          next.add(index);
-          return next;
-        });
-      };
-
-      for (let step = 0; step < count; step += 1) {
-        const stroke = segment.shapes[step];
-        const scheduled =
-          typeof stroke.delayMs === 'number'
-            ? Math.min(stroke.delayMs, Math.max(durationMs - 220, 0))
-            : (durationMs * step) / count;
-
-        if (scheduled <= 0) {
-          reveal(base + step);
-          continue;
-        }
-
-        timers.current.push(window.setTimeout(() => reveal(base + step), scheduled));
-      }
-
-      await new Promise<void>(resolve => {
-        if (!buffer) {
-          const timer = window.setTimeout(resolve, durationMs);
-          timers.current.push(timer);
-          return;
-        }
-
-        const source = context.createBufferSource();
-        source.buffer = buffer;
-        source.connect(context.destination);
-        source.onended = () => resolve();
-        source.start();
+  const speakAnswer = useCallback(async (text: string) => {
+    const startedAt = performance.now();
+    try {
+      const response = await fetch('/api/board-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ask_voice', answer: text }),
       });
-    }
+      const payload = await response.json().catch(() => null);
+      if (!payload?.audio) return;
 
-    if (!stopRef.current) {
-      setVisible(new Set(flat.map(item => item.index)));
-      setPhase('done');
-    }
-  }, [clearTimers, flat.length, lesson, offsets]);
+      const readyMs = performance.now() - startedAt;
+      setSpeaking(true);
+      setAnswer(current => (current ? { ...current, voiceMs: readyMs } : current));
 
-  const stop = useCallback(() => {
-    stopRef.current = true;
-    clearTimers();
-    contextRef.current?.close().catch(() => undefined);
-    contextRef.current = null;
-    setPhase('idle');
-    setVisible(new Set());
-    setCaption('');
-    setSpoken(0);
-  }, [clearTimers]);
+      const playedMs = (await playerRef.current?.playClip(String(payload.audio))) ?? 0;
+      window.setTimeout(() => setSpeaking(false), Math.max(playedMs, 800));
+    } catch {
+      // A silent answer is still a written answer.
+    }
+  }, []);
+
+  const askQuestion = useCallback(async (questionText: string) => {
+    const player = playerRef.current;
+    const position = player ? player.pause() : { segment: spoken, elapsedMs: 0 };
+    logPause(position);
+
+    const sessionKey = entryTokenValue
+      ? window.localStorage.getItem(`board:${entryTokenValue}`) || ''
+      : '';
+
+    setDraft('');
+    setAskError('');
+    setAnswerOpen(true);
+    setAsking(true);
+    setAnswer({
+      answer: '',
+      scope: 'lesson',
+      board: [],
+      question: questionText,
+      part: 1,
+      latencyMs: 0,
+      voiceMs: null,
+    });
+
+    try {
+      const response = await fetch('/api/board-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ask',
+          entry: entryTokenValue || undefined,
+          session: sessionKey || undefined,
+          part: 1,
+          segment: position.segment,
+          position_ms: Math.round(position.elapsedMs),
+          question: questionText,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(payload?.error || 'مش قادر أجاوب دلوقتي. جرّب تاني.');
+      }
+
+      setAnswer({
+        answer: String(payload.answer || ''),
+        scope: payload.scope === 'outside' ? 'outside' : payload.scope === 'no_content' ? 'no_content' : 'lesson',
+        board: Array.isArray(payload.board) ? payload.board : [],
+        question: questionText,
+        part: 1,
+        latencyMs: Number(payload.latency_ms) || 0,
+        voiceMs: null,
+      });
+
+      void speakAnswer(String(payload.answer || ''));
+    } catch (e) {
+      setAskError((e as Error).message);
+    } finally {
+      setAsking(false);
+    }
+  }, [entryTokenValue, logPause, speakAnswer, spoken]);
+
+  const startRecording = useCallback(async () => {
+    setAskError('');
+    try {
+      talkRef.current = talkRef.current ?? createPushToTalk();
+      await talkRef.current.start();
+      setRecording(true);
+    } catch (e) {
+      setAskError((e as Error).message);
+      setRecording(false);
+    }
+  }, []);
+
+  const stopRecording = useCallback(async () => {
+    if (!recording) return;
+    setRecording(false);
+    setTranscribing(true);
+
+    try {
+      const blob = await talkRef.current?.stop();
+      if (!blob || blob.size < 1200) {
+        throw new Error('مسجلتش حاجة. دوس على الميكروفون واتكلم، وسيبه لما تخلص.');
+      }
+
+      const audioBase64 = await blobToBase64(blob);
+      const response = await fetch('/api/board-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ask_audio', audioBase64, mimeType: blob.type }),
+      });
+      const payload = await response.json().catch(() => null);
+      const text = String(payload?.text || '').trim();
+
+      if (!response.ok || !text) {
+        throw new Error(payload?.error || 'مسعتش السؤال. جرّب تكتبه.');
+      }
+
+      setDraft(text);
+      await askQuestion(text);
+    } catch (e) {
+      setAskError((e as Error).message);
+    } finally {
+      setTranscribing(false);
+    }
+  }, [askQuestion, recording]);
+
+  const resumeAfterAnswer = useCallback(() => {
+    setAnswerOpen(false);
+    void playerRef.current?.play();
+  }, []);
 
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);
@@ -378,14 +472,21 @@ export default function BoardLesson() {
         <div className="flex items-center gap-2">
           {phase === 'playing' ? (
             <button
-              onClick={stop}
+              onClick={() => void togglePlay()}
               className="flex items-center gap-1.5 rounded-full bg-neutral-900 px-3.5 py-2 text-[11px] font-semibold text-white"
             >
               <Pause className="h-3.5 w-3.5" /> وقّف
             </button>
+          ) : phase === 'paused' ? (
+            <button
+              onClick={() => void togglePlay()}
+              className="flex items-center gap-1.5 rounded-full bg-neutral-900 px-3.5 py-2 text-[11px] font-semibold text-white"
+            >
+              <Play className="h-3.5 w-3.5" /> كمّل
+            </button>
           ) : (
             <button
-              onClick={() => void start()}
+              onClick={() => (phase === 'done' ? restart() : void togglePlay())}
               disabled={!lesson}
               className="flex items-center gap-1.5 rounded-full bg-neutral-900 px-3.5 py-2 text-[11px] font-semibold text-white disabled:opacity-40"
             >
@@ -393,6 +494,21 @@ export default function BoardLesson() {
               {phase === 'done' ? 'من الأول' : 'ابدأ الدرس'}
             </button>
           )}
+
+          <button
+            onClick={() => {
+              if (phase === 'playing') {
+                const position = playerRef.current?.pause();
+                if (position) logPause(position);
+              }
+              setAskOpen(open => !open);
+              setAnswerOpen(Boolean(answer));
+            }}
+            disabled={!lesson}
+            className="flex items-center gap-1.5 rounded-full border border-amber-400 bg-amber-50 px-3.5 py-2 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
+          >
+            <MessageCircleQuestion className="h-3.5 w-3.5" /> وقّف واسأل
+          </button>
         </div>
       </header>
 
@@ -417,7 +533,42 @@ export default function BoardLesson() {
         {lesson && phase !== 'error' && (
           <BoardCanvas items={flat} visible={visible} />
         )}
+
+        {lesson && answer && answerOpen && (
+          <AskCallout
+            answer={answer}
+            busy={asking}
+            error={askError}
+            speaking={speaking}
+            onResume={resumeAfterAnswer}
+            onClose={() => setAnswerOpen(false)}
+          />
+        )}
+
+        {lesson && answer && !answerOpen && (
+          <button
+            onClick={() => setAnswerOpen(true)}
+            className="absolute bottom-3 left-3 z-10 rounded-full border border-amber-400 bg-[#fffdf5] px-3 py-1.5 text-[11px] font-semibold text-amber-900 shadow-sm"
+          >
+            الرد على سؤالك
+          </button>
+        )}
       </main>
+
+      {lesson && askOpen && (
+        <div className="border-t border-amber-200 bg-amber-50/40 px-3 py-2">
+          <AskDock
+            draft={draft}
+            onDraft={setDraft}
+            onSend={() => void askQuestion(draft.trim())}
+            busy={asking || transcribing}
+            recording={recording}
+            onStartRecording={() => void startRecording()}
+            onStopRecording={() => void stopRecording()}
+            placeholder={transcribing ? 'بسمع سؤالك…' : 'اسأل عن أي حاجة في الدرس ده — بصوتك أو بكتابتك'}
+          />
+        </div>
+      )}
 
       <footer className="border-t border-neutral-200/80 px-5 py-4">
         {/* A segment without audio is the board's business, not the student's.
@@ -425,13 +576,15 @@ export default function BoardLesson() {
         <p
           className="mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed text-neutral-800"
         >
-          {caption || (lesson ? 'دوس «ابدأ الدرس» والسبورة هتترسم مع الكلام.' : ' ')}
+          {phase === 'paused'
+            ? 'الشرح واقف — اسأل براحتك، و«كمّل» يرجّعك لنفس المكان.'
+            : caption || (lesson ? 'دوس «ابدأ الدرس» والسبورة هتترسم مع الكلام.' : ' ')}
         </p>
         <div className="mx-auto mt-1 flex max-w-3xl items-center justify-between text-[10px] text-neutral-400">
           <span>
             {lesson ? `${lesson.segments.length} جملة · صوت ${lesson.voice} · ${lesson.source === 'model' ? 'الموديل اختار الرسم' : 'رسم ثابت'}` : ' '}
           </span>
-          <span>{phase === 'playing' ? `${spoken + 1} / ${lesson?.segments.length ?? 0}` : ' '}</span>
+          <span>{phase === 'playing' || phase === 'paused' ? `${spoken + 1} / ${lesson?.segments.length ?? 0}` : ' '}</span>
         </div>
       </footer>
     </div>
