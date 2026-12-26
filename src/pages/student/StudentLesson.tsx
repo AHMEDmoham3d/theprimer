@@ -358,15 +358,35 @@ export default function StudentLesson() {
     await player.play();
   }, [logPause, phase]);
 
+  const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
+    if (!lessonId) return;
+    // Asking for the part again is a signal of its own: the first pass did not
+    // land. Same record as a stop, a different kind.
+    void fetch('/api/board-lesson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        action: 'replay',
+        lesson_id: lessonId,
+        part,
+        segment: position.segment,
+        position_ms: Math.round(position.elapsedMs),
+        student_id: studentId,
+      }),
+    }).catch(() => undefined);
+  }, [lessonId, part, studentId]);
+
   const restart = useCallback(() => {
     const player = playerRef.current;
     if (!player) return;
+    logReplay({ segment: spoken, elapsedMs: 0 });
     player.reset();
     setVisible(new Set());
     setCaption('');
     setSpoken(0);
     void player.play();
-  }, []);
+  }, [logReplay, spoken]);
 
   const speakAnswer = useCallback(async (text: string) => {
     const startedAt = performance.now();
@@ -656,6 +676,14 @@ export default function StudentLesson() {
                     >
                       <MessageCircleQuestion className="h-4 w-4" />
                       وقّف واسأل
+                    </button>
+
+                    <button
+                      onClick={restart}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-800"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      أعد الجزء ده
                     </button>
 
                     {phase !== 'playing' && (

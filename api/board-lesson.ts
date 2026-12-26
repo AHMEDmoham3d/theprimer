@@ -1203,7 +1203,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // being explained, and logged with the place the student stopped at — the
   // record a per-student profile is built from later. Nothing here guesses who
   // the student is or what they already know: it answers what they asked.
-  if (body.action === 'ask' || body.action === 'ask_voice' || body.action === 'ask_audio' || body.action === 'pause') {
+  if (body.action === 'ask' || body.action === 'ask_voice' || body.action === 'ask_audio' || body.action === 'pause' || body.action === 'replay') {
     const db = serviceDb();
     if (!db) return sendError(res, 500, 'مش قادر أفتح الدرس.');
 
@@ -1275,9 +1275,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // Where the student stopped is worth keeping on its own: the parts they
     // stop in are the parts that need a better explanation.
-    if (body.action === 'pause') {
+    if (body.action === 'pause' || body.action === 'replay') {
       const { error: pauseError } = await db.from('lesson_questions').insert({
-        kind: 'pause',
+        kind: body.action === 'replay' ? 'replay' : 'pause',
         student_id: studentId || null,
         lesson_id: lessonId || null,
         entry_token: entryToken || null,

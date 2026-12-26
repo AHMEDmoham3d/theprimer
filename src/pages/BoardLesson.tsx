@@ -304,15 +304,31 @@ export default function BoardLesson() {
     await player.play();
   }, [logPause, phase]);
 
+  const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
+    void fetch('/api/board-lesson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        action: 'replay',
+        entry: entryTokenValue || undefined,
+        part: 1,
+        segment: position.segment,
+        position_ms: Math.round(position.elapsedMs),
+      }),
+    }).catch(() => undefined);
+  }, [entryTokenValue]);
+
   const restart = useCallback(() => {
     const player = playerRef.current;
     if (!player) return;
+    logReplay({ segment: spoken, elapsedMs: 0 });
     player.reset();
     setVisible(new Set());
     setCaption('');
     setSpoken(0);
     void player.play();
-  }, []);
+  }, [logReplay, spoken]);
 
   const speakAnswer = useCallback(async (text: string) => {
     const startedAt = performance.now();
@@ -508,6 +524,14 @@ export default function BoardLesson() {
             className="flex items-center gap-1.5 rounded-full border border-amber-400 bg-amber-50 px-3.5 py-2 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
           >
             <MessageCircleQuestion className="h-3.5 w-3.5" /> وقّف واسأل
+          </button>
+
+          <button
+            onClick={restart}
+            disabled={!lesson}
+            className="flex items-center gap-1.5 rounded-full border border-neutral-300 bg-white px-3.5 py-2 text-[11px] font-semibold text-neutral-800 disabled:opacity-40"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> أعد الجزء
           </button>
         </div>
       </header>
