@@ -8,6 +8,7 @@ import { verifyAdminSession } from '@/lib/adminCurriculumApi';
 import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
 import { AskCallout, AskDock, type AskAnswer } from '@/components/board/AskBoard';
 import { LessonPlayer } from '@/lib/lessonPlayer';
+import { logLessonEvent } from '@/lib/logLessonEvent';
 import { blobToBase64, createPushToTalk, type PushToTalk } from '@/lib/pushToTalk';
 import { LessonListener } from '@/lib/lessonListener';
 
@@ -282,18 +283,13 @@ export default function BoardLesson() {
   );
 
   const logPause = useCallback((position: { segment: number; elapsedMs: number }) => {
-    void fetch('/api/board-lesson', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({
-        action: 'pause',
-        entry: entryTokenValue || undefined,
-        part: 1,
-        segment: position.segment,
-        position_ms: Math.round(position.elapsedMs),
-      }),
-    }).catch(() => undefined);
+    logLessonEvent({
+      action: 'pause',
+      entry: entryTokenValue || undefined,
+      part: 1,
+      segment: position.segment,
+      elapsedMs: position.elapsedMs,
+    });
   }, [entryTokenValue]);
 
   const togglePlay = useCallback(async () => {
@@ -323,18 +319,13 @@ export default function BoardLesson() {
   }, [logPause, phase]);
 
   const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
-    void fetch('/api/board-lesson', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({
-        action: 'replay',
-        entry: entryTokenValue || undefined,
-        part: 1,
-        segment: position.segment,
-        position_ms: Math.round(position.elapsedMs),
-      }),
-    }).catch(() => undefined);
+    logLessonEvent({
+      action: 'replay',
+      entry: entryTokenValue || undefined,
+      part: 1,
+      segment: position.segment,
+      elapsedMs: position.elapsedMs,
+    });
   }, [entryTokenValue]);
 
   const restart = useCallback(() => {

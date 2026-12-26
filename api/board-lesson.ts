@@ -1285,7 +1285,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         segment_index: segmentIndex,
         position_ms: Math.round(positionMs),
       });
-      if (pauseError) console.warn('pause log skipped', pauseError.message);
+      // The lesson goes on either way, but a record that failed is reported so
+      // it is never mistaken for one that landed.
+      if (pauseError) {
+        console.warn('lesson question not recorded', pauseError.message);
+        return res.status(200).json({ logged: false, error: pauseError.message });
+      }
       return res.status(200).json({ logged: true });
     }
 

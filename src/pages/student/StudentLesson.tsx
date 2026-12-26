@@ -10,6 +10,7 @@ import { AskCallout, AskDock, type AskAnswer } from '@/components/board/AskBoard
 import { LessonPlayer } from '@/lib/lessonPlayer';
 import { blobToBase64, createPushToTalk, type PushToTalk } from '@/lib/pushToTalk';
 import { LessonListener } from '@/lib/lessonListener';
+import { logLessonEvent } from '@/lib/logLessonEvent';
 import { fetchStudentCurriculum } from '@/lib/studentCurriculum';
 import { readLessonDetails, lessonIsTeachable, lessonGaps, subjectLanguage, TERM_LABELS } from '@/lib/lessonDetails';
 import type { CurriculumSubjectRow } from '@/lib/db';
@@ -335,21 +336,14 @@ export default function StudentLesson() {
 
   const logPause = useCallback((position: { segment: number; elapsedMs: number }) => {
     if (!lessonId) return;
-    // Fire and forget: where a student stops is worth keeping, but a lost log
-    // must never hold up the lesson in front of them.
-    void fetch('/api/board-lesson', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({
-        action: 'pause',
-        lesson_id: lessonId,
-        part,
-        segment: position.segment,
-        position_ms: Math.round(position.elapsedMs),
-        student_id: studentId,
-      }),
-    }).catch(() => undefined);
+    logLessonEvent({
+      action: 'pause',
+      lessonId,
+      part,
+      segment: position.segment,
+      elapsedMs: position.elapsedMs,
+      studentId,
+    });
   }, [lessonId, part, studentId]);
 
   const togglePlay = useCallback(async () => {
@@ -383,19 +377,14 @@ export default function StudentLesson() {
     if (!lessonId) return;
     // Asking for the part again is a signal of its own: the first pass did not
     // land. Same record as a stop, a different kind.
-    void fetch('/api/board-lesson', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({
-        action: 'replay',
-        lesson_id: lessonId,
-        part,
-        segment: position.segment,
-        position_ms: Math.round(position.elapsedMs),
-        student_id: studentId,
-      }),
-    }).catch(() => undefined);
+    logLessonEvent({
+      action: 'replay',
+      lessonId,
+      part,
+      segment: position.segment,
+      elapsedMs: position.elapsedMs,
+      studentId,
+    });
   }, [lessonId, part, studentId]);
 
   const restart = useCallback(() => {
