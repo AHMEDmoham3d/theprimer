@@ -354,8 +354,10 @@ export default function BoardLesson() {
 
   const askQuestion = useCallback(async (questionText: string) => {
     const player = playerRef.current;
+    // A question asked while the lesson is already paused is the same stop.
+    const wasPlaying = player ? player.currentState === 'playing' : false;
     const position = player ? player.pause() : { segment: spoken, elapsedMs: 0 };
-    logPause(position);
+    if (wasPlaying) logPause(position);
 
     const sessionKey = entryTokenValue
       ? window.localStorage.getItem(`board:${entryTokenValue}`) || ''
@@ -513,9 +515,9 @@ export default function BoardLesson() {
 
           <button
             onClick={() => {
-              if (phase === 'playing') {
-                const position = playerRef.current?.pause();
-                if (position) logPause(position);
+              if (playerRef.current?.currentState === 'playing') {
+                const position = playerRef.current.pause();
+                logPause(position);
               }
               setAskOpen(open => !open);
               setAnswerOpen(Boolean(answer));
