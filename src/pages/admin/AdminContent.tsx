@@ -2,7 +2,7 @@ import { humanError } from '@/lib/errors';
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, Plus, ChevronLeft, ChevronDown, Search, Loader2,
-  GraduationCap, FolderTree, Layers, FileText, Pencil, Trash2,
+  GraduationCap, FolderTree, Layers, FileText, Pencil, Trash2, RefreshCw,
 } from 'lucide-react';
 import { Card, Badge, StatCard } from '@/components/ui';
 import { getSubjectMeta } from '@/data/subjects';
@@ -18,7 +18,9 @@ import {
   adminCreateUnit, adminUpdateUnit, adminDeleteUnit,
   adminCreateLesson, adminUpdateLesson, adminDeleteLesson,
   adminUpdatePublicationSettings,
+  adminLessonAuditLog,
   type PublicationTerm,
+  type LessonAuditEntry,
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
 import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
@@ -26,6 +28,13 @@ import { LessonDetailsModal, type LessonDetailsDraft } from './LessonDetailsModa
 import { BulkSourceTextModal } from './BulkSourceTextModal';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
+
+const AUDIT_FIELD_LABELS: Record<string, string> = {
+  summary: 'الدرس بيتكلم عن إيه',
+  key_points: 'النقط المهمة',
+  focus_note: 'ركز على إيه',
+  source_text: 'نص الدرس',
+};
 
 export function AdminContent(_: AdminPageProps) {
   const [curricula, setCurricula] = useState<CurriculumRow[]>([]);
@@ -42,6 +51,9 @@ export function AdminContent(_: AdminPageProps) {
   const [lessons, setLessons] = useState<Record<string, CurriculumLessonRow[]>>({});
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditRows, setAuditRows] = useState<LessonAuditEntry[] | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [lessonModal, setLessonModal] = useState<{ title: string; initial: LessonDraft; onSave: (d: LessonDraft) => Promise<void> } | null>(null);
   const [details, setDetails] = useState<{ lesson: CurriculumLessonRow; unitLessons: CurriculumLessonRow[] } | null>(null);
   const [dialog, setDialog] = useState<{
@@ -797,6 +809,20 @@ export function AdminContent(_: AdminPageProps) {
   const totalLessons = Object.values(lessons)
     .reduce((n, rows) => n + rows.length, 0);
 
+  // The audit card is loaded on demand: it is a record, not something the
+  // page needs to render curriculum.
+  async function loadAudit() {
+    setAuditLoading(true);
+    try {
+      const rows = await adminLessonAuditLog();
+      setAuditRows(rows);
+    } catch (error) {
+      setNotice({ kind: 'error', text: humanError(error) });
+    } finally {
+      setAuditLoading(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -821,6 +847,91 @@ export function AdminContent(_: AdminPageProps) {
             إضافة منهج
           </button>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-[#2a2a2a] bg-[#121212] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-semibold text-white">سجل تعديلات الدروس</p>
+            <p className="text-[11px] text-neutral-500">
+              مين غيّر أنهي حقل في الدرس، ومن إيه لإيه.
+            </p>
+          </div>
+
+          <button
+            onClick={() => {
+              const next = !auditOpen;
+              setAuditOpen(next);
+              if (next && auditRows === null) void loadAudit();
+            }}
+            className="rounded-lg border border-[#2f2f2f] px-3 py-2 text-xs text-white hover:border-emerald-500/40"
+          >
+            {auditOpen ? 'إخفاء السجل' : 'اعرض السجل'}
+          </button>
+        </div>
+
+        {auditOpen && (
+          <div className="mt-3 space-y-2">
+            <button
+              onClick={() => void loadAudit()}
+              disabled={auditLoading}
+              className="flex items-center gap-1 text-xs text-neutral-400 hover:text-white disabled:opacity-50"
+            >
+              {auditLoading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+              تحديث
+            </button>
+
+            {auditRows !== null && auditRows.length === 0 && (
+              <p className="text-xs text-neutral-500">
+                مفيش أي تعديل على تفاصيل الدروس لحد دلوقتي.
+              </p>
+            )}
+
+            {auditRows !== null && auditRows.length > 0 && (
+              <div className="max-h-80 overflow-y-auto rounded-lg border border-[#242424]">
+                <table className="w-full text-right text-[11px]">
+                  <thead className="sticky top-0 bg-[#181818] text-neutral-500">
+                    <tr>
+                      <th className="px-2 py-2 font-normal">الوقت</th>
+                      <th className="px-2 py-2 font-normal">مين</th>
+                      <th className="px-2 py-2 font-normal">الدرس</th>
+                      <th className="px-2 py-2 font-normal">الحقل</th>
+                      <th className="px-2 py-2 font-normal">قبل</th>
+                      <th className="px-2 py-2 font-normal">بعد</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditRows.map(row => (
+                      <tr key={row.id} className="border-t border-[#1f1f1f] text-neutral-300">
+                        <td className="whitespace-nowrap px-2 py-1.5 text-neutral-500">
+                          {new Date(row.created_at).toLocaleString('ar-EG')}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {row.editor_name || row.editor_email || '—'}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {row.lesson?.name_ar || row.lesson?.name || row.lesson_id.slice(0, 8)}
+                          {row.lesson?.unit
+                            ? ` · ${row.lesson.unit.name_ar || row.lesson.unit.name || ''}`
+                            : ''}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5 text-neutral-400">
+                          {AUDIT_FIELD_LABELS[row.field] || row.field}
+                        </td>
+                        <td className="max-w-[16rem] px-2 py-1.5 text-neutral-500">
+                          <span className="line-clamp-2">{row.old_value || '—'}</span>
+                        </td>
+                        <td className="max-w-[16rem] px-2 py-1.5 text-neutral-200">
+                          <span className="line-clamp-2">{row.new_value || '—'}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">

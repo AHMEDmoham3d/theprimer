@@ -35,6 +35,7 @@ type Action =
   | 'summer_set_status'
   | 'subscription_requests_list'
   | 'subscription_request_decide'
+  | 'audit_log'
   | 'generate_lesson_content'
   | 'bulk_source_text'
   | 'toc_preview'
@@ -2041,6 +2042,68 @@ export default async function handler(
     }
 
     // Fetch real students from Supabase.
+    // Who changed which lesson field. The admin screen reads this so the
+    // promise "you will know who changed what" is visible in the product.
+    if (body.action === 'audit_log') {
+      const { data: edits, error: editsError } = await adminClient
+        .from('lesson_detail_edits')
+        .select('id,lesson_id,editor_name,editor_email,field,old_value,new_value,created_at')
+        .order('created_at', { ascending: false })
+        .limit(80);
+
+      if (editsError) {
+        return sendError(res, 400, arabicServerError(editsError));
+      }
+
+      const rows = (edits || []) as Array<Record<string, unknown>>;
+      const lessonIds = Array.from(
+        new Set(rows.map(row => String(row.lesson_id || '')).filter(Boolean))
+      );
+
+      const lessonsById: Record<string, Record<string, unknown>> = {};
+      const unitsById: Record<string, Record<string, unknown>> = {};
+
+      if (lessonIds.length > 0) {
+        const { data: lessons } = await adminClient
+          .from('curriculum_lessons')
+          .select('id,name,name_ar,unit_id')
+          .in('id', lessonIds);
+
+        const unitIds = Array.from(
+          new Set(
+            ((lessons || []) as Array<Record<string, unknown>>)
+              .map(lesson => String(lesson.unit_id || ''))
+              .filter(Boolean)
+          )
+        );
+
+        if (unitIds.length > 0) {
+          const { data: units } = await adminClient
+            .from('curriculum_units')
+            .select('id,name,name_ar')
+            .in('id', unitIds);
+
+          ((units || []) as Array<Record<string, unknown>>).forEach(unit => {
+            unitsById[String(unit.id)] = unit;
+          });
+        }
+
+        ((lessons || []) as Array<Record<string, unknown>>).forEach(lesson => {
+          lessonsById[String(lesson.id)] = {
+            ...lesson,
+            unit: unitsById[String(lesson.unit_id || '')] || null,
+          };
+        });
+      }
+
+      return res.status(200).json({
+        data: rows.map(row => ({
+          ...row,
+          lesson: lessonsById[String(row.lesson_id || '')] || null,
+        })),
+      });
+    }
+
     if (body.action === 'list_students') {
 
       const {

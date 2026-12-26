@@ -1,6 +1,6 @@
 import { humanError } from '@/lib/errors';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   Search,
@@ -159,6 +159,10 @@ export function AdminUsers(_: AdminPageProps) {
 
   const [notice, setNotice] = useState<Notice>(null);
 
+  // Deleting a student asks for the name in the row itself: a browser dialog
+  // cannot be read back, cannot be styled, and stops the page for the admin.
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string; typed: string } | null>(null);
+
   // ==========================================
   // Load real students from Supabase
   // ==========================================
@@ -236,21 +240,10 @@ export function AdminUsers(_: AdminPageProps) {
   // ==========================================
 
   async function handleDeleteStudent(
-    student: AdminStudentRow
+    student: AdminStudentRow,
+    typedName: string
   ) {
-    const confirmed = window.confirm(
-      `حذف الطالب ${student.name} نهائيًا؟\n\nهيتشال حساب الطالب وكل دروسه وامتحاناته وتقدمه، ومش ممكن الرجوع بعد الحذف.`
-    );
-
-    if (!confirmed) return;
-
-    const typed = window.prompt(
-      `للتأكيد اكتب اسم الطالب زي ما هو مكتوب: ${student.name}`
-    );
-
-    if (typed === null) return;
-
-    if (typed.trim() !== student.name.trim()) {
+    if (typedName.trim() !== student.name.trim()) {
       setNotice({
         type: 'error',
         text: 'الاسم مش مطابق. الحساب ما اتحذفش.',
@@ -259,6 +252,7 @@ export function AdminUsers(_: AdminPageProps) {
     }
 
     setNotice(null);
+    setConfirmDelete(null);
 
     setUpdatingStudents(previous => {
       const next = new Set(previous);
@@ -604,8 +598,9 @@ export function AdminUsers(_: AdminPageProps) {
 
                   return (
 
+                    <Fragment key={student.id}>
+
                     <tr
-                      key={student.id}
                       className="border-b border-[#1c1c1c] hover:bg-[#141414] transition"
                     >
 
@@ -779,7 +774,11 @@ export function AdminUsers(_: AdminPageProps) {
                             type="button"
                             disabled={isUpdating}
                             onClick={() =>
-                              void handleDeleteStudent(student)
+                              setConfirmDelete(
+                                confirmDelete?.id === student.id
+                                  ? null
+                                  : { id: student.id, name: student.name, typed: '' }
+                              )
                             }
                             className="
                               rounded-lg px-3 py-1.5
@@ -813,6 +812,61 @@ export function AdminUsers(_: AdminPageProps) {
                       </td>
 
                     </tr>
+
+                    {confirmDelete?.id === student.id && (
+                      <tr className="border-b border-[#1c1c1c] bg-red-950/20">
+                        <td colSpan={6} className="px-4 py-4">
+                          <p className="text-xs text-red-200">
+                            حذف {student.name} نهائيًا؟ هيتشال حسابه ودروسه وامتحاناته وتقدمه، ومش ممكن الرجوع.
+                          </p>
+
+                          <p className="mt-2 text-[11px] text-neutral-400">
+                            للتأكيد اكتب الاسم زي ما هو مكتوب:
+                            {' '}
+                            <span className="font-semibold text-neutral-200">{student.name}</span>
+                          </p>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <input
+                              value={confirmDelete.typed}
+                              onChange={event =>
+                                setConfirmDelete(prev =>
+                                  prev && prev.id === student.id
+                                    ? { ...prev, typed: event.target.value }
+                                    : prev
+                                )
+                              }
+                              placeholder={student.name}
+                              className="w-56 rounded-lg border border-[#333] bg-[#0f0f0f] px-3 py-1.5 text-xs text-white"
+                            />
+
+                            <button
+                              type="button"
+                              disabled={
+                                isUpdating ||
+                                confirmDelete.typed.trim() !== student.name.trim()
+                              }
+                              onClick={() =>
+                                void handleDeleteStudent(student, confirmDelete.typed)
+                              }
+                              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              حذف نهائي
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(null)}
+                              className="rounded-lg border border-[#333] px-3 py-1.5 text-xs text-neutral-300 hover:bg-[#1f1f1f]"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    </Fragment>
 
                   );
 

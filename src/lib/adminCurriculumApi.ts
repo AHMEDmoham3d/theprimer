@@ -30,6 +30,7 @@ type Action =
   | 'summer_set_status'
   | 'subscription_requests_list'
   | 'subscription_request_decide'
+  | 'audit_log'
   | 'bulk_source_text';
 
 export interface AdminStudentRow {
@@ -353,6 +354,34 @@ export const adminUpdateLesson = (
     resource: 'curriculum_lessons',
     id,
     data,
+  });
+
+export type LessonAuditEntry = {
+  id: string;
+  lesson_id: string;
+  editor_name: string | null;
+  editor_email: string | null;
+  field: string;
+  old_value: string | null;
+  new_value: string | null;
+  created_at: string;
+  lesson: {
+    id: string;
+    name: string | null;
+    name_ar: string | null;
+    unit: {
+      id: string;
+      name: string | null;
+      name_ar: string | null;
+    } | null;
+  } | null;
+};
+
+// Who changed which lesson field, from what to what. The admin page shows it
+// so "you will know who changed what" is a screen, not a log nobody reads.
+export const adminLessonAuditLog = () =>
+  adminRequest<LessonAuditEntry[]>({
+    action: 'audit_log',
   });
 
 export const adminDeleteLesson = (
