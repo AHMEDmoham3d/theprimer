@@ -22,6 +22,7 @@ import {
 } from '@/lib/adminCurriculumApi';
 import type { AdminPageProps } from './types';
 import { LessonEditorModal, composeLessonContent, parseLessonContent, type LessonDraft } from './LessonEditorModal';
+import { LessonDetailsModal, type LessonDetailsDraft } from './LessonDetailsModal';
 import { BulkSourceTextModal } from './BulkSourceTextModal';
 
 type Notice = { kind: 'success' | 'error'; text: string } | null;
@@ -42,6 +43,7 @@ export function AdminContent(_: AdminPageProps) {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
   const [lessonModal, setLessonModal] = useState<{ title: string; initial: LessonDraft; onSave: (d: LessonDraft) => Promise<void> } | null>(null);
+  const [details, setDetails] = useState<{ lesson: CurriculumLessonRow; unitLessons: CurriculumLessonRow[] } | null>(null);
   const [dialog, setDialog] = useState<{
     kind: 'text' | 'text2' | 'confirm';
     message: string;
@@ -1334,6 +1336,27 @@ export function AdminContent(_: AdminPageProps) {
                                             })()}
 
                                             <button
+                                              title="تفاصيل الدرس اللي هيتشرح منه"
+                                              onClick={() =>
+                                                setDetails({
+                                                  lesson,
+                                                  unitLessons,
+                                                })
+                                              }
+                                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${
+                                                (lesson.summary || '').trim() &&
+                                                lesson.details_updated_at
+                                                  ? 'border-green-500/30 bg-green-500/10 text-green-300'
+                                                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                              }`}
+                                            >
+                                              {(lesson.summary || '').trim() &&
+                                              lesson.details_updated_at
+                                                ? 'فيه تفاصيل'
+                                                : 'ناقص تفاصيل'}
+                                            </button>
+
+                                            <button
                                               title="تعديل الدرس والمحتوى"
                                               onClick={() => editLesson(lesson)}
                                               className="p-1 text-neutral-400"
@@ -1475,6 +1498,60 @@ export function AdminContent(_: AdminPageProps) {
           initial={lessonModal.initial}
           onSave={lessonModal.onSave}
           onClose={() => setLessonModal(null)}
+        />
+      )}
+      {details && (
+        <LessonDetailsModal
+          lesson={details.lesson}
+          unitLessons={details.unitLessons}
+          onOpen={next => setDetails({ lesson: next, unitLessons: details.unitLessons })}
+          onSave={async (lesson, draft, moveToNext) => {
+            const written = draft.summary.trim();
+            await adminUpdateLesson(lesson.id, {
+              summary: written,
+              key_points: draft.keyPoints.trim(),
+              focus_note: draft.focusNote.trim(),
+              source_text: draft.sourceText.trim() || null,
+              details_updated_at: written ? new Date().toISOString() : null,
+            });
+            // The list keeps the new state, so the counter and the "next lesson
+            // without details" are right without a full reload.
+            const patched = {
+              ...lesson,
+              summary: written,
+              key_points: draft.keyPoints.trim(),
+              focus_note: draft.focusNote.trim(),
+              source_text: draft.sourceText.trim() || null,
+              details_updated_at: written ? new Date().toISOString() : null,
+            };
+            const updatedUnit = details.unitLessons.map(row =>
+              row.id === lesson.id ? patched : row
+            );
+            setLessons(prev => ({ ...prev, [lesson.unit_id]: updatedUnit }));
+            if (!moveToNext) {
+              setDetails({ lesson: patched, unitLessons: updatedUnit });
+              return;
+            }
+            const index = updatedUnit.findIndex(row => row.id === lesson.id);
+            const after = [
+              ...updatedUnit.slice(index + 1),
+              ...updatedUnit.slice(0, Math.max(index, 0)),
+            ].filter(row => row.id !== lesson.id);
+            const next =
+              after.find(row => !((row.summary || '').trim() && row.details_updated_at)) ||
+              after[0] ||
+              null;
+            if (next) {
+              setDetails({ lesson: next, unitLessons: updatedUnit });
+            } else {
+              setDetails(null);
+              setNotice({
+                kind: 'success',
+                text: 'خلصت دروس الوحدة دي كلها.',
+              });
+            }
+          }}
+          onClose={() => setDetails(null)}
         />
       )}
     </div>

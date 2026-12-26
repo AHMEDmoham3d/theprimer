@@ -152,19 +152,30 @@ export function AdminSubscriptions({}: AdminPageProps) {
     if (!newStudent.name.trim() || !newStudent.parentPhone.trim()) return;
     setAddingStudent(true);
     const grades = ['الصف الأول الثانوي', 'الصف الثاني الثانوي', 'الصف الثالث الثانوي'];
-    const student = await createStudent({
-      name: newStudent.name,
-      grade: newStudent.grade || grades[0],
-      school_id: null,
-      school_name: '',
-      curriculum_id: null,
-      curriculum_name: '',
-      parent_name: '',
-      parent_phone: newStudent.parentPhone,
-      parent_email: '',
-      student_phone: '',
-      student_email: '',
-    });
+    let student: StudentRow | null = null;
+    try {
+      student = await createStudent({
+        name: newStudent.name,
+        grade: newStudent.grade || grades[0],
+        school_id: null,
+        school_name: '',
+        curriculum_id: null,
+        curriculum_name: '',
+        parent_name: '',
+        parent_phone: newStudent.parentPhone,
+        parent_email: '',
+        student_phone: '',
+        student_email: '',
+      });
+    } catch (error) {
+      window.alert(
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذر إضافة الطالب.'
+      );
+      setAddingStudent(false);
+      return;
+    }
     if (student) {
       if (newStudentTrial) {
         await grantTrial(student.id, newStudentDays, newStudentSubjects);

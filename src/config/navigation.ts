@@ -48,6 +48,7 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
   ],
   teacher: [
     { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
+    { id: 'lessons', label: 'دروس مادتي', icon: BookOpen },
     { id: 'students', label: 'الطلاب', icon: Users },
     { id: 'insights', label: 'الرؤى التعليمية', icon: Lightbulb },
     { id: 'reports', label: 'التقارير', icon: FileText },
@@ -76,7 +77,10 @@ export const NAV_CONFIG: Record<Role, NavItem[]> = {
     { id: 'ministry-drafts', label: 'مسودات المنهج', icon: BookOpen },
     { id: 'trial', label: 'ترايل', icon: FlaskConical },
     { id: 'whatsapp', label: 'واتساب', icon: MessageCircle },
-    { id: 'ai-templates', label: 'ردود الذكاء', icon: Bot },
+    // ردود الذكاء was a placeholder that only linked to the content page: its
+    // empty state told the admin nothing the content page does not. The page
+    // itself is untouched; put this line back to show it again.
+    // { id: 'ai-templates', label: 'ردود الذكاء', icon: Bot },
     { id: 'student-chats', label: 'محادثات الطلاب', icon: MessageSquare },
     { id: 'summer-courses', label: 'كورسات الصيف', icon: Sun },
     { id: 'subscriptions', label: 'الاشتراكات', icon: CreditCard },

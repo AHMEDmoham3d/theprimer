@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Plus, MoreVertical, Mail, Phone, X, Loader2, Users, GraduationCap } from 'lucide-react';
 import { Card, Badge, Avatar, IconButton, StatCard } from '@/components/ui';
 import { SUBJECT_META } from '@/data/subjects';
-import { fetchTeachers, fetchSchools, createTeacher, type TeacherRow, type SchoolRow } from '@/lib/db';
+import { fetchTeachers, fetchSchools, createTeacher, fetchCurriculumSubjectOptions, type TeacherRow, type SchoolRow } from '@/lib/db';
 import type { Subject } from '@/types';
 import type { AdminPageProps } from './types';
 
@@ -91,6 +91,15 @@ function AddTeacherModal({ schools, onClose, onCreated }: { schools: SchoolRow[]
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [subjectOptions, setSubjectOptions] = useState<{ key: string; label: string }[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCurriculumSubjectOptions()
+      .then(options => { if (!cancelled) setSubjectOptions(options); })
+      .catch(() => { if (!cancelled) setSubjectOptions([]); });
+    return () => { cancelled = true; };
+  }, []);
 
   const selectedSchool = schools.find((s) => s.id === schoolId);
 
@@ -110,7 +119,13 @@ function AddTeacherModal({ schools, onClose, onCreated }: { schools: SchoolRow[]
     if (teacher) { onCreated(); } else { setError('حصل خطأ. حاول تاني.'); }
   };
 
-  const subjectKeys = Object.keys(SUBJECT_META);
+  // The curriculum's own subjects. A legacy key that is no longer in the
+  // curriculum stays selectable so an existing teacher keeps their value.
+  const subjectKeys = subjectOptions.map(option => option.key);
+  const options =
+    subject && !subjectKeys.includes(subject)
+      ? [{ key: subject, label: subject }, ...subjectOptions]
+      : subjectOptions;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
@@ -135,7 +150,11 @@ function AddTeacherModal({ schools, onClose, onCreated }: { schools: SchoolRow[]
           <div>
             <label className="text-xs text-neutral-400 mb-1.5 block">المادة</label>
             <select value={subject} onChange={(e) => setSubject(e.target.value)} className="input-base">
-              {subjectKeys.map((k) => <option key={k} value={k}>{SUBJECT_META[k as Subject].labelAr}</option>)}
+              {options.map((option) => (
+                <option key={option.key} value={option.key}>
+                  {option.label} ({option.key})
+                </option>
+              ))}
             </select>
           </div>
           <div className="grid grid-cols-2 gap-3">

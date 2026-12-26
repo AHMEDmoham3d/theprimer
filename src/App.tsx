@@ -15,6 +15,7 @@ import { StudentProgress } from '@/pages/student/StudentProgress';
 import { StudentExams } from '@/pages/student/StudentExams';
 
 import { TeacherDashboard } from '@/pages/teacher/TeacherDashboard';
+import { TeacherLessons } from '@/pages/teacher/TeacherLessons';
 import { TeacherStudents } from '@/pages/teacher/TeacherStudents';
 import { TeacherInsights } from '@/pages/teacher/TeacherInsights';
 import { TeacherReports } from '@/pages/teacher/TeacherReports';
@@ -467,6 +468,9 @@ function renderPage(
     switch (page) {
       case 'dashboard':
         return <TeacherDashboard onNavigate={onNavigate} />;
+
+      case 'lessons':
+        return <TeacherLessons />;
 
       case 'students':
         return <TeacherStudents />;

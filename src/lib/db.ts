@@ -282,6 +282,35 @@ export async function createTeacher(input: {
   }
 }
 
+// The subjects that exist in the curriculum, for the teacher form. A teacher
+// picks from what the school actually teaches, not from a list in the code.
+export async function fetchCurriculumSubjectOptions(): Promise<
+  { key: string; label: string }[]
+> {
+  const { data, error } = await supabase
+    .from('curriculum_grade_subjects')
+    .select('subject_key,subject_name_ar,subject_name')
+    .eq('is_active', true);
+
+  if (error) throw error;
+
+  const seen = new Map<string, string>();
+
+  for (const row of (data || []) as {
+    subject_key?: string;
+    subject_name_ar?: string;
+    subject_name?: string;
+  }[]) {
+    const key = String(row.subject_key || '').trim();
+    if (!key || seen.has(key)) continue;
+    seen.set(key, String(row.subject_name_ar || row.subject_name || key));
+  }
+
+  return Array.from(seen.entries())
+    .map(([key, label]) => ({ key, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'ar'));
+}
+
 export async function fetchStudents(): Promise<StudentRow[]> {
   try {
     const { data, error } = await supabase.from('students').select('*').order('name');
@@ -308,11 +337,10 @@ export async function createStudent(input: {
   student_email: string;
   guardianConsent?: boolean;
 }): Promise<StudentRow | null> {
-  try {
-    return await studentAccountRequest('register', input) as StudentRow;
-  } catch {
-    return null;
-  }
+  // The server's own Arabic message is the useful one: a missing consent, a
+  // grade that is not open, or a busy hour. Swallowing it here is what made
+  // every signup failure read as "حصل خطأ أثناء إنشاء الحساب".
+  return (await studentAccountRequest('register', input)) as StudentRow;
 }
 
 export async function fetchCurriculumPublicationSettings(): Promise<CurriculumPublicationSettingsRow> {

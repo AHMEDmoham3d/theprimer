@@ -37,6 +37,7 @@ import {
   adminFetchStudents,
   adminIssueClaimCode,
   adminUpdateStudentContentAccess,
+  adminDeleteStudent,
   type AdminStudentRow,
 } from '@/lib/adminCurriculumApi';
 
@@ -229,6 +230,72 @@ export function AdminUsers(_: AdminPageProps) {
       parent.name.toLowerCase().includes(query)
     );
   }, [search, parents]);
+
+  // ==========================================
+  // Delete one student and their login
+  // ==========================================
+
+  async function handleDeleteStudent(
+    student: AdminStudentRow
+  ) {
+    const confirmed = window.confirm(
+      `حذف الطالب ${student.name} نهائيًا؟\n\nهيتشال حساب الطالب وكل دروسه وامتحاناته وتقدمه، ومش ممكن الرجوع بعد الحذف.`
+    );
+
+    if (!confirmed) return;
+
+    const typed = window.prompt(
+      `للتأكيد اكتب اسم الطالب زي ما هو مكتوب: ${student.name}`
+    );
+
+    if (typed === null) return;
+
+    if (typed.trim() !== student.name.trim()) {
+      setNotice({
+        type: 'error',
+        text: 'الاسم مش مطابق. الحساب ما اتحذفش.',
+      });
+      return;
+    }
+
+    setNotice(null);
+
+    setUpdatingStudents(previous => {
+      const next = new Set(previous);
+      next.add(student.id);
+      return next;
+    });
+
+    try {
+      const result = await adminDeleteStudent(student.id);
+
+      setStudents(previous =>
+        previous.filter(item => item.id !== student.id)
+      );
+
+      setNotice({
+        type: result.auth_user_deleted ? 'success' : 'error',
+        text: result.auth_user_deleted
+          ? `تم حذف الطالب ${student.name} وحساب الدخول بتاعه.`
+          : `تم حذف الطالب ${student.name}، لكن حساب الدخول ما اتحذفش: ${result.auth_user_error || 'سبب غير معروف'}.`,
+      });
+
+    } catch (error) {
+      console.error('Student delete error:', error);
+
+      setNotice({
+        type: 'error',
+        text: humanError(error, 'تعذر حذف الطالب.'),
+      });
+
+    } finally {
+      setUpdatingStudents(previous => {
+        const next = new Set(previous);
+        next.delete(student.id);
+        return next;
+      });
+    }
+  }
 
   // ==========================================
   // Change one student's content permission
@@ -706,6 +773,25 @@ export function AdminUsers(_: AdminPageProps) {
 
                             )}
 
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={() =>
+                              void handleDeleteStudent(student)
+                            }
+                            className="
+                              rounded-lg px-3 py-1.5
+                              text-xs font-medium
+                              bg-red-600/20 text-red-300
+                              hover:bg-red-600/30
+                              transition
+                              disabled:opacity-50
+                              disabled:cursor-not-allowed
+                            "
+                          >
+                            حذف الحساب
                           </button>
 
                         </div>

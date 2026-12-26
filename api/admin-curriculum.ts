@@ -29,6 +29,7 @@ type Action =
   | 'update_publication_settings'
   | 'list_students'
   | 'update_student_content_access'
+  | 'delete_student'
   | 'summer_list'
   | 'summer_generate'
   | 'summer_set_status'
@@ -2154,6 +2155,127 @@ export default async function handler(
     }
 
     // ==========================================
+    // DELETE A STUDENT AND THEIR LOGIN
+    // ==========================================
+
+    // A wrong signup, a duplicate, or a school asking for a family's data to
+    // go: the account has to be removable. The student's own rows cascade with
+    // the student; the auth user behind them does not, so it is removed here.
+    if (body.action === 'delete_student') {
+
+      if (
+        typeof body.student_id !== 'string' ||
+        !body.student_id.trim()
+      ) {
+        return sendError(
+          res,
+          400,
+          'A valid student_id is required.'
+        );
+      }
+
+      const studentId = body.student_id.trim();
+
+      const {
+        data: existing,
+        error: fetchError,
+      } = await adminClient
+        .from('students')
+        .select('id,name,auth_user_id')
+        .eq('id', studentId)
+        .maybeSingle();
+
+      if (fetchError) {
+        return sendError(res, 400, arabicServerError(fetchError));
+      }
+
+      if (!existing) {
+        return sendError(
+          res,
+          404,
+          'الطالب غير موجود أو تم حذفه بالفعل.'
+        );
+      }
+
+      // Never let an admin delete the account they are signed in with.
+      const targetAuthUser =
+        (existing as { auth_user_id?: string | null })
+          .auth_user_id || null;
+
+      if (targetAuthUser && targetAuthUser === authData.user.id) {
+        return sendError(
+          res,
+          400,
+          'مش ممكن تحذف الحساب اللي إنت داخل بيه.'
+        );
+      }
+
+      // Quota rows reference the student without a cascade, so they go first.
+      const quota = await adminClient
+        .from('stage0_ai_quota')
+        .delete()
+        .eq('student_id', studentId);
+
+      if (quota.error) {
+        return sendError(res, 400, arabicServerError(quota.error));
+      }
+
+      const {
+        error: deleteError,
+      } = await adminClient
+        .from('students')
+        .delete()
+        .eq('id', studentId);
+
+      if (deleteError) {
+        return sendError(res, 400, arabicServerError(deleteError));
+      }
+
+      const authUserId =
+        (existing as { auth_user_id?: string | null })
+          .auth_user_id || null;
+
+      let authUserDeleted = false;
+      let authUserError: string | null = null;
+
+      if (authUserId) {
+        const removed =
+          await adminClient.auth.admin.deleteUser(authUserId);
+
+        if (removed.error) {
+          authUserError = removed.error.message;
+        } else {
+          authUserDeleted = true;
+        }
+      }
+
+      // Who deleted whom, and when. There is no audit table yet, so the entry
+      // goes to the function log, which the deployment keeps.
+      console.log(
+        '[admin-audit]',
+        JSON.stringify({
+          actor_email: userEmail,
+          actor_user_id: authData.user.id,
+          action: 'delete_student',
+          target_id: studentId,
+          target_label: existing.name,
+          auth_user_id: authUserId,
+          auth_user_deleted: authUserDeleted,
+          auth_user_error: authUserError,
+        })
+      );
+
+      return res.status(200).json({
+        data: {
+          id: studentId,
+          name: existing.name,
+          auth_user_deleted: authUserDeleted,
+          auth_user_error: authUserError,
+        },
+      });
+    }
+
+    // ==========================================
     // GLOBAL CURRICULUM PUBLICATION SETTINGS
     // ==========================================
 
@@ -2308,6 +2430,24 @@ export default async function handler(
           new Date().toISOString();
       }
 
+      // The details a lesson is taught from are the school's own words. Read
+      // them before they change, so the edit can name the old and new value
+      // instead of only the result.
+      let beforeDetails: Record<string, unknown> | null = null;
+
+      if (table === 'curriculum_lessons') {
+        const current = await adminClient
+          .from('curriculum_lessons')
+          .select('summary,key_points,focus_note,source_text')
+          .eq('id', body.id as string)
+          .maybeSingle();
+
+        if (!current.error) {
+          beforeDetails =
+            (current.data as Record<string, unknown> | null) || null;
+        }
+      }
+
       const {
         data,
         error,
@@ -2320,6 +2460,58 @@ export default async function handler(
 
       if (error) {
         return sendError(res, 400, arabicServerError(error));
+      }
+
+      // Who wrote a lesson's details, which field, and what it said before.
+      // Best effort: a log that cannot be written never fails the save the
+      // editor already made.
+      if (table === 'curriculum_lessons' && beforeDetails) {
+        const detailFields = [
+          'summary',
+          'key_points',
+          'focus_note',
+          'source_text',
+        ];
+
+        const changes = detailFields
+          .filter(fieldName =>
+            Object.prototype.hasOwnProperty.call(payload, fieldName)
+          )
+          .map(fieldName => ({
+            lesson_id: body.id as string,
+            editor_auth_user_id: authData.user.id,
+            editor_name:
+              String(
+                (authData.user.user_metadata as { full_name?: string })
+                  ?.full_name || ''
+              ),
+            editor_email: userEmail || '',
+            field: fieldName,
+            old_value:
+              (beforeDetails?.[fieldName] as string | null) ?? null,
+            new_value:
+              (payload[fieldName] as string | null) ?? null,
+          }))
+          .filter(
+            row => (row.old_value || '') !== (row.new_value || '')
+          );
+
+        if (changes.length > 0) {
+          const logged = await adminClient
+            .from('lesson_detail_edits')
+            .insert(changes);
+
+          if (logged.error) {
+            console.log(
+              '[lesson-detail-audit]',
+              JSON.stringify({
+                lesson_id: body.id,
+                by: userEmail,
+                fields: changes.map(row => row.field),
+              })
+            );
+          }
+        }
       }
 
       return res.status(200).json({

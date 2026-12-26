@@ -24,6 +24,7 @@ type Action =
   | 'issue_claim_code'
   | 'list_students'
   | 'update_student_content_access'
+  | 'delete_student'
   | 'summer_list'
   | 'summer_generate'
   | 'summer_set_status'
@@ -149,6 +150,25 @@ export const adminUpdateStudentContentAccess = (
     action: 'update_student_content_access',
     student_id: studentId,
     content_access_enabled: enabled,
+  });
+};
+
+/**
+ * Delete a student and the login behind them. This cannot be undone:
+ * the student's lessons, exams and progress go with the account.
+ */
+export const adminDeleteStudent = (studentId: string) => {  if (!studentId) {
+    throw new Error('معرّف الطالب غير موجود.');
+  }
+
+  return adminRequest<{
+    id: string;
+    name: string;
+    auth_user_deleted: boolean;
+    auth_user_error: string | null;
+  }>({
+    action: 'delete_student',
+    student_id: studentId,
   });
 };
 

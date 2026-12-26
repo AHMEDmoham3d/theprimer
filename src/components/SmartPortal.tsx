@@ -248,6 +248,17 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       return;
     }
 
+    // The server refuses a signup without the guardian's consent, so say so
+    // here instead of sending the form and showing a generic failure.
+    if (!guardianConsent) {
+      setError(
+        lang === 'ar'
+          ? 'لازم توافق على تسجيل بيانات الطالب الأول (المربع اللي تحت).'
+          : "Please agree to the student's data consent first."
+      );
+      return;
+    }
+
     const selectedGrade = curriculumGrades.find(
       (grade) =>
         grade.stage === studentStage &&
@@ -300,7 +311,15 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
       onChoose('student', realStudentId);
     } catch (registrationErr) {
       console.error('Student registration failed:', registrationErr);
-      setError(t.registrationError);
+
+      // Show what the server actually said. A generic "try again" hides a
+      // missing consent, a busy hour, or a grade that is not open.
+      const message =
+        registrationErr instanceof Error && registrationErr.message.trim()
+          ? registrationErr.message.trim()
+          : t.registrationError;
+
+      setError(message);
     } finally {
       setSubmitting(false);
     }
@@ -642,7 +661,8 @@ export function SmartPortal({ onChoose, onBack }: SmartPortalProps) {
                 disabled={
                   submitting ||
                   loadingGrades ||
-                  loadingCurricula
+                  loadingCurricula ||
+                  !guardianConsent
                 }
                 className="btn-primary w-full mt-5 disabled:opacity-50"
               >

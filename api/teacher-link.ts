@@ -8,6 +8,204 @@ import { createClient } from '@supabase/supabase-js';
 // email, and the first sign-in with that email claims it. A login can never
 // create a teacher row for itself, and a row already claimed by someone else
 // cannot be taken.
+
+type LessonBody = {
+  action?: string;
+  lessonId?: string;
+  summary?: string;
+  keyPoints?: string;
+  focusNote?: string;
+  sourceText?: string;
+};
+
+type TeacherRow = {
+  id: string;
+  name: string;
+  email?: string | null;
+  subject: string;
+  can_edit_lessons?: boolean | null;
+};
+
+const DETAIL_FIELDS = ['summary', 'key_points', 'focus_note', 'source_text'] as const;
+
+// A teacher writes the details of their own subject's lessons, and nothing
+// else: no students, no subscriptions, no money, no settings. Every changed
+// field is recorded with who wrote it and what it said before.
+async function lessonAction(
+  res: VercelResponse,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  teacher: TeacherRow,
+  email: string,
+  editorUserId: string,
+  body: LessonBody
+) {
+  if (body.action === 'lessons_me') {
+    return res.status(200).json({
+      data: {
+        name: teacher.name,
+        subject: teacher.subject,
+        can_edit_lessons: teacher.can_edit_lessons !== false,
+      },
+    });
+  }
+
+  if (teacher.can_edit_lessons === false) {
+    return res.status(403).json({ error: 'التعديل موقوف على حسابك. كلّم الإدارة.' });
+  }
+
+  // The teacher row carries a short key ('math', 'english'), while a curriculum
+  // subject carries a fuller one ('math_ar', 'english_fl1'). Matching the key
+  // exactly would hand every teacher an empty page, so a subject belongs to the
+  // teacher when its key is the same key or starts with it.
+  const teacherKey = String(teacher.subject || '').trim().toLowerCase();
+
+  const { data: allSubjects, error: subjectsError } = await db
+    .from('curriculum_grade_subjects')
+    .select('id,subject_name_ar,subject_name,grade,subject_key,curriculum_id');
+
+  if (subjectsError) {
+    return res.status(400).json({ error: 'مش قادر أقرأ موادك.' });
+  }
+
+  const subjects = (allSubjects || []).filter((row: { subject_key?: string }) => {
+    const key = String(row.subject_key || '').toLowerCase();
+    if (!teacherKey) return false;
+    return key === teacherKey || key.indexOf(teacherKey + '_') === 0;
+  });
+
+  const subjectIds = subjects.map((row: { id: string }) => row.id);
+
+  if (body.action === 'lessons_list') {
+    if (subjectIds.length === 0) {
+      return res.status(200).json({ data: { subjects: [], units: [], lessons: [] } });
+    }
+
+    const { data: units, error: unitsError } = await db
+      .from('curriculum_units')
+      .select('id,subject_id,name,name_ar,sort_order,term')
+      .in('subject_id', subjectIds)
+      .order('sort_order');
+
+    if (unitsError) {
+      return res.status(400).json({ error: 'مش قادر أقرأ وحداتك.' });
+    }
+
+    const unitIds = (units || []).map((row: { id: string }) => row.id);
+
+    const { data: lessons, error: lessonsError } = unitIds.length
+      ? await db
+          .from('curriculum_lessons')
+          .select(
+            'id,unit_id,name,name_ar,summary,key_points,focus_note,source_text,details_updated_at,sort_order'
+          )
+          .in('unit_id', unitIds)
+          .order('sort_order')
+      : { data: [], error: null };
+
+    if (lessonsError) {
+      return res.status(400).json({ error: 'مش قادر أقرأ الدروس.' });
+    }
+
+    return res.status(200).json({
+      data: { subjects, units: units || [], lessons: lessons || [], subject_key: teacher.subject },
+    });
+  }
+
+  if (body.action !== 'lessons_save') {
+    return res.status(400).json({ error: 'طلب غير معروف.' });
+  }
+
+  if (typeof body.lessonId !== 'string' || !body.lessonId) {
+    return res.status(400).json({ error: 'الدرس مطلوب.' });
+  }
+
+  const { data: lesson, error: lessonError } = await db
+    .from('curriculum_lessons')
+    .select('id,unit_id,summary,key_points,focus_note,source_text')
+    .eq('id', body.lessonId)
+    .maybeSingle();
+
+  if (lessonError) {
+    return res.status(400).json({ error: 'مش قادر أقرأ الدرس.' });
+  }
+  if (!lesson) {
+    return res.status(404).json({ error: 'الدرس مش موجود.' });
+  }
+
+  const current = lesson as Record<string, unknown>;
+
+  const { data: unit } = await db
+    .from('curriculum_units')
+    .select('id,subject_id')
+    .eq('id', current.unit_id as string)
+    .maybeSingle();
+
+  if (!unit || !subjectIds.includes((unit as { subject_id: string }).subject_id)) {
+    return res.status(403).json({ error: 'الدرس ده مش في مادتك، فمش من حقك تعدّله.' });
+  }
+
+  const text = (value: unknown, max: number) =>
+    typeof value === 'string' ? value.trim().slice(0, max) : '';
+
+  const next = {
+    summary: text(body.summary, 2000),
+    key_points: text(body.keyPoints, 4000),
+    focus_note: text(body.focusNote, 2000),
+    source_text: text(body.sourceText, 40000),
+  };
+
+  const stamp = new Date().toISOString();
+
+  const { error: saveError } = await db
+    .from('curriculum_lessons')
+    .update({
+      ...next,
+      // A lesson without what it talks about is still only a title, and the
+      // student must see that instead of a half-written lesson.
+      details_updated_at: next.summary ? stamp : null,
+      updated_at: stamp,
+    })
+    .eq('id', body.lessonId);
+
+  if (saveError) {
+    return res.status(400).json({ error: 'مش قادر أحفظ الدرس.' });
+  }
+
+  const changes = DETAIL_FIELDS.map(fieldName => ({
+    lesson_id: body.lessonId as string,
+    editor_auth_user_id: editorUserId,
+    editor_name: String(teacher.name || ''),
+    editor_email: email,
+    field: fieldName,
+    old_value: (current[fieldName] as string | null) ?? null,
+    new_value: (next[fieldName as keyof typeof next] as string | null) ?? null,
+  })).filter(row => (row.old_value || '') !== (row.new_value || ''));
+
+  if (changes.length > 0) {
+    const logged = await db.from('lesson_detail_edits').insert(changes);
+    if (logged.error) {
+      console.log(
+        '[lesson-detail-audit]',
+        JSON.stringify({
+          lesson_id: body.lessonId,
+          by: email,
+          fields: changes.map(row => row.field),
+        })
+      );
+    }
+  }
+
+  return res.status(200).json({
+    data: {
+      id: body.lessonId,
+      ...next,
+      details_updated_at: next.summary ? stamp : null,
+      changed_fields: changes.map(row => row.field),
+    },
+  });
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -24,7 +222,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // Before a teacher creates a password we tell them, plainly, whether the
   // admin has registered this email. Only the boolean leaves the server.
-  const body = (req.body || {}) as { action?: string; email?: string };
+  const body = (req.body || {}) as {
+    action?: string;
+    email?: string;
+    lessonId?: string;
+    summary?: string;
+    keyPoints?: string;
+    focusNote?: string;
+    sourceText?: string;
+  };
   if (body.action === 'check') {
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (!email || !email.includes('@')) {
@@ -78,6 +284,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(409).json({
       error: 'صف المدرّس ده مربوط بحساب تاني. كلّم الإدارة.',
     });
+  }
+
+  // The teacher's lesson work rides on this same login and the same row: a new
+  // serverless function would be a thirteenth on a plan that allows twelve.
+  if (
+    body.action === 'lessons_me' ||
+    body.action === 'lessons_list' ||
+    body.action === 'lessons_save'
+  ) {
+    if (!row.auth_user_id) {
+      const { data: claimed, error: claimError } = await db
+        .from('teachers')
+        .update({ auth_user_id: user.id })
+        .eq('id', row.id)
+        .is('auth_user_id', null)
+        .select('id,name,email,subject,can_edit_lessons')
+        .maybeSingle();
+
+      if (claimError) {
+        return res.status(500).json({ error: 'مش قادر أربط الحساب.' });
+      }
+      if (!claimed) {
+        return res.status(409).json({ error: 'حد تاني ربط الصف ده دلوقتي. جرّب تاني.' });
+      }
+
+      return await lessonAction(res, db, claimed, user.email, user.id, body);
+    }
+
+    return await lessonAction(res, db, row, user.email, user.id, body);
   }
 
   if (!row.auth_user_id) {
