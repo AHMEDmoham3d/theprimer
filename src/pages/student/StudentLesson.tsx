@@ -112,6 +112,12 @@ export default function StudentLesson() {
   const playerRef = useRef<LessonPlayer | null>(null);
   const talkRef = useRef<PushToTalk | null>(null);
   const listenerRef = useRef<LessonListener | null>(null);
+  // The listener is created once per lesson; the handlers it calls change on
+  // every render, so it reads them through a ref instead of being rebuilt.
+  const handlersRef = useRef<{ ask: (text: string) => void; logPause: (position: { segment: number; elapsedMs: number }) => void }>({
+    ask: () => undefined,
+    logPause: () => undefined,
+  });
 
   const flat = useMemo<BoardItem[]>(() => {
     if (!prepared) return [];
@@ -535,6 +541,8 @@ export default function StudentLesson() {
     void playerRef.current?.play();
   }, []);
 
+  handlersRef.current = { ask: text => void askQuestion(text), logPause };
+
   // One listener for the open lesson. It is created once per prepared part and
   // closed when the part is left; the page only tells it when to open the mic
   // and when to stop hearing (while the tutor's own answer is playing).
@@ -546,7 +554,7 @@ export default function StudentLesson() {
         const player = playerRef.current;
         if (player?.currentState === 'playing') {
           const position = player.pause();
-          logPause(position);
+          handlersRef.current.logPause(position);
         }
         setVoiceHint('سامعك…');
       },
@@ -562,7 +570,7 @@ export default function StudentLesson() {
         }
         if (clean.length < 3) return;
         setAskOpen(true);
-        void askQuestion(clean);
+        handlersRef.current.ask(clean);
       },
       onError: message => setVoiceHint(message),
       onDenied: () => {
@@ -587,7 +595,7 @@ export default function StudentLesson() {
       listener.stop();
       if (listenerRef.current === listener) listenerRef.current = null;
     };
-  }, [askQuestion, logPause, prepared, voiceState]);
+  }, [prepared, voiceState]);
 
   function goToLesson(id: string) {
     setLessonId(id);

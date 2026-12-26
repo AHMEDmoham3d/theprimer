@@ -59,6 +59,12 @@ export default function BoardLesson() {
   const playerRef = useRef<LessonPlayer | null>(null);
   const talkRef = useRef<PushToTalk | null>(null);
   const listenerRef = useRef<LessonListener | null>(null);
+  // The listener is created once per lesson; the handlers it calls change on
+  // every render, so it reads them through a ref instead of being rebuilt.
+  const handlersRef = useRef<{ ask: (text: string) => void; logPause: (position: { segment: number; elapsedMs: number }) => void }>({
+    ask: () => undefined,
+    logPause: () => undefined,
+  });
 
   const flat = useMemo<Flat[]>(() => {
     if (!lesson) return [];
@@ -477,6 +483,8 @@ export default function BoardLesson() {
     void playerRef.current?.play();
   }, []);
 
+  handlersRef.current = { ask: text => void askQuestion(text), logPause };
+
   // The board listens while it teaches: the student talks, the narration stops.
   useEffect(() => {
     if (!lesson || voiceState === 'denied') return undefined;
@@ -486,7 +494,7 @@ export default function BoardLesson() {
         const player = playerRef.current;
         if (player?.currentState === 'playing') {
           const position = player.pause();
-          logPause(position);
+          handlersRef.current.logPause(position);
         }
         setVoiceHint('سامعك…');
       },
@@ -500,7 +508,7 @@ export default function BoardLesson() {
         }
         if (clean.length < 3) return;
         setAskOpen(true);
-        void askQuestion(clean);
+        handlersRef.current.ask(clean);
       },
       onError: message => setVoiceHint(message),
       onDenied: () => {
@@ -525,7 +533,7 @@ export default function BoardLesson() {
       listener.stop();
       if (listenerRef.current === listener) listenerRef.current = null;
     };
-  }, [askQuestion, lesson, logPause, voiceState]);
+  }, [lesson, voiceState]);
 
   const silentLines = lesson?.silent ?? [];
   const currentSilent = phase === 'playing' && silentLines.includes(spoken + 1);

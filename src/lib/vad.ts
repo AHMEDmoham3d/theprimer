@@ -39,10 +39,13 @@ export type VadConfig = {
 
 export const DEFAULT_VAD: VadConfig = {
   levelThreshold: 0.012,
-  sustainMs: 320,
+  // A quick word — «لأ», «استنى» said fast — is about 400-550ms of speech.
+  // 320ms of sustain missed it in a real recording; 200ms catches it and a
+  // 100ms click still does not count.
+  sustainMs: 200,
   silenceMs: 1100,
   maxUtteranceMs: 15000,
-  minUtteranceMs: 450,
+  minUtteranceMs: 300,
   prerollMs: 800,
 };
 
