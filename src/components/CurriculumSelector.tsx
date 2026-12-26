@@ -14,13 +14,32 @@ export function CurriculumSelector({ studentId, currentCurriculumId, onCurriculu
   const [curricula, setCurricula] = useState<CurriculumRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(currentCurriculumId || null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState(false);
 
   useEffect(() => {
     (async () => {
       setLoading(true);
-      const data = await fetchCurricula();
+      setLoadError('');
+
+      let data: CurriculumRow[] = [];
+
+      try {
+        data = await fetchCurricula();
+      } catch (error) {
+        // A failed load used to leave the spinner running for ever: the await
+        // threw and setLoading(false) never ran. Say what happened instead.
+        console.error('Could not load curricula:', error);
+        setLoadError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'مش قادر أجيب المناهج دلوقتي.'
+        );
+        setLoading(false);
+        return;
+      }
+
       // Hide curricula that have no active grades, same as registration:
       // switching into an empty curriculum leaves the student without lessons.
       // Rows stay in the database, nothing is deleted.
@@ -67,6 +86,21 @@ export function CurriculumSelector({ studentId, currentCurriculumId, onCurriculu
       setTimeout(() => setSuccessMessage(false), 3000);
     }
   };
+
+  if (loadError) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 text-center">
+        <p className="text-sm text-amber-300">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="rounded-lg border border-[#333] px-3 py-1.5 text-xs text-neutral-200 hover:bg-[#1f1f1f]"
+        >
+          إعادة المحاولة
+        </button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
