@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, ChevronDown, ChevronLeft, Loader2, Pause, Play, RotateCcw,
+  BookOpen, ChevronDown, ChevronLeft, Loader2, MessageCircleQuestion, Pause, Play, RotateCcw,
   AlertTriangle, CheckCircle2, Languages, Sparkles,
 } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
 import { BoardCanvas, type BoardItem, type BoardStroke } from '@/components/board/BoardCanvas';
+import { AskCallout, AskDock, type AskAnswer } from '@/components/board/AskBoard';
+import { LessonPlayer } from '@/lib/lessonPlayer';
+import { blobToBase64, createPushToTalk, type PushToTalk } from '@/lib/pushToTalk';
+import { LessonListener } from '@/lib/lessonListener';
+import { logLessonEvent } from '@/lib/logLessonEvent';
 import { fetchStudentCurriculum } from '@/lib/studentCurriculum';
 import { readLessonDetails, lessonIsTeachable, lessonGaps, subjectLanguage, TERM_LABELS } from '@/lib/lessonDetails';
 import type { CurriculumSubjectRow } from '@/lib/db';
@@ -67,24 +72,8 @@ type UnitWithLessons = {
   }[];
 };
 
-function decodeAudio(base64: string, sampleRate: number, context: AudioContext) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  const samples = new Float32Array(Math.floor(bytes.length / 2));
-  const view = new DataView(bytes.buffer);
-  for (let index = 0; index < samples.length; index += 1) {
-    samples[index] = view.getInt16(index * 2, true) / 32768;
-  }
-  const buffer = context.createBuffer(1, samples.length, sampleRate);
-  buffer.copyToChannel(samples, 0);
-  return buffer;
-}
-
-function spokenSeconds(text: string) {
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(words / 2.4, 1.2);
-}
+// The player owns audio decoding and the silence estimate; the page only
+// decides what a stop or a question means.
 
 export default function StudentLesson() {
   const [studentId] = useState(() => localStorage.getItem('current_student_id') || '');
@@ -98,16 +87,40 @@ export default function StudentLesson() {
   const [error, setError] = useState('');
 
   const [prepared, setPrepared] = useState<Prepared | null>(null);
-  const [phase, setPhase] = useState<'idle' | 'preparing' | 'playing' | 'done'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'preparing' | 'playing' | 'paused' | 'done'>('idle');
   const [status, setStatus] = useState('');
   const [visible, setVisible] = useState<Set<number>>(() => new Set());
   const [caption, setCaption] = useState('');
   const [spoken, setSpoken] = useState(0);
   const [part, setPart] = useState(1);
 
-  const timers = useRef<number[]>([]);
-  const contextRef = useRef<AudioContext | null>(null);
-  const stopRef = useRef(false);
+  // Stop and ask: the student's question, the answer written on the board, and
+  // the state of the mic.
+  const [askOpen, setAskOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState('');
+  const [answer, setAnswer] = useState<AskAnswer | null>(null);
+  const [answerOpen, setAnswerOpen] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  // The lesson listens while it teaches: 'listening' means the microphone is
+  // open, 'denied' means the student said no and the lesson still works.
+  const [voiceState, setVoiceState] = useState<'off' | 'listening' | 'denied'>('off');
+  // A refusal must not rebuild the listener; the effect that owns it reads this.
+  const voiceDeniedRef = useRef(false);
+  const [voiceHint, setVoiceHint] = useState('');
+
+  const playerRef = useRef<LessonPlayer | null>(null);
+  const talkRef = useRef<PushToTalk | null>(null);
+  const listenerRef = useRef<LessonListener | null>(null);
+  // The listener is created once per lesson; the handlers it calls change on
+  // every render, so it reads them through a ref instead of being rebuilt.
+  const handlersRef = useRef<{ ask: (text: string) => void; logPause: (position: { segment: number; elapsedMs: number }) => void }>({
+    ask: () => undefined,
+    logPause: () => undefined,
+  });
 
   const flat = useMemo<BoardItem[]>(() => {
     if (!prepared) return [];
@@ -118,17 +131,6 @@ export default function StudentLesson() {
       });
     });
     return rows;
-  }, [prepared]);
-
-  const offsets = useMemo(() => {
-    if (!prepared) return [0];
-    const result: number[] = [];
-    let running = 0;
-    prepared.segments.forEach(segment => {
-      result.push(running);
-      running += segment.shapes.length;
-    });
-    return result;
   }, [prepared]);
 
   // The subject list: the student's own curriculum, subject by subject.
@@ -223,16 +225,58 @@ export default function StudentLesson() {
     return () => { cancelled = true; };
   }, [openSubjectId]);
 
-  const clearTimers = useCallback(() => {
-    timers.current.forEach(timer => window.clearTimeout(timer));
-    timers.current = [];
-  }, []);
+  // One player per prepared part. It keeps its place across a pause, so a
+  // question never sends the student back to the start of the part.
+  useEffect(() => {
+    if (!prepared) {
+      playerRef.current?.destroy();
+      playerRef.current = null;
+      return undefined;
+    }
+
+    const player = new LessonPlayer(prepared.segments, prepared.audio, prepared.sampleRate, {
+      onState: state => {
+        setPhase(current => {
+          if (state === 'playing') return 'playing';
+          if (state === 'paused') return 'paused';
+          if (state === 'done') return 'done';
+          return current === 'preparing' ? current : 'idle';
+        });
+        if (state === 'idle') {
+          setVisible(new Set());
+          setCaption('');
+          setSpoken(0);
+        }
+        if (state === 'done') {
+          setVisible(new Set(prepared.segments.flatMap((segment, segmentIndex) => {
+            const base = prepared.segments
+              .slice(0, segmentIndex)
+              .reduce((total, item) => total + item.shapes.length, 0);
+            return segment.shapes.map((_, offset) => base + offset);
+          })));
+        }
+      },
+      onSegment: index => setSpoken(index),
+      onCaption: text => setCaption(text),
+      onReveal: index => setVisible(current => {
+        if (current.has(index)) return current;
+        const next = new Set(current);
+        next.add(index);
+        return next;
+      }),
+    });
+
+    playerRef.current = player;
+
+    return () => {
+      player.destroy();
+      if (playerRef.current === player) playerRef.current = null;
+    };
+  }, [prepared]);
 
   useEffect(() => () => {
-    stopRef.current = true;
-    clearTimers();
-    contextRef.current?.close().catch(() => undefined);
-  }, [clearTimers]);
+    talkRef.current?.cancel();
+  }, []);
 
   const details = readLessonDetails(context?.lesson || null);
   const teachable = lessonIsTeachable(details);
@@ -278,6 +322,10 @@ export default function StudentLesson() {
       setVisible(new Set());
       setCaption('');
       setSpoken(0);
+      setAnswer(null);
+      setAnswerOpen(false);
+      setAskOpen(false);
+      setAskError('');
       setPhase('idle');
     } catch (e) {
       setStatus('');
@@ -286,97 +334,268 @@ export default function StudentLesson() {
     }
   }, [ask, lessonId]);
 
-  const start = useCallback(async () => {
-    if (!prepared) return;
+  const logPause = useCallback((position: { segment: number; elapsedMs: number }) => {
+    if (!lessonId) return;
+    logLessonEvent({
+      action: 'pause',
+      lessonId,
+      part,
+      segment: position.segment,
+      elapsedMs: position.elapsedMs,
+      studentId,
+    });
+  }, [lessonId, part, studentId]);
 
-    stopRef.current = false;
-    clearTimers();
-    setVisible(new Set());
-    setCaption('');
-    setSpoken(0);
-    setPhase('playing');
+  const togglePlay = useCallback(async () => {
+    const player = playerRef.current;
+    if (!player) return;
 
-    const audioContext = contextRef.current ?? new AudioContext({ sampleRate: prepared.sampleRate });
-    contextRef.current = audioContext;
-    await audioContext.resume();
+    if (phase === 'playing') {
+      const position = player.pause();
+      logPause(position);
+      return;
+    }
 
-    for (let segmentIndex = 0; segmentIndex < prepared.segments.length; segmentIndex += 1) {
-      if (stopRef.current) return;
+    if (phase === 'done') {
+      player.reset();
+      setVisible(new Set());
+      setCaption('');
+      setSpoken(0);
+    }
 
-      const segment = prepared.segments[segmentIndex];
-      const base = offsets[segmentIndex] ?? 0;
-      const count = segment.shapes.length;
-      const encoded = prepared.audio?.[segmentIndex] ?? null;
-
-      let buffer: AudioBuffer | null = null;
-      if (encoded) {
-        try {
-          buffer = decodeAudio(encoded, prepared.sampleRate, audioContext);
-        } catch {
-          buffer = null;
-        }
-      }
-
-      const durationMs = buffer ? buffer.duration * 1000 : spokenSeconds(segment.say) * 1000;
-
-      setCaption(segment.say);
-      setSpoken(segmentIndex);
-
-      const reveal = (index: number) => {
-        setVisible(current => {
-          if (current.has(index)) return current;
-          const next = new Set(current);
-          next.add(index);
-          return next;
-        });
-      };
-
-      for (let step = 0; step < count; step += 1) {
-        const stroke = segment.shapes[step];
-        const scheduled = typeof stroke.delayMs === 'number'
-          ? Math.min(stroke.delayMs, Math.max(durationMs - 220, 0))
-          : (durationMs * step) / count;
-        if (scheduled <= 0) {
-          reveal(base + step);
-          continue;
-        }
-        timers.current.push(window.setTimeout(() => reveal(base + step), scheduled));
-      }
-
-      await new Promise<void>(resolve => {
-        if (!buffer) {
-          const timer = window.setTimeout(resolve, durationMs);
-          timers.current.push(timer);
-          return;
-        }
-        const source = audioContext.createBufferSource();
-        source.buffer = buffer;
-        source.connect(audioContext.destination);
-        source.onended = () => resolve();
-        source.start();
+    // The first play is the gesture that lets the browser open the microphone.
+    if (listenerRef.current && !voiceDeniedRef.current) {
+      void listenerRef.current.start().then(ok => {
+        setVoiceState(ok ? 'listening' : 'denied');
       });
     }
 
-    if (!stopRef.current) {
-      setVisible(new Set(flat.map(item => item.index)));
-      setPhase('done');
-    }
-  }, [clearTimers, flat, offsets, prepared]);
+    await player.play();
+  }, [logPause, phase]);
 
-  const stop = useCallback(() => {
-    stopRef.current = true;
-    clearTimers();
-    contextRef.current?.close().catch(() => undefined);
-    contextRef.current = null;
-    setPhase('idle');
+  const logReplay = useCallback((position: { segment: number; elapsedMs: number }) => {
+    if (!lessonId) return;
+    // Asking for the part again is a signal of its own: the first pass did not
+    // land. Same record as a stop, a different kind.
+    logLessonEvent({
+      action: 'replay',
+      lessonId,
+      part,
+      segment: position.segment,
+      elapsedMs: position.elapsedMs,
+      studentId,
+    });
+  }, [lessonId, part, studentId]);
+
+  const restart = useCallback(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    logReplay({ segment: spoken, elapsedMs: 0 });
+    player.reset();
     setVisible(new Set());
     setCaption('');
     setSpoken(0);
-  }, [clearTimers]);
+    void player.play();
+  }, [logReplay, spoken]);
+
+  const speakAnswer = useCallback(async (text: string) => {
+    const startedAt = performance.now();
+    try {
+      const response = await fetch('/api/board-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ask_voice', answer: text }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!payload?.audio) return;
+
+      const readyMs = performance.now() - startedAt;
+      setSpeaking(true);
+      setAnswer(current => (current ? { ...current, voiceMs: readyMs } : current));
+
+      const playedMs = (await playerRef.current?.playClip(String(payload.audio))) ?? 0;
+      window.setTimeout(() => setSpeaking(false), Math.max(playedMs, 800));
+    } catch {
+      // A silent answer is still a written answer on the board.
+    }
+  }, []);
+
+  const askQuestion = useCallback(async (questionText: string) => {
+    const player = playerRef.current;
+    // One stop is one row: a question asked while the lesson is already paused
+    // is the same stop, not a second one.
+    const wasPlaying = player ? player.currentState === 'playing' : false;
+    const position = player ? player.pause() : { segment: spoken, elapsedMs: 0 };
+    if (wasPlaying) logPause(position);
+
+    listenerRef.current?.suspend();
+    setDraft('');
+    setAskError('');
+    setAnswerOpen(true);
+    setAsking(true);
+    setAnswer({
+      answer: '',
+      scope: 'lesson',
+      board: [],
+      question: questionText,
+      part,
+      latencyMs: 0,
+      voiceMs: null,
+    });
+
+    try {
+      const response = await fetch('/api/board-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ask',
+          lesson_id: lessonId,
+          part,
+          segment: position.segment,
+          position_ms: Math.round(position.elapsedMs),
+          question: questionText,
+          student_id: studentId,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(payload?.error || 'مش قادر أجاوب دلوقتي. جرّب تاني.');
+      }
+
+      setAnswer({
+        answer: String(payload.answer || ''),
+        scope: payload.scope === 'outside' ? 'outside' : payload.scope === 'no_content' ? 'no_content' : 'lesson',
+        board: Array.isArray(payload.board) ? payload.board : [],
+        question: questionText,
+        part,
+        latencyMs: Number(payload.latency_ms) || 0,
+        voiceMs: null,
+      });
+
+      void speakAnswer(String(payload.answer || ''));
+    } catch (e) {
+      setAskError((e as Error).message);
+    } finally {
+      setAsking(false);
+    }
+  }, [lessonId, logPause, part, speakAnswer, spoken, studentId]);
+
+  const startRecording = useCallback(async () => {
+    setAskError('');
+    try {
+      talkRef.current = talkRef.current ?? createPushToTalk();
+      await talkRef.current.start();
+      setRecording(true);
+    } catch (e) {
+      setAskError((e as Error).message);
+      setRecording(false);
+    }
+  }, []);
+
+  const stopRecording = useCallback(async () => {
+    if (!recording) return;
+    setRecording(false);
+    setTranscribing(true);
+
+    try {
+      const blob = await talkRef.current?.stop();
+      if (!blob || blob.size < 1200) {
+        throw new Error('مسجلتش حاجة. دوس على الميكروفون واتكلم، وسيبه لما تخلص.');
+      }
+
+      const audioBase64 = await blobToBase64(blob);
+      const response = await fetch('/api/board-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ask_audio', audioBase64, mimeType: blob.type }),
+      });
+      const payload = await response.json().catch(() => null);
+      const text = String(payload?.text || '').trim();
+
+      if (!response.ok || !text) {
+        throw new Error(payload?.error || 'مسعتش السؤال. جرّب تكتبه.');
+      }
+
+      setDraft(text);
+      await askQuestion(text);
+    } catch (e) {
+      setAskError((e as Error).message);
+    } finally {
+      setTranscribing(false);
+    }
+  }, [askQuestion, recording]);
+
+  const resumeAfterAnswer = useCallback(() => {
+    setAnswerOpen(false);
+    listenerRef.current?.resume();
+    void playerRef.current?.play();
+  }, []);
+
+  handlersRef.current = { ask: text => void askQuestion(text), logPause };
+
+  // One listener for the open lesson. It is created once per prepared part and
+  // closed when the part is left; the page only tells it when to open the mic
+  // and when to stop hearing (while the tutor's own answer is playing).
+  useEffect(() => {
+    if (!prepared || voiceDeniedRef.current) return undefined;
+
+    const listener = new LessonListener({
+      onSpeechStart: () => {
+        const player = playerRef.current;
+        if (player?.currentState === 'playing') {
+          const position = player.pause();
+          handlersRef.current.logPause(position);
+        }
+        setVoiceHint('سامعك…');
+      },
+      onTranscript: text => {
+        setVoiceHint('');
+        const clean = text.trim();
+        // "استنى" on its own is a stop, not a question: the lesson waits, and
+        // the student says what they want next.
+        if (/^(استنى|استني|استنوا|وقف|وقفي|لحظة|لحظه|معلش|ثانية|ثانيه|stop|wait)[\s.!،؟]*$/i.test(clean)) {
+          setVoiceHint('الدرس واقف — اسأل سؤالك، أو دوس «كمّل».');
+          setAskOpen(true);
+          return;
+        }
+        if (clean.length < 3) return;
+        setAskOpen(true);
+        handlersRef.current.ask(clean);
+      },
+      onError: message => setVoiceHint(message),
+      onDenied: () => {
+        voiceDeniedRef.current = true;
+        setVoiceState('denied');
+        setVoiceHint('الميكروفون مقفول — تقدر تسأل بالكتابة أو تدوس المايك.');
+      },
+      transcribe: async ({ base64, mimeType }) => {
+        const response = await fetch('/api/board-lesson', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'ask_audio', audioBase64: base64, mimeType }),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(payload?.error || 'مسعتش السؤال. جرّب تكتبه.');
+        return String(payload?.text || '');
+      },
+    });
+
+    listenerRef.current = listener;
+
+    return () => {
+      listener.stop();
+      if (listenerRef.current === listener) listenerRef.current = null;
+    };
+  }, [prepared]);
 
   function goToLesson(id: string) {
     setLessonId(id);
     setPrepared(null);
+    setAnswer(null);
+    setAnswerOpen(false);
+    setAskOpen(false);
+    setAskError('');
     setPhase('idle');
     setError('');
     window.history.replaceState(null, '', `/lesson?id=${id}`);
@@ -493,15 +712,51 @@ export default function StudentLesson() {
                 {prepared && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {phase === 'playing' ? (
-                      <button onClick={stop} className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white">
+                      <button
+                        onClick={() => void togglePlay()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white"
+                      >
                         <Pause className="h-4 w-4" /> وقّف
                       </button>
+                    ) : phase === 'paused' ? (
+                      <button
+                        onClick={() => void togglePlay()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white"
+                      >
+                        <Play className="h-4 w-4" /> كمّل من نفس المكان
+                      </button>
                     ) : (
-                      <button onClick={() => void start()} className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white">
+                      <button
+                        onClick={() => (phase === 'done' ? restart() : void togglePlay())}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white"
+                      >
                         {phase === 'done' ? <RotateCcw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                         {phase === 'done' ? 'من الأول' : `شغّل الجزء ${prepared.part}`}
                       </button>
                     )}
+
+                    <button
+                      onClick={() => {
+                        if (playerRef.current?.currentState === 'playing') {
+                          const position = playerRef.current.pause();
+                          logPause(position);
+                        }
+                        setAskOpen(open => !open);
+                        setAnswerOpen(Boolean(answer));
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900"
+                    >
+                      <MessageCircleQuestion className="h-4 w-4" />
+                      وقّف واسأل
+                    </button>
+
+                    <button
+                      onClick={restart}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-800"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      أعد الجزء ده
+                    </button>
 
                     {phase !== 'playing' && (
                       <button
@@ -519,23 +774,79 @@ export default function StudentLesson() {
                       {prepared.segments.length} جملة · صوت {prepared.voice} · جزء {prepared.part}
                       {prepared.total_parts ? ` من ${prepared.total_parts}` : ''}
                     </span>
+
+                    <span className="text-[11px] text-neutral-500">
+                      {voiceState === 'listening'
+                        ? '🎙️ بيسمعك — اتكلم في أي وقت والدرس هيوقف'
+                        : voiceState === 'denied'
+                          ? 'الميكروفون مقفول — اسأل بالكتابة'
+                          : 'دوس «شغّل» وهيسمعك'}
+                    </span>
                   </div>
                 )}
               </div>
 
               {prepared && (
-                <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-[#fbfaf6]">
+                <div className="relative overflow-hidden rounded-2xl border border-neutral-200 bg-[#fbfaf6]">
                   <div className="flex items-center justify-center px-2 py-3">
                     <BoardCanvas items={flat} visible={visible} />
                   </div>
+
+                  {answer && answerOpen && (
+                    <AskCallout
+                      answer={answer}
+                      busy={asking}
+                      error={askError}
+                      speaking={speaking}
+                      onResume={resumeAfterAnswer}
+                      onClose={() => setAnswerOpen(false)}
+                    />
+                  )}
+
+                  {answer && !answerOpen && (
+                    <button
+                      onClick={() => setAnswerOpen(true)}
+                      className="absolute bottom-3 left-3 z-10 rounded-full border border-amber-400 bg-[#fffdf5] px-3 py-1.5 text-[11px] font-semibold text-amber-900 shadow-sm"
+                    >
+                      الرد على سؤالك
+                    </button>
+                  )}
+
                   <div className="border-t border-neutral-200 px-4 py-3">
+                    {voiceHint && (
+                      <p className="mx-auto mb-1 max-w-3xl text-center text-[11px] text-amber-700">{voiceHint}</p>
+                    )}
                     <p className="mx-auto min-h-[3rem] max-w-3xl text-center text-[15px] leading-relaxed text-neutral-800">
-                      {caption || 'دوس «شغّل» والسبورة هتترسم مع الكلام.'}
+                      {phase === 'paused'
+                        ? 'الشرح واقف — اسأل براحتك، و«كمّل الشرح» يرجّعك لنفس المكان.'
+                        : caption || 'دوس «شغّل» والسبورة هتترسم مع الكلام.'}
                     </p>
                     <p className="mt-1 text-center text-[10px] text-neutral-400">
-                      {phase === 'playing' ? `${spoken + 1} / ${prepared.segments.length}` : ' '}
+                      {phase === 'playing' || phase === 'paused'
+                        ? `${spoken + 1} / ${prepared.segments.length}`
+                        : ' '}
                     </p>
                   </div>
+                </div>
+              )}
+
+              {prepared && askOpen && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/40 px-3 py-3">
+                  <AskDock
+                    draft={draft}
+                    onDraft={setDraft}
+                    onSend={() => void askQuestion(draft.trim())}
+                    busy={asking || transcribing}
+                    recording={recording}
+                    onStartRecording={() => void startRecording()}
+                    onStopRecording={() => void stopRecording()}
+                    placeholder={
+                      transcribing ? 'بسمع سؤالك…' : 'اسأل عن أي حاجة في الجزء ده — بصوتك أو بكتابتك'
+                    }
+                  />
+                  <p className="mt-1.5 text-center text-[10px] text-neutral-500">
+                    الإجابة بتتكتب على السبورة من محتوى الدرس ده بس.
+                  </p>
                 </div>
               )}
             </>

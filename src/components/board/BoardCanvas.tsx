@@ -238,7 +238,7 @@ function NotesBlockView({ stroke }: { stroke: BoardStroke }) {
   return (
     <foreignObject x={x} y={y} width={width} height={height} style={{ overflow: 'visible' }}>
       <div className="mbFade" dir="rtl" style={box}>
-        {(stroke.text ?? []).map((line, index) => (
+        {((stroke.text as string[] | undefined) ?? []).map((line, index) => (
           <p key={index} style={{ margin: 0, fontWeight: index === 0 ? 700 : 600 }}>
             {line}
           </p>
@@ -385,4 +385,65 @@ export function BoardCanvas({
       })}
     </svg>
   );
+}
+
+// The same blocks the board draws, rendered as plain HTML. An answer the
+// student stopped to ask for has to read exactly like the writing it joins, so
+// it is rendered by the board's own notes and maths renderers, not by a
+// second, slightly different one.
+export function BoardBlockPreview({ stroke }: { stroke: BoardStroke }) {
+  if (stroke.kind === 'notes') {
+    return (
+      <div
+        dir="rtl"
+        style={{
+          fontFamily: "'Noto Naskh Arabic', 'Segoe UI', sans-serif",
+          color: stroke.color || INK,
+          fontSize: 17,
+          lineHeight: 1.75,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.25em',
+        }}
+      >
+        {(stroke.text ?? []).map((line, index) => (
+          <p key={index} style={{ margin: 0, fontWeight: index === 0 ? 700 : 600 }}>
+            {line}
+          </p>
+        ))}
+      </div>
+    );
+  }
+
+  if (stroke.kind === 'math' || stroke.kind === 'mathline') {
+    const dir = stroke.dir ?? 'ltr';
+    return (
+      <div
+        dir={dir}
+        style={{
+          fontFamily: MATH_FONT,
+          color: stroke.color || INK,
+          fontSize: 20,
+          lineHeight: 1.6,
+        }}
+      >
+        {stroke.kind === 'math' && hasEquals(stroke.nodes) ? (
+          <EqualsTable dir={dir} rows={[splitOnEquals(stroke.nodes ?? [])]} />
+        ) : stroke.kind === 'mathline' ? (
+          <EqualsTable
+            dir={dir}
+            rows={(stroke.lines ?? []).map(line => ({
+              left: line.left ?? [],
+              right: line.right,
+              changed: line.changed === true,
+            }))}
+          />
+        ) : (
+          <MathExpression nodes={stroke.nodes ?? []} />
+        )}
+      </div>
+    );
+  }
+
+  return null;
 }
