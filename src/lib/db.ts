@@ -63,6 +63,9 @@ export interface StudentRow {
 
 export interface CurriculumRow {
   school_type?: string;
+  // 'ministry' marks the imported ministry curriculum, which is the one the
+  // lesson builder writes into.
+  source?: string | null;
   id: string;
   name: string;
   name_ar: string | null;
