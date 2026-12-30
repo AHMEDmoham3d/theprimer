@@ -16,6 +16,8 @@ type LessonBody = {
   keyPoints?: string;
   focusNote?: string;
   sourceText?: string;
+  limit?: number;
+  offset?: number;
 };
 
 type TeacherRow = {
@@ -77,38 +79,100 @@ async function lessonAction(
   const subjectIds = subjects.map((row: { id: string }) => row.id);
 
   if (body.action === 'lessons_list') {
+    const pageSize = Math.min(Math.max(Number(body.limit) || 200, 1), 500);
+    const pageOffset = Math.max(Number(body.offset) || 0, 0);
+
     if (subjectIds.length === 0) {
-      return res.status(200).json({ data: { subjects: [], units: [], lessons: [] } });
+      return res.status(200).json({
+        data: {
+          subjects: [],
+          units: [],
+          lessons: [],
+          total: 0,
+          done: 0,
+          offset: 0,
+          limit: pageSize,
+          subject_key: teacher.subject,
+        },
+      });
     }
 
-    const { data: units, error: unitsError } = await db
-      .from('curriculum_units')
-      .select('id,subject_id,name,name_ar,sort_order,term')
-      .in('subject_id', subjectIds)
-      .order('sort_order');
+    // الصفحات: PostgREST بيرجّع 1000 صف كحد أقصى، فبنجيب الوحدات على دفعات
+    const units: Array<{
+      id: string;
+      subject_id: string;
+      name: string | null;
+      name_ar: string | null;
+      sort_order: number | null;
+      term: string | null;
+    }> = [];
 
-    if (unitsError) {
-      return res.status(400).json({ error: 'مش قادر أقرأ وحداتك.' });
+    for (let from = 0; ; from += 1000) {
+      const { data: unitPage, error: unitsError } = await db
+        .from('curriculum_units')
+        .select('id,subject_id,name,name_ar,sort_order,term')
+        .in('subject_id', subjectIds)
+        .order('sort_order')
+        .order('id')
+        .range(from, from + 999);
+
+      if (unitsError) {
+        return res.status(400).json({ error: 'مش قادر أقرأ وحداتك.' });
+      }
+
+      units.push(...((unitPage || []) as typeof units));
+
+      if (!unitPage || unitPage.length < 1000) break;
     }
 
-    const unitIds = (units || []).map((row: { id: string }) => row.id);
+    const unitIds = units.map(row => row.id);
 
-    const { data: lessons, error: lessonsError } = unitIds.length
-      ? await db
-          .from('curriculum_lessons')
-          .select(
-            'id,unit_id,name,name_ar,summary,key_points,focus_note,source_text,details_updated_at,sort_order'
-          )
-          .in('unit_id', unitIds)
-          .order('sort_order')
-      : { data: [], error: null };
+    let lessons: unknown[] = [];
+    let total = 0;
+    let done = 0;
 
-    if (lessonsError) {
-      return res.status(400).json({ error: 'مش قادر أقرأ الدروس.' });
+    if (unitIds.length) {
+      const { data: lessonPage, error: lessonsError, count } = await db
+        .from('curriculum_lessons')
+        .select(
+          'id,unit_id,name,name_ar,summary,key_points,focus_note,source_text,details_updated_at,sort_order',
+          { count: 'exact' }
+        )
+        .in('unit_id', unitIds)
+        .order('sort_order')
+        .order('id')
+        .range(pageOffset, pageOffset + pageSize - 1);
+
+      if (lessonsError) {
+        return res.status(400).json({ error: 'مش قادر أقرأ الدروس.' });
+      }
+
+      lessons = lessonPage || [];
+      total = typeof count === 'number' ? count : lessons.length;
+
+      const { count: doneCount, error: doneError } = await db
+        .from('curriculum_lessons')
+        .select('id', { count: 'exact', head: true })
+        .in('unit_id', unitIds)
+        .not('details_updated_at', 'is', null)
+        .neq('summary', '');
+
+      if (!doneError && typeof doneCount === 'number') {
+        done = doneCount;
+      }
     }
 
     return res.status(200).json({
-      data: { subjects, units: units || [], lessons: lessons || [], subject_key: teacher.subject },
+      data: {
+        subjects,
+        units,
+        lessons,
+        total,
+        done,
+        offset: pageOffset,
+        limit: pageSize,
+        subject_key: teacher.subject,
+      },
     });
   }
 
