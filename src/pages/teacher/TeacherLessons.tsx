@@ -24,6 +24,19 @@ type TeacherUnit = {
 
 type TeacherMe = { name: string; subject: string; can_edit_lessons: boolean };
 
+type TeacherLessonPage = {
+  subjects: TeacherSubject[];
+  units: TeacherUnit[];
+  lessons: CurriculumLessonRow[];
+  total?: number;
+  done?: number;
+  offset?: number;
+  limit?: number;
+  subject_key?: string;
+};
+
+const PAGE_SIZE = 200;
+
 async function teacherRequest<T>(body: Record<string, unknown>): Promise<T> {
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
@@ -52,6 +65,9 @@ export function TeacherLessons() {
   const [subjects, setSubjects] = useState<TeacherSubject[]>([]);
   const [units, setUnits] = useState<TeacherUnit[]>([]);
   const [lessons, setLessons] = useState<CurriculumLessonRow[]>([]);
+  const [totalLessons, setTotalLessons] = useState(0);
+  const [doneLessons, setDoneLessons] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [subjectKey, setSubjectKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,16 +83,17 @@ export function TeacherLessons() {
     try {
       const profile = await teacherRequest<TeacherMe>({ action: 'lessons_me' });
       setMe(profile);
-      const data = await teacherRequest<{
-        subjects: TeacherSubject[];
-        units: TeacherUnit[];
-        lessons: CurriculumLessonRow[];
-        subject_key?: string;
-      }>({ action: 'lessons_list' });
+      const data = await teacherRequest<TeacherLessonPage>({
+        action: 'lessons_list',
+        limit: PAGE_SIZE,
+        offset: 0,
+      });
       setSubjectKey(data.subject_key || '');
       setSubjects(data.subjects);
       setUnits(data.units);
       setLessons(data.lessons);
+      setTotalLessons(typeof data.total === 'number' ? data.total : data.lessons.length);
+      setDoneLessons(typeof data.done === 'number' ? data.done : 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر تحميل الدروس.');
     } finally {
@@ -87,6 +104,29 @@ export function TeacherLessons() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    setError('');
+    try {
+      const data = await teacherRequest<TeacherLessonPage>({
+        action: 'lessons_list',
+        limit: PAGE_SIZE,
+        offset: lessons.length,
+      });
+      setLessons(prev => {
+        const seen = new Set(prev.map(row => row.id));
+        return [...prev, ...data.lessons.filter(row => !seen.has(row.id))];
+      });
+      if (typeof data.total === 'number') setTotalLessons(data.total);
+      if (typeof data.done === 'number') setDoneLessons(data.done);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذّر تحميل باقي الدروس.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [lessons.length, loadingMore]);
 
   const canEdit = me?.can_edit_lessons !== false;
 
@@ -101,11 +141,14 @@ export function TeacherLessons() {
   }, [units, subjects, lessons]);
 
   const totals = useMemo(() => {
-    const done = lessons.filter(
+    const loadedDone = lessons.filter(
       row => (row.summary || '').trim() && row.details_updated_at
     ).length;
-    return { done, total: lessons.length };
-  }, [lessons]);
+    return {
+      done: doneLessons || loadedDone,
+      total: totalLessons || lessons.length,
+    };
+  }, [lessons, doneLessons, totalLessons]);
 
   async function save(
     lesson: CurriculumLessonRow,
@@ -170,8 +213,15 @@ export function TeacherLessons() {
             بتكتب تفاصيل الدرس اللي المدرّس الذكي هيشرح منها. مش بتشوف بيانات طلبة ولا اشتراكات.
           </p>
         </div>
-        <div className="text-xs text-neutral-400">
-          خلصت {totals.done} من {totals.total} درس
+        <div className="text-right text-xs text-neutral-400">
+          <p>
+            خلصت {totals.done} من {totals.total} درس
+          </p>
+          {lessons.length < totals.total && (
+            <p className="mt-1 text-[11px] text-neutral-500">
+              محمّل {lessons.length} من {totals.total} — اضغط «هات الباقي» تحت.
+            </p>
+          )}
         </div>
       </div>
 
@@ -248,6 +298,24 @@ export function TeacherLessons() {
             </Card>
           );
         })
+      )}
+
+      {lessons.length < totals.total && (
+        <div className="flex justify-center">
+          <button
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+            className="rounded-lg border border-neutral-700 px-4 py-2 text-xs text-neutral-200 disabled:opacity-50"
+          >
+            {loadingMore ? (
+              <span className="inline-flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> بجيب الباقي...
+              </span>
+            ) : (
+              `هات الباقي (${lessons.length} من ${totals.total})`
+            )}
+          </button>
+        </div>
       )}
 
       {editing && (
