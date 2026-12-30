@@ -71,7 +71,7 @@ export function TeacherDashboard() {
             <EmptyState
               icon={<Users size={26} />}
               title="مفيش طلبة مسجلين لسه"
-              description={`لما طالب من ${teacher.school_name} يسجل، هيظهر هنا.`}
+              description={`لما طالب من ${(teacher.school_name || '').trim() || 'مدرستك'} يسجل، هيظهر هنا.`}
             />
           ) : (
             <div className="space-y-2">
