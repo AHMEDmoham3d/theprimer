@@ -174,10 +174,20 @@ export async function fetchStudentCurriculum(
 // A lesson is teachable when it carries text a person put there. The book text
 // a school pastes is that text, so a lesson with a source text is ready even
 // before anything is written into its content column.
-export function teachableContent(content: unknown, sourceText?: unknown): string {
+export function teachableContent(
+  content: unknown,
+  sourceText?: unknown,
+  summary?: unknown
+): string {
   const book = String(sourceText ?? '').trim();
   const text = String(content ?? '').trim();
   if (!text && book) return JSON.stringify({ status: 'approved', source: 'book-text' });
+  // A lesson whose details a person wrote is teachable even before anything is
+  // pasted into its content column: the tutor reads the details as its source.
+  // Without this the student kept seeing "not ready" after a teacher had
+  // finished writing the lesson.
+  const details = String(summary ?? '').trim();
+  if (!text && details) return JSON.stringify({ status: 'approved', source: 'lesson-details' });
   return teachableContentOnly(content);
 }
 
@@ -234,7 +244,7 @@ export async function fetchStudentSubjectOutline(
         // not ready: the text stays in the row, the student does not read it.
         lessons: lessons.map((lesson) => ({
           ...lesson,
-          content: teachableContent(lesson.content, lesson.source_text),
+          content: teachableContent(lesson.content, lesson.source_text, lesson.summary),
         })),
       };
     })

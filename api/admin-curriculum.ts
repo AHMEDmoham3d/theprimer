@@ -14,6 +14,7 @@ import { arabicServerError } from './_arabic-error.js';
 export const config = { maxDuration: 60 };
 
 type Resource =
+  | 'curriculum_books'
   | 'curricula'
   | 'curriculum_grades'
   | 'curriculum_grade_subjects'
@@ -121,6 +122,22 @@ const RESOURCE_COLUMNS: Record<Resource, string[]> = {
     'key_points',
     'focus_note',
     'details_updated_at',
+    // The printed page a lesson starts on. It arrives with the table of
+    // contents, and a wrong one has to be correctable without a database
+    // console: the tutor and the importer both read it.
+    'source_page',
+  ],
+
+  // A book's name and its table-of-contents state. Without this an admin could
+  // not rename two books that carry the same title, and a finished book could
+  // sit in the "waiting" queue for ever.
+  curriculum_books: [
+    'title',
+    'language',
+    'book_type',
+    'term',
+    'toc_status',
+    'toc_units_count',
   ],
 };
 
@@ -2405,6 +2422,7 @@ export default async function handler(
     // ==========================================
 
     const resources: Resource[] = [
+      'curriculum_books',
       'curricula',
       'curriculum_grades',
       'curriculum_grade_subjects',
