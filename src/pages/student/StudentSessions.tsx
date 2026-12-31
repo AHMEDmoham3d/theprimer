@@ -18,6 +18,25 @@ import {
   type ScheduleSlotRow,
 } from '@/lib/db';
 
+// A session is stored as a weekday, so the page has to put a real date on it:
+// the next time that weekday comes round, counted from today. Without this a
+// plan always reads as the same undated weekday and never as a coming day.
+const AR_MONTHS = [
+  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+];
+
+function nextDateForWeekday(dayOfWeek: number, from: Date = new Date()): Date {
+  const today = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const delta = ((dayOfWeek - today.getDay()) + 7) % 7;
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate() + delta);
+}
+
+function slotDateLabel(dayOfWeek: number): string {
+  const date = nextDateForWeekday(dayOfWeek);
+  return `${date.getDate()} ${AR_MONTHS[date.getMonth()]}`;
+}
+
 export function StudentSessions({ studentId }: { studentId?: string }) {
   const storedId =
     typeof window !== 'undefined'
@@ -241,7 +260,7 @@ export function StudentSessions({ studentId }: { studentId?: string }) {
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-2 text-xs text-neutral-400">
                     <Calendar size={14} />
-                    {slot.day_name}
+                    {slot.day_name} · {slotDateLabel(slot.day_of_week)}
                   </div>
 
                   <div className="flex items-center gap-2 text-xs text-neutral-400">
@@ -296,7 +315,7 @@ export function StudentSessions({ studentId }: { studentId?: string }) {
                   </h4>
 
                   <p className="text-xs text-neutral-500">
-                    {subject.name} — {slot.day_name}
+                    {subject.name} — {slot.day_name} · {slotDateLabel(slot.day_of_week)}
                   </p>
                 </div>
 
