@@ -16,8 +16,8 @@ export interface ParentChild {
   weekly_progress: number;
   subscription_status: 'active' | 'trial' | 'expired';
   subscription_end_date: string | null;
-  mastery: { subject: string; lesson_title: string; mastery: number; exam_score: number | null; exam_passed: boolean }[];
-  schedule: { day_of_week: number; day_name: string; scheduled_time: string; subject: string; topic: string; duration_minutes: number; slot_type: string; status: string }[];
+  mastery: { subject: string; subject_name_ar?: string; lesson_title: string; mastery: number; exam_score: number | null; exam_passed: boolean }[];
+  schedule: { day_of_week: number; day_name: string; scheduled_time: string; subject: string; subject_name_ar?: string; topic: string; duration_minutes: number; slot_type: string; status: string }[];
 }
 
 export function useParentChildren() {
@@ -93,19 +93,59 @@ export function ParentComingSoon({ title, text }: { title: string; text: string 
 
 export function ParentDashboard() {
   const { children, error, reload } = useParentChildren();
+  const [timedOut, setTimedOut] = useState(false);
 
-  if (children === null) {
-    return <div className="flex justify-center py-20 text-neutral-400"><Loader2 className="animate-spin" /></div>;
+  useEffect(() => {
+    if (children !== null) {
+      setTimedOut(false);
+      return undefined;
+    }
+    const guard = setTimeout(() => setTimedOut(true), 10000);
+    return () => clearTimeout(guard);
+  }, [children]);
+
+  if (children === null && !timedOut) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-20 text-neutral-400">
+        <Loader2 className="animate-spin" />
+        <p className="text-xs">بنجهّز بيانات ابنك…</p>
+      </div>
+    );
   }
+
+  if (children === null && timedOut) {
+    return (
+      <Card>
+        <div className="py-10 text-center">
+          <p className="font-bold text-white">تحميل بيانات ابنك بياخد وقت أطول من المعتاد</p>
+          <p className="mt-2 text-sm text-neutral-400">جرّب تاني، ولو المشكلة كررت كلّم الإدارة.</p>
+          <button
+            onClick={() => { setTimedOut(false); void reload(); }}
+            className="mt-4 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black"
+          >
+            جرّب تاني
+          </button>
+        </div>
+      </Card>
+    );
+  }
+  if (!children) return null;
   if (children.length === 0) return <ParentLinkGate onLinked={() => void reload()} />;
 
   return (
     <div className="space-y-6">
       {error && <p className="text-sm text-red-300">{error}</p>}
       {children.map((child) => {
-        const total = child.mastery.length;
+        // "Started" is a lesson the child actually opened: a mastery row exists
+        // for every lesson in the curriculum, so counting rows claims work the
+        // child never did.
+        const total = child.mastery.filter(
+          (m) => (m.mastery || 0) > 0 || m.exam_passed || m.exam_score !== null
+        ).length;
         const passed = child.mastery.filter((m) => m.exam_passed).length;
         const avg = total ? Math.round(child.mastery.reduce((a, m) => a + (m.mastery || 0), 0) / total) : 0;
+        const subjectName = (row: { subject: string; subject_name_ar?: string }) =>
+          row.subject_name_ar || row.subject;
         const subjects = Array.from(new Set(child.mastery.map((m) => m.subject)));
         const upcoming = child.schedule.filter((s) => s.status !== 'completed').slice(0, 6);
         return (
@@ -145,7 +185,9 @@ export function ParentDashboard() {
                     return (
                       <div key={subject} className="rounded-xl border border-[#2a2a2a] bg-[#141414] p-4">
                         <div className="mb-3 flex items-center justify-between">
-                          <h4 className="text-sm font-semibold text-white">{subject}</h4>
+                          <h4 className="text-sm font-semibold text-white">
+                            {subjectName({ subject, subject_name_ar: rows[0]?.subject_name_ar })}
+                          </h4>
                           <span className="text-xl font-bold text-white">{sAvg}%</span>
                         </div>
                         <ProgressBar value={sAvg} />
@@ -169,7 +211,7 @@ export function ParentDashboard() {
                   {upcoming.map((s, i) => (
                     <div key={i} className="flex items-center justify-between rounded-xl bg-[#141414] px-4 py-3 text-sm">
                       <span className="text-white">{s.day_name} — {String(s.scheduled_time).slice(0, 5)}</span>
-                      <span className="text-neutral-400">{s.subject}{s.topic ? `: ${s.topic}` : ''}</span>
+                      <span className="text-neutral-400">{subjectName(s)}{s.topic ? `: ${s.topic}` : ''}</span>
                     </div>
                   ))}
                 </div>
