@@ -472,6 +472,26 @@ export async function fetchUnits(subjectId: string): Promise<CurriculumUnitRow[]
   return (data || []) as CurriculumUnitRow[];
 }
 
+// A student's whole curriculum in one request. Reading a unit's lessons one
+// unit at a time turned one page into a hundred round trips and thirty seconds
+// of waiting; the lessons come back nested with their unit instead.
+export async function fetchUnitsWithLessons(
+  subjectIds: string[]
+): Promise<Array<CurriculumUnitRow & { curriculum_lessons: CurriculumLessonRow[] }>> {
+  const ids = subjectIds.filter(Boolean);
+  if (ids.length === 0) return [];
+
+  const { data, error } = await supabase
+    .from('curriculum_units')
+    .select('*, curriculum_lessons(*)')
+    .in('subject_id', ids)
+    .order('sort_order');
+
+  if (error) throw error;
+
+  return (data || []) as Array<CurriculumUnitRow & { curriculum_lessons: CurriculumLessonRow[] }>;
+}
+
 export async function createCurriculumUnit(input: Omit<CurriculumUnitRow, 'id' | 'created_at' | 'updated_at'>): Promise<CurriculumUnitRow> {
   const { data, error } = await supabase.from('curriculum_units').insert(input).select('*').single();
   if (error) throw error;
