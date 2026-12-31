@@ -61,10 +61,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (mastery.error) throw mastery.error;
       const sched = await db.from('study_schedule').select('student_id,day_of_week,day_name,scheduled_time,subject,topic,duration_minutes,slot_type,status').in('student_id', ids).order('day_of_week').order('scheduled_time');
       if (sched.error) throw sched.error;
+      // A parent reads the subject's own Arabic name, never the internal key.
+      // The key stays what it is in the database; this only adds the label.
+      const subjectRows = await db
+        .from('curriculum_grade_subjects')
+        .select('subject_key,subject_name_ar,subject_name');
+      const subjectNames: Record<string, string> = {};
+      for (const row of (subjectRows.data || []) as Array<{ subject_key?: string; subject_name_ar?: string; subject_name?: string }>) {
+        const key = String(row.subject_key || '').trim();
+        if (!key || subjectNames[key]) continue;
+        subjectNames[key] = row.subject_name_ar || row.subject_name || key;
+      }
+      const label = (key?: string) => subjectNames[String(key || '').trim()] || String(key || '');
       const children = (students.data || []).map(s => ({
         ...s,
-        mastery: (mastery.data || []).filter(m => m.student_id === s.id),
-        schedule: (sched.data || []).filter(m => m.student_id === s.id),
+        mastery: (mastery.data || []).filter(m => m.student_id === s.id).map(m => ({ ...m, subject_name_ar: label(m.subject) })),
+        schedule: (sched.data || []).filter(m => m.student_id === s.id).map(m => ({ ...m, subject_name_ar: label(m.subject) })),
       }));
       return res.json({ data: { children } });
     }
