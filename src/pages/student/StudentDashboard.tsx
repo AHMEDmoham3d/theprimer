@@ -121,11 +121,19 @@ export function StudentDashboard({
   >([]);
 
   const [loading, setLoading] = useState(true);
+  // Same rule as the other student pages: say what is loading, and after ten
+  // seconds stop looking patient and offer a way to try again.
+  const [timedOut, setTimedOut] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [updatingSlotId, setUpdatingSlotId] = useState<string | null>(null);
   const [showSuggestion, setShowSuggestion] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
+    setTimedOut(false);
+    const guard = setTimeout(() => {
+      if (!cancelled) setTimedOut(true);
+    }, 10000);
 
     const clearStudentData = () => {
       setStudent(null);
@@ -231,8 +239,9 @@ export function StudentDashboard({
 
     return () => {
       cancelled = true;
+      clearTimeout(guard);
     };
-  }, [activeStudentId]);
+  }, [activeStudentId, reloadKey]);
 
   const toggleSlotStatus = async (slot: ScheduleSlotRow) => {
     if (!activeStudentId || !student) return;
@@ -259,14 +268,29 @@ export function StudentDashboard({
     }
   };
 
-  if (loading) {
+  if (loading && !timedOut) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2
-          size={24}
-          className="animate-spin text-neutral-500"
-        />
+      <div className="flex flex-col items-center justify-center gap-3 py-20">
+        <Loader2 size={24} className="animate-spin text-neutral-500" />
+        <p className="text-xs text-neutral-400">بنجهّز صفحتك من منهجك…</p>
       </div>
+    );
+  }
+
+  if (loading && timedOut) {
+    return (
+      <Card>
+        <div className="py-10 text-center">
+          <p className="font-bold text-white">تحميل صفحتك بياخد وقت أطول من المعتاد</p>
+          <p className="mt-2 text-sm text-neutral-400">جرّب تاني، ولو المشكلة كررت كلّم الإدارة.</p>
+          <button
+            onClick={() => { setTimedOut(false); setLoading(true); setReloadKey(k => k + 1); }}
+            className="mt-4 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black"
+          >
+            جرّب تاني
+          </button>
+        </div>
+      </Card>
     );
   }
 
