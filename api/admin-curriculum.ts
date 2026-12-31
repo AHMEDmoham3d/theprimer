@@ -1773,6 +1773,21 @@ export default async function handler(
 
         let unitId = existing?.id as string | undefined;
 
+        if (unitId) {
+          // A second save of the same table of contents is a correction, not a
+          // copy: the order and the group a unit sits in are rewritten in place,
+          // and a renamed unit keeps the lessons it already has.
+          const { error: unitUpdateError } = await adminClient
+            .from('curriculum_units')
+            .update({
+              sort_order: order,
+              group_name: (unit.group || '').trim() || null,
+              book_id: book.id,
+            })
+            .eq('id', unitId);
+          if (unitUpdateError) throw new Error(unitUpdateError.message);
+        }
+
         if (!unitId) {
           const { data: created, error: unitError } = await adminClient
             .from('curriculum_units')
@@ -1805,7 +1820,20 @@ export default async function handler(
             .eq('unit_id', unitId)
             .eq('name', lessonName)
             .maybeSingle();
-          if (lessonExists) continue;
+
+          if (lessonExists) {
+            // The lesson is already there, so its page number and its place in
+            // the unit are corrected in place. Its name and its written content
+            // are never rewritten by a table of contents.
+            const patch: Record<string, unknown> = { sort_order: lessonOrder };
+            if (typeof lesson.page === 'number') patch.source_page = lesson.page;
+            const { error: lessonUpdateError } = await adminClient
+              .from('curriculum_lessons')
+              .update(patch)
+              .eq('id', lessonExists.id);
+            if (lessonUpdateError) throw new Error(lessonUpdateError.message);
+            continue;
+          }
 
           const { error: lessonError } = await adminClient.from('curriculum_lessons').insert({
             unit_id: unitId,
