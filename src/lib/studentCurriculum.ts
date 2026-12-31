@@ -197,8 +197,10 @@ function teachableContentOnly(content: unknown): string {
   if (!text.startsWith('{')) return text;
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
+    // A generated lesson is not a lesson until a person approves it. A draft is
+    // the model talking to itself, and a student must never be taught from it.
     const status = String(parsed?.status ?? '').trim().toLowerCase();
-    if (status === 'needs_review' || status === 'rejected') return '';
+    if (status === 'draft' || status === 'needs_review' || status === 'rejected') return '';
     return text;
   } catch {
     return text;
