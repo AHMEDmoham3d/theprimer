@@ -181,6 +181,8 @@ export function StudentExams({
   const [student, setStudent] = useState<StudentRow | null>(null);
   const [dynamicExams, setDynamicExams] = useState<DynamicExam[]>([]);
   const [loading, setLoading] = useState(true);
+  const [timedOut, setTimedOut] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [activeExam, setActiveExam] = useState<DynamicExam | null>(null);
 
@@ -237,17 +239,41 @@ export function StudentExams({
   };
 
   useEffect(() => {
-    loadExamData();
-  }, [activeStudentId]);
+    setTimedOut(false);
+    const guard = setTimeout(() => setTimedOut(true), 10000);
+    loadExamData().finally(() => clearTimeout(guard));
+  }, [activeStudentId, reloadKey]);
 
-  if (loading) {
+  if (loading && !timedOut) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2
-          size={24}
-          className="animate-spin text-neutral-500"
-        />
+      <div className="flex flex-col items-center justify-center gap-3 py-20">
+        <Loader2 size={24} className="animate-spin text-neutral-500" />
+        <p className="text-xs text-neutral-400">بنجهّز امتحاناتك من دروسك…</p>
       </div>
+    );
+  }
+
+  if (loading && timedOut) {
+    return (
+      <Card>
+        <div className="py-10 text-center">
+          <AlertCircle size={32} className="mx-auto mb-3 text-amber-400" />
+          <h3 className="font-bold text-white">تحميل الامتحانات بياخد وقت أطول من المعتاد</h3>
+          <p className="mt-2 text-sm text-neutral-400">
+            البيانات لسه مجتش. جرّب تاني، ولو المشكلة كررت كلّم الإدارة.
+          </p>
+          <button
+            onClick={() => {
+              setTimedOut(false);
+              setLoading(true);
+              setReloadKey(key => key + 1);
+            }}
+            className="mt-4 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black"
+          >
+            جرّب تاني
+          </button>
+        </div>
+      </Card>
     );
   }
 
