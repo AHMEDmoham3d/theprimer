@@ -5,6 +5,7 @@ import {
   fetchStudentById,
   fetchCurriculumSubjects,
   fetchUnits,
+  fetchUnitsWithLessons,
   fetchLessons,
   fetchCurriculumPublicationSettings,
   fetchLessonMastery,
@@ -373,36 +374,20 @@ export async function fetchStudentExamData(
     const currentTerm = publicationSettings.current_term;
     const fullYear = isFullYearThirdSecondary(student);
 
-    const subjectResults = await Promise.all(
-      subjects.map(async (subject) => {
-        const units = await fetchUnits(subject.id);
+    const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
+    const allUnits = await fetchUnitsWithLessons(subjects.map((subject) => subject.id));
 
-        const publishedUnits = units.filter((unit) => {
-          if (fullYear) {
-            return unit.term === 'full_year';
-          }
-
-          return unit.term === currentTerm;
-        });
-
-        const unitResults = await Promise.all(
-          publishedUnits.map(async (unit) => {
-            const lessons = await fetchLessons(unit.id);
-
-            return lessons.map((lesson) => ({
-              lesson,
-              unit,
-              subject,
-            }));
-          })
-        );
-
-        return unitResults.flat();
+    const curriculumLessons = allUnits
+      .filter((unit) => (fullYear ? unit.term === 'full_year' : unit.term === currentTerm))
+      .flatMap((unit) => {
+        const subject = subjectById.get(unit.subject_id);
+        if (!subject) return [];
+        return (unit.curriculum_lessons || []).map((lesson) => ({
+          lesson,
+          unit,
+          subject,
+        }));
       })
-    );
-
-    const curriculumLessons = subjectResults
-      .flat()
       .sort((a, b) => {
         const subjectOrder =
           a.subject.sort_order - b.subject.sort_order;
