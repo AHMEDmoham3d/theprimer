@@ -68,7 +68,7 @@ export function TeacherStudents() {
         <EmptyState
           icon={<Users size={28} />}
           title="مفيش طلبة مسجلين لسه"
-          description={`لما طالب من ${teacher.school_name} يسجل، هيظهر هنا بتقدمه الحقيقي.`}
+          description={`لما طالب من ${(teacher.school_name || '').trim() || 'مدرستك'} يسجل، هيظهر هنا بتقدمه الحقيقي.`}
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
