@@ -21,21 +21,61 @@ type LessonDetailSource = {
   content?: string | null;
 };
 
+// A lesson written before the detail fields existed kept its explanation in
+// `content`. Plain text is still read as the summary. A generated lesson keeps
+// a JSON object there instead, and that object is written for the board, not
+// for a person: printing it put raw JSON on the student's page. Its own words
+// are pulled out here, and a draft stays unread until a person approves it.
+function readableFromContent(content: string): { summary: string; keyPoints: string; mistake: string } {
+  const text = content.trim();
+  if (!text.startsWith('{')) return { summary: text, keyPoints: '', mistake: '' };
+
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const status = String(parsed?.status ?? '').trim().toLowerCase();
+    if (status === 'draft' || status === 'needs_review' || status === 'rejected') {
+      return { summary: '', keyPoints: '', mistake: '' };
+    }
+
+    const objectives = Array.isArray(parsed?.objectives)
+      ? (parsed.objectives as unknown[]).map(String).filter(Boolean)
+      : [];
+    const sections = Array.isArray(parsed?.sections) ? (parsed.sections as Array<Record<string, unknown>>) : [];
+    const mistakes = Array.isArray(parsed?.mistakes) ? (parsed.mistakes as unknown[]).map(String).filter(Boolean) : [];
+
+    const summary = objectives.join(' — ') || String(sections[0]?.title || '');
+    const keyPoints = sections
+      .map((section) => {
+        const title = String(section?.title || '').trim();
+        const bullets = Array.isArray(section?.bullets)
+          ? (section.bullets as unknown[]).map(String).filter(Boolean)
+          : [];
+        if (title && bullets.length) return `${title}: ${bullets.join(' — ')}`;
+        return title || bullets.join(' — ');
+      })
+      .filter(Boolean)
+      .join('\n');
+
+    return { summary, keyPoints, mistake: mistakes[0] || '' };
+  } catch {
+    return { summary: '', keyPoints: '', mistake: '' };
+  }
+}
+
 export function readLessonDetails(row: LessonDetailSource | null | undefined): LessonDetails {
   const summary = String(row?.summary || '').trim();
   const keyPoints = String(row?.key_points || '').trim();
   const focusNote = String(row?.focus_note || '').trim();
   const sourceText = String(row?.source_text || '').trim();
 
-  // A lesson written before the detail fields existed kept its explanation in
-  // `content`. It is read, not thrown away: the fields that exist win, and the
-  // old text stands in for the summary when they are empty.
-  const legacy = String(row?.content || '').trim();
+  // The fields a person wrote win. When they are empty the lesson's own stored
+  // content stands in, read as words rather than dumped as JSON.
+  const legacy = readableFromContent(String(row?.content || ''));
 
   return {
-    summary: summary || (keyPoints ? '' : legacy),
-    keyPoints,
-    focusNote,
+    summary: summary || (keyPoints ? '' : legacy.summary),
+    keyPoints: keyPoints || legacy.keyPoints,
+    focusNote: focusNote || legacy.mistake,
     sourceText,
   };
 }
