@@ -47,11 +47,20 @@ export function StudentProgress({
   const [mastery, setMastery] = useState<LessonMasteryRow[]>([]);
   const [curriculumSubjects, setCurriculumSubjects] = useState<CurriculumSubjectRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // A slow first read must never look like a page that never loads: the count
+  // says what is happening, and ten seconds is the point where it stops being
+  // patient and offers the student a way to try again.
+  const [timedOut, setTimedOut] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [selectedSubject, setSelectedSubject] = useState<string>('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
+    setTimedOut(false);
+    const guard = setTimeout(() => {
+      if (isMounted) setTimedOut(true);
+    }, 10000);
 
     const clearStudentData = () => {
       setStudent(null);
@@ -145,15 +154,41 @@ export function StudentProgress({
 
     return () => {
       isMounted = false;
+      clearTimeout(guard);
     };
-  }, [activeStudentId]);
+  }, [activeStudentId, reloadKey]);
 
 
-  if (loading) {
+  if (loading && !timedOut) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="flex flex-col items-center justify-center gap-3 py-20">
         <Loader2 size={24} className="animate-spin text-neutral-500" />
+        <p className="text-xs text-neutral-400">بنجهّز تقدمك من منهجك…</p>
       </div>
+    );
+  }
+
+  if (loading && timedOut) {
+    return (
+      <Card>
+        <div className="py-10 text-center">
+          <AlertCircle size={32} className="mx-auto mb-3 text-amber-400" />
+          <h3 className="font-bold text-white">تحميل تقدّمك بياخد وقت أطول من المعتاد</h3>
+          <p className="mt-2 text-sm text-neutral-400">
+            البيانات لسه مجتش. جرّب تاني، ولو المشكلة كررت كلّم الإدارة.
+          </p>
+          <button
+            onClick={() => {
+              setTimedOut(false);
+              setLoading(true);
+              setReloadKey(key => key + 1);
+            }}
+            className="mt-4 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black"
+          >
+            جرّب تاني
+          </button>
+        </div>
+      </Card>
     );
   }
 
